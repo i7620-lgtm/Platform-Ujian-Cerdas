@@ -5,9 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build",
+    "build": "vitest run && vite build",
     "build:vercel": "node scripts/vercel-build.mjs",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "verify": "npm run lint && npm test",
     "start": "node server.ts"
   },
   "dependencies": {
@@ -15,6 +18,7 @@
     "@supabase/supabase-js": "^2.39.0",
     "@types/dompurify": "^3.0.5",
     "@types/katex": "^0.16.8",
+    "@types/three": "^0.187.0",
     "@vercel/analytics": "^2.0.1",
     "cors": "^2.8.6",
     "dompurify": "^3.4.18",
@@ -33,6 +37,7 @@
     "react-router-dom": "^7.13.1",
     "recharts": "^3.8.1",
     "remark-gfm": "^4.0.1",
+    "three": "^0.187.0",
     "vite-plugin-pwa": "^1.2.0",
     "workbox-window": "^7.4.0",
     "xlsx": "^0.18.5",
@@ -54,12 +59,14 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.3.0",
+    "jsdom": "^31.0.1",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.3",
     "terser": "^5.31.0",
     "tsx": "^4.22.4",
     "typescript": "^5.4.5",
     "typescript-eslint": "^8.56.1",
-    "vite": "^5.2.11"
+    "vite": "^5.2.11",
+    "vitest": "^3.2.4"
   }
 }
