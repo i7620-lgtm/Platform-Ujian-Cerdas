@@ -13,13 +13,19 @@ import {
   HelpCircle,
 } from "lucide-react";
 import { showAlertModal, showConfirmModal } from "../../../stores/feedbackStore";
+import { isWhitelistedAudioUrl } from "../../../utils/mediaWhitelist";
 
 export interface QuestionAudioModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialAudioUrl?: string;
   initialScript?: string;
-  onSave: (data: { audioUrl?: string; listeningScript?: string }) => void;
+  initialMaxPlays?: number;
+  onSave: (data: {
+    audioUrl?: string;
+    listeningScript?: string;
+    maxMediaPlays?: number;
+  }) => void;
 }
 
 export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
@@ -27,10 +33,14 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
   onClose,
   initialAudioUrl = "",
   initialScript = "",
+  initialMaxPlays,
   onSave,
 }) => {
   const isInitialScriptDefault = Boolean(initialScript && (!initialAudioUrl || initialAudioUrl.trim() === ""));
   const [activeTab, setActiveTab] = useState<"upload" | "tts">(isInitialScriptDefault ? "tts" : "upload");
+  const [maxPlaysInput, setMaxPlaysInput] = useState<string>(
+    typeof initialMaxPlays === "number" && initialMaxPlays > 0 ? String(initialMaxPlays) : "",
+  );
 
   // Tab 1: Upload / URL state
   const [audioUrl, setAudioUrl] = useState(initialAudioUrl || "");
@@ -117,10 +127,19 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
     }
   };
 
+  const getParsedMaxPlays = (): number | undefined => {
+    const trimmed = maxPlaysInput.trim();
+    if (!trimmed) return undefined;
+    const parsed = parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+    return Math.min(20, parsed);
+  };
+
   const handleSave = () => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
+    const maxMediaPlays = getParsedMaxPlays();
 
     if (activeTab === "upload") {
       const cleanUrl = audioUrl.trim();
@@ -132,9 +151,18 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
         });
         return;
       }
+      if (!isWhitelistedAudioUrl(cleanUrl)) {
+        void showAlertModal({
+          title: "Tautan Audio Di Luar Whitelist",
+          message: "URL audio eksternal tidak diizinkan oleh strict whitelist CDN resmi aplikasi. Silakan unggah berkas audio secara langsung atau gunakan URL dari penyimpanan resmi aplikasi.",
+          tone: "warning",
+        });
+        return;
+      }
       onSave({
         audioUrl: cleanUrl,
         listeningScript: undefined,
+        maxMediaPlays,
       });
     } else {
       const cleanScript = script.trim();
@@ -149,6 +177,7 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
       onSave({
         audioUrl: undefined,
         listeningScript: cleanScript,
+        maxMediaPlays,
       });
     }
     onClose();
@@ -168,6 +197,7 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
       onSave({
         audioUrl: undefined,
         listeningScript: undefined,
+        maxMediaPlays: undefined,
       });
       onClose();
     }
@@ -295,7 +325,13 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
                     <Volume2 className="w-3.5 h-3.5 text-indigo-600" />
                     <span>Pratinjau Pemutaran Audio:</span>
                   </div>
-                  <audio controls src={audioUrl} className="w-full h-9" />
+                  <audio
+                    controls
+                    controlsList="nodownload"
+                    onContextMenu={(e) => e.preventDefault()}
+                    src={audioUrl}
+                    className="w-full h-9"
+                  />
                 </div>
               )}
             </div>
@@ -393,6 +429,54 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* Batas Putar Siswa (Per Soal) */}
+          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
+                  Batas Putar Siswa (Per Soal)
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Jeda tetap dapat dilanjutkan; kuota berkurang setelah selesai atau putar ulang.
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {[
+                  { label: "Tanpa Batas", value: "" },
+                  { label: "1x", value: "1" },
+                  { label: "2x", value: "2" },
+                  { label: "3x", value: "3" },
+                ].map((preset) => {
+                  const active = maxPlaysInput.trim() === preset.value;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => setMaxPlaysInput(preset.value)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors ${
+                        active
+                          ? "bg-indigo-600 text-white"
+                          : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={maxPlaysInput}
+                  onChange={(e) => setMaxPlaysInput(e.target.value)}
+                  placeholder="Lainnya"
+                  aria-label="Batas jumlah putar khusus"
+                  className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-200 text-center tabular-nums outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Footer actions */}
