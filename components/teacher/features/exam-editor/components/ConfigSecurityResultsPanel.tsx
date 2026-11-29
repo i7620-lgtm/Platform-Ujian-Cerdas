@@ -78,7 +78,11 @@ export const ConfigSecurityResultsPanel: React.FC<
               disabled={isPRMode}
               onChange={handleConfigChange}
               infoTopic="detect_behavior"
-              hint={isPRMode ? "Tidak tersedia pada Mode PR" : undefined}
+              hint={
+                isPRMode
+                  ? "Tidak tersedia pada Mode PR"
+                  : "Termasuk Mode Kiosk, anti-ekstensi AI, terjemah & split-screen"
+              }
             />
             <CompactSwitchRow
               name="continueWithPermission"
