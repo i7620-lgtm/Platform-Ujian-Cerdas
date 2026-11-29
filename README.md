@@ -1,4 +1,4 @@
 # UjianCerdas CDN Assets
 
 Branch otomatis untuk melayani file statis aplikasi (`dist/assets/*`) melalui jsDelivr CDN.
-Tag terbaru: `cdn-17ec39bae16a` (dari commit `17ec39bae16af85fd2b694fcb0bf5822b5bad665`).
+Tag terbaru: `cdn-0fc6485be855` (dari commit `0fc6485be8553b71310ce0950a287a60bc046876`).
