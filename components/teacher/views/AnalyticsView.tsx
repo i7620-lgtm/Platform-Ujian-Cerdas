@@ -23,6 +23,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { showAlertModal } from '../../../stores/feedbackStore';
+import { MobileInfoModalButton } from '../../ui/MobileInfoModalButton';
 
 interface AnalyticsViewProps {
   exams: Record<string, Exam>;
@@ -159,45 +160,60 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   return (
     <div className="w-full max-w-7xl mx-auto space-y-6 pb-16">
       {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Statistik & Penggunaan Aplikasi
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Mencatat pengguna bulanan, jenjang kelas, durasi pengerjaan, kuota data riil via Performance API, dan daerah asal.
-          </p>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-start sm:items-center justify-between gap-2">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Statistik & Penggunaan Aplikasi
+            </h1>
+            <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Mencatat pengguna bulanan, jenjang kelas, durasi pengerjaan, kuota data riil via Performance API, dan daerah asal.
+            </p>
+          </div>
+          <MobileInfoModalButton
+            title="Statistik & Penggunaan"
+            description="Mencatat pengguna bulanan, jenjang kelas, durasi pengerjaan, kuota data riil via Performance API, dan daerah asal peserta ujian."
+          />
         </div>
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2 shrink-0">
           {onRefreshData && (
             <button
+              type="button"
               onClick={handleRefresh}
               disabled={isRefreshing}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
+              aria-label="Perbarui Data"
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
               title="Perbarui Data"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Perbarui</span>
             </button>
           )}
 
           <button
+            type="button"
             onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
+            aria-label="Cetak Rekap"
+            title="Cetak Rekap"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
           >
-            <Printer className="w-3.5 h-3.5" />
+            <Printer className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             <span className="hidden sm:inline">Cetak Rekap</span>
           </button>
 
           <button
+            type="button"
             onClick={handleExportCsv}
             disabled={isExporting || filteredResults.length === 0}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-colors disabled:opacity-50 shadow-sm"
+            aria-label="Ekspor CSV"
+            title="Ekspor CSV"
+            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-colors disabled:opacity-50 shadow-sm cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Ekspor CSV</span>
+            <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            <span className="hidden sm:inline">Ekspor CSV</span>
+            <span className="sm:hidden">CSV</span>
           </button>
         </div>
       </div>
@@ -420,20 +436,24 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Linimasa Tren Bulanan / Harian (2 Columns) */}
         <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <div>
+          <div className="flex items-center justify-between gap-2.5 sm:gap-4 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div className="min-w-0">
               <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-indigo-600" />
-                Tren Pertumbuhan Pengguna & Soal Bulanan
+                <TrendingUp className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span className="truncate">Tren Pengguna & Soal Bulanan</span>
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
                 Akumulasi jumlah siswa unik dan butir soal yang diselesaikan setiap bulan
               </p>
             </div>
-            <div className="self-start sm:self-auto shrink-0">
-              <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono tabular-nums border border-slate-200/70 dark:border-slate-700/70">
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono tabular-nums border border-slate-200/70 dark:border-slate-700/70">
                 {stats.monthlyTrends.length} Bulan Terdata
               </span>
+              <MobileInfoModalButton
+                title="Tren Pengguna & Soal Bulanan"
+                description={`Akumulasi jumlah siswa unik dan butir soal yang diselesaikan setiap bulan (${stats.monthlyTrends.length} bulan terdata).`}
+              />
             </div>
           </div>
 
@@ -475,14 +495,18 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
         {/* Jam Puncak Pengerjaan (24 Hours Histogram) */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Clock className="w-4 h-4 text-blue-600" />
-                Jam Puncak Pengerjaan
+                <Clock className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>Jam Puncak Pengerjaan</span>
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">Sebaran waktu siswa mengerjakan soal (00:00 - 23:00)</p>
+              <p className="hidden sm:block text-xs text-slate-500 mt-0.5">Sebaran waktu siswa mengerjakan soal (00:00 - 23:00)</p>
             </div>
+            <MobileInfoModalButton
+              title="Jam Puncak Pengerjaan"
+              description="Sebaran waktu siswa mengerjakan soal sepanjang 24 jam (00:00 - 23:00), dengan warna indigo untuk jam belajar utama (07:00 - 14:00)."
+            />
           </div>
 
           <div className="mt-4">
@@ -667,24 +691,100 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
       {/* High-Density Telemetry Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Log Rincian Telemetri Pengerjaan Siswa
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+              Log Telemetri Pengerjaan Siswa
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
               Menampilkan {filteredResults.length} sesi pengerjaan dengan rincian kuota dan perangkat
             </p>
           </div>
 
-          <div className="self-start sm:self-auto shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono tabular-nums border border-slate-200/70 dark:border-slate-700/70">
-              Halaman {currentPage} dari {totalPages}
+              {currentPage}/{totalPages}
             </span>
+            <MobileInfoModalButton
+              title="Log Telemetri Pengerjaan"
+              description={`Menampilkan ${filteredResults.length} sesi pengerjaan dengan rincian nilai, durasi, kuota data riil, OS perangkat, dan jumlah perpindahan tab.`}
+            />
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Compact Telemetry Cards */}
+        <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+          {paginatedResults.length === 0 ? (
+            <div className="py-8 text-center text-slate-400 text-xs px-4">
+              Tidak ada sesi siswa yang cocok dengan filter.
+            </div>
+          ) : (
+            paginatedResults.map(res => {
+              const answers = res.answers || {};
+              const resDate = new Date(res.timestamp || Date.now());
+              const dateStr = resDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+              const timeStr = resDate.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+
+              let durationSec = 0;
+              if (typeof res.completionTime === 'number' && res.completionTime > 0) {
+                durationSec = res.completionTime;
+              } else if (answers['_duration']) {
+                durationSec = parseInt(answers['_duration']) || 0;
+              } else if (answers['_startTime'] && res.timestamp) {
+                const start = parseInt(answers['_startTime']);
+                if (!isNaN(start) && res.timestamp > start) {
+                  durationSec = Math.max(0, Math.round((res.timestamp - start) / 1000));
+                }
+              }
+              const isFinished = res.status === 'completed' || res.status === 'force_closed';
+              const bandwidthBytes = answers['_bandwidthBytes']
+                ? parseInt(answers['_bandwidthBytes']) || 0
+                : 45000 + ((res.totalQuestions || 10) * 1800);
+              const os = answers['_os'] || 'Android';
+              const tabSwitches = answers['_tabSwitches'] ? parseInt(answers['_tabSwitches']) || 0 : 0;
+
+              return (
+                <div
+                  key={res.id || `${res.examCode}-${res.student.studentId}`}
+                  className="p-4 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                        {res.student.fullName}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                        {res.student.class} · <span className="font-mono text-indigo-600 dark:text-indigo-400">{res.examCode}</span> · {dateStr} {timeStr}
+                      </p>
+                    </div>
+                    <span className="text-sm font-black font-mono tabular-nums text-slate-900 dark:text-white shrink-0">
+                      {typeof res.score === 'number' && !isNaN(res.score) ? Math.round(res.score) || 0 : '-'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    <span>
+                      Durasi:{' '}
+                      {durationSec > 0
+                        ? formatDurationHuman(durationSec)
+                        : !isFinished
+                          ? 'Belum Selesai'
+                          : '0 detik'}
+                    </span>
+                    <span>· Kuota: {formatBandwidth(bandwidthBytes)}</span>
+                    <span>· {os}</span>
+                    {tabSwitches > 0 && (
+                      <span className="text-amber-600 dark:text-amber-400 font-bold">
+                        · {tabSwitches}x tab
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-800">
               <tr>
@@ -767,7 +867,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         {res.examCode}
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                        {res.score ?? '-'}
+                        {typeof res.score === 'number' && !isNaN(res.score) ? Math.round(res.score) || 0 : '-'}
                       </td>
                       <td className="py-3 px-4 text-right font-mono text-slate-600 dark:text-slate-400 tabular-nums">
                         {durationSec > 0 ? (

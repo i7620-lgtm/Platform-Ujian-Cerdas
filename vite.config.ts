@@ -99,6 +99,8 @@ export default defineConfig(() => {
     process.env.VITE_DISABLE_CDN === 'true' || process.env.VITE_DISABLE_CDN === '1';
   const rawCdnBase = (process.env.VITE_CDN_BASE_URL || '').trim().replace(/\/+$/, '');
   const cdnBaseUrl = !isCdnDisabled && rawCdnBase ? rawCdnBase : '';
+  const isPwaDevEnabled =
+    process.env.VITE_ENABLE_PWA_DEV === 'true' || process.env.VITE_ENABLE_PWA_DEV === '1';
 
   const baseGlobIgnores = [
     '**/vendor-jspdf-*.js',
@@ -127,10 +129,15 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['favicon.ico', 'robots.txt', 'apple-touch-icon.png', 'favicon.png', 'icon.svg', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
-        devOptions: {
-          enabled: true,
-          type: 'module',
-        },
+        devOptions: isPwaDevEnabled
+          ? {
+              enabled: true,
+              type: 'module',
+              suppressWarnings: true,
+            }
+          : {
+              enabled: false,
+            },
         workbox: {
           maximumFileSizeToCacheInBytes: 15000000,
           cleanupOutdatedCaches: true,

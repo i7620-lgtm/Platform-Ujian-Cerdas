@@ -10,6 +10,9 @@ import {
 } from "../../Icons";
 import { sanitizeHtml } from "../../teacher/examUtils";
 import { AudioPlayer } from "../../AudioPlayer";
+import { ProtectedVideoPlayer } from "../../ProtectedVideoPlayer";
+import { buildMediaUsageKey } from "../../../utils/mediaPlayLimit";
+import { getSafeAudioUrl, getSafeVideoUrl } from "../../../utils/mediaWhitelist";
 import { MultipleChoiceView } from "../question-types/MultipleChoiceView";
 import { TrueFalseView } from "../question-types/TrueFalseView";
 import { MatchingView } from "../question-types/MatchingView";
@@ -19,6 +22,9 @@ import { renderQuestionTextWithChart } from "./QuestionStimulusRenderer";
 interface StudentExamQuestionCardProps {
   question: Question;
   questionNumber: number;
+  examCode?: string;
+  studentId?: string;
+  isPreview?: boolean;
   answered: boolean;
   isMissing: boolean;
   answerValue: string;
@@ -33,6 +39,9 @@ interface StudentExamQuestionCardProps {
 export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = React.memo(({
   question: q,
   questionNumber,
+  examCode,
+  studentId,
+  isPreview = false,
   answered,
   isMissing,
   answerValue,
@@ -43,16 +52,41 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
   onAnswerChange,
   optimizeHtml,
 }) => {
+  const audioUsageKey =
+    !isPreview && examCode && studentId && q.maxMediaPlays && q.maxMediaPlays > 0
+      ? buildMediaUsageKey(examCode, studentId, q.id, "audio")
+      : undefined;
+  const videoUsageKey =
+    !isPreview && examCode && studentId && q.maxMediaPlays && q.maxMediaPlays > 0
+      ? buildMediaUsageKey(examCode, studentId, q.id, "video")
+      : undefined;
+
+  const safeAudioUrl = useMemo(() => getSafeAudioUrl(q.audioUrl), [q.audioUrl]);
+  const safeVideoUrl = useMemo(() => getSafeVideoUrl(q.videoUrl), [q.videoUrl]);
+
   const renderedStimulus = useMemo(
     () =>
       renderQuestionTextWithChart(
         q.questionText,
         q.chartData,
-        q.audioUrl,
+        safeAudioUrl,
         q.listeningScript,
         optimizeHtml,
+        isPreview ? undefined : q.maxMediaPlays,
+        audioUsageKey,
+        q.scene3d,
       ),
-    [q.questionText, q.chartData, q.audioUrl, q.listeningScript, optimizeHtml],
+    [
+      q.questionText,
+      q.chartData,
+      safeAudioUrl,
+      q.listeningScript,
+      optimizeHtml,
+      isPreview,
+      q.maxMediaPlays,
+      audioUsageKey,
+      q.scene3d,
+    ],
   );
 
   const sanitizedHintHtml = useMemo(() => {
@@ -68,15 +102,33 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
   );
 
   return (
-    <div
+    <article
       id={q.id}
+      aria-labelledby={`q-heading-${q.id}`}
       className={`scroll-mt-20 sm:scroll-mt-28 ${isMissing ? "ring-2 ring-rose-400 rounded-2xl sm:rounded-[1.5rem]" : ""}`}
     >
       <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-[1.5rem] border border-slate-100 dark:border-slate-800 shadow-sm px-3.5 py-4 sm:p-8">
         <div className="flex flex-col sm:flex-row gap-3 sm:gap-5 items-stretch sm:items-start">
           <div className="shrink-0 flex items-center justify-between gap-2.5 pb-2.5 sm:pb-0 sm:pt-0.5 border-b border-slate-100 dark:border-slate-800/80 sm:border-b-0">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <h2
+              id={`q-heading-${q.id}`}
+              data-question-focus="true"
+              tabIndex={-1}
+              className="flex items-center gap-2.5 min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-xl"
+            >
+              <span className="sr-only">
+                {q.questionType === "INFO"
+                  ? "Informasi Soal"
+                  : `Soal nomor ${questionNumber}, ${
+                      isMissing
+                        ? "belum dijawab, wajib diisi"
+                        : answered
+                          ? "sudah dijawab"
+                          : "belum dijawab"
+                    }`}
+              </span>
               <span
+                aria-hidden="true"
                 className={`text-sm font-black w-8 h-8 flex items-center justify-center rounded-xl transition-colors shadow-sm shrink-0 tabular-nums ${
                   isMissing
                     ? "bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400"
@@ -88,7 +140,7 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
                 {q.questionType === "INFO" ? "i" : questionNumber}
               </span>
 
-              <div className="sm:hidden flex items-center gap-1.5 text-xs font-bold tracking-tight min-w-0">
+              <div aria-hidden="true" className="sm:hidden flex items-center gap-1.5 text-xs font-bold tracking-tight min-w-0">
                 {q.questionType === "INFO" ? (
                   <span className="text-slate-500 dark:text-slate-400 font-semibold">
                     Informasi Soal
@@ -109,39 +161,27 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
                   </span>
                 )}
               </div>
-            </div>
+            </h2>
           </div>
           <div className="flex-1 min-w-0">
-            {(q.audioUrl || q.listeningScript) && !hasInlineAudioMarker && (
+            {(safeAudioUrl || q.listeningScript) && !hasInlineAudioMarker && (
               <div className="mb-4">
-                <AudioPlayer src={q.audioUrl} script={q.listeningScript} isTeacher={false} />
+                <AudioPlayer
+                  src={safeAudioUrl}
+                  script={q.listeningScript}
+                  isTeacher={Boolean(isPreview)}
+                  maxPlays={q.maxMediaPlays}
+                  usageKey={audioUsageKey}
+                />
               </div>
             )}
-            {q.videoUrl && (
-              <div className="mb-4 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-black aspect-video max-w-xl">
-                {q.videoUrl.includes("youtube.com") || q.videoUrl.includes("youtu.be") ? (
-                  <iframe
-                    src={
-                      q.videoUrl.includes("watch?v=")
-                        ? q.videoUrl.replace("watch?v=", "embed/")
-                        : q.videoUrl.replace("youtu.be/", "www.youtube.com/embed/")
-                    }
-                    loading="lazy"
-                    className="w-full h-full"
-                    title="Video Stimulus Soal"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                ) : (
-                  <video
-                    src={q.videoUrl}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="w-full h-full object-contain"
-                  />
-                )}
-              </div>
+            {safeVideoUrl && (
+              <ProtectedVideoPlayer
+                src={safeVideoUrl}
+                isTeacher={Boolean(isPreview)}
+                maxPlays={q.maxMediaPlays}
+                usageKey={videoUsageKey}
+              />
             )}
             <div className="student-question-text prose prose-slate dark:prose-invert max-w-none font-medium mb-4 sm:mb-6">
               {renderedStimulus}
@@ -179,6 +219,7 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
 
               {q.questionType === "ESSAY" && (
                 <textarea
+                  aria-label={`Jawaban esai untuk soal nomor ${questionNumber}`}
                   value={answerValue}
                   onChange={(e) => onAnswerChange(q.id, e.target.value)}
                   onCopy={(e) => e.preventDefault()}
@@ -192,11 +233,12 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
 
               {q.questionType === "FILL_IN_THE_BLANK" && (
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                  <div aria-hidden="true" className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
                     <PencilIcon className="w-5 h-5 text-slate-400" />
                   </div>
                   <input
                     type="text"
+                    aria-label={`Isian singkat untuk soal nomor ${questionNumber}`}
                     value={answerValue}
                     onChange={(e) => onAnswerChange(q.id, e.target.value)}
                     onCopy={(e) => e.preventDefault()}
@@ -225,20 +267,25 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
                 <button
                   type="button"
                   onClick={() => onToggleHint(q.id)}
+                  aria-expanded={isHintExpanded}
+                  aria-controls={`q-hint-panel-${q.id}`}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/40 border border-amber-200/80 dark:border-amber-800/60 transition-colors shadow-2xs"
                 >
-                  <LightBulbIcon className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <LightBulbIcon aria-hidden="true" className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                   <span>{isHintExpanded ? "Tutup Petunjuk Pengerjaan" : "Buka Petunjuk Pengerjaan"}</span>
                   {isHintExpanded ? (
-                    <ChevronUpIcon className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                    <ChevronUpIcon aria-hidden="true" className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                   ) : (
-                    <ChevronDownIcon className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                    <ChevronDownIcon aria-hidden="true" className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                   )}
                 </button>
 
                 {isHintExpanded && (
-                  <div className="mt-2.5 p-3.5 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 rounded-xl text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                    <div className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-400 mb-1.5">
+                  <div
+                    id={`q-hint-panel-${q.id}`}
+                    className="mt-2.5 p-3.5 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/50 rounded-xl text-xs text-slate-700 dark:text-slate-200 leading-relaxed"
+                  >
+                    <div aria-hidden="true" className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-400 mb-1.5">
                       <LightBulbIcon className="w-3 h-3 text-amber-500" />
                       <span>Petunjuk Pengerjaan</span>
                     </div>
@@ -255,6 +302,6 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
           </div>
         </div>
       </div>
-    </div>
+    </article>
   );
 });

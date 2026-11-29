@@ -37,7 +37,7 @@ export const AnalysisCards: React.FC<AnalysisCardsProps> = ({
       {isOlympiadMode && olympiadTier && (
         <div className={`rounded-3xl p-5 border text-left flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm ${olympiadTier.badgeClass}`}>
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur flex items-center justify-center text-2xl shadow-sm border border-white/40">
+            <div aria-hidden="true" className="w-12 h-12 rounded-2xl bg-white/80 dark:bg-slate-900/80 backdrop-blur flex items-center justify-center text-2xl shadow-sm border border-white/40">
               {olympiadTier.medal}
             </div>
             <div>
@@ -55,7 +55,7 @@ export const AnalysisCards: React.FC<AnalysisCardsProps> = ({
             </div>
           </div>
           <div className="text-right self-end sm:self-center font-mono text-xs font-bold opacity-80 shrink-0">
-            Skor: {score} / {maxScore} pt
+            Skor: {typeof score === "number" ? Math.round(score) || 0 : score} / {typeof maxScore === "number" ? Math.round(maxScore) || 0 : maxScore} pt
           </div>
         </div>
       )}
@@ -64,7 +64,7 @@ export const AnalysisCards: React.FC<AnalysisCardsProps> = ({
         {/* DIAGNOSTIC CARD */}
         <div className="bg-slate-50 dark:bg-slate-800/50 rounded-3xl p-5 border border-slate-100 dark:border-slate-800 text-left space-y-4">
           <h3 className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
-            <ChartBarIcon className="w-3.5 h-3.5" /> {isOlympiadMode ? "Analisis Penguasaan Materi & Taktik" : "Analisis Kemampuan"}
+            <ChartBarIcon aria-hidden="true" className="w-3.5 h-3.5" /> {isOlympiadMode ? "Analisis Penguasaan Materi & Taktik" : "Analisis Kemampuan"}
           </h3>
 
         {analysisData.stats.length > 0 ? (
@@ -82,7 +82,14 @@ export const AnalysisCards: React.FC<AnalysisCardsProps> = ({
                     <span>{stat.name}</span>
                     <span>{stat.percentage}%</span>
                   </div>
-                  <div className="h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                  <div
+                    role="progressbar"
+                    aria-valuenow={stat.percentage}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`${stat.name}: ${stat.percentage} persen`}
+                    className="h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
+                  >
                     <div
                       className={`h-full ${colorClass} transition-all duration-1000`}
                       style={{ width: `${stat.percentage}%` }}
@@ -107,7 +114,7 @@ export const AnalysisCards: React.FC<AnalysisCardsProps> = ({
       {/* QUESTION TYPE ANALYSIS CARD */}
       <div className="bg-slate-50 dark:bg-slate-800/50 rounded-3xl p-5 border border-slate-100 dark:border-slate-800 text-left space-y-4">
         <h3 className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest flex items-center gap-2">
-          <ChartBarIcon className="w-3.5 h-3.5" /> Analisis Jenis Soal
+          <ChartBarIcon aria-hidden="true" className="w-3.5 h-3.5" /> Analisis Jenis Soal
         </h3>
 
         {questionTypeStats.length > 0 ? (
@@ -125,7 +132,14 @@ export const AnalysisCards: React.FC<AnalysisCardsProps> = ({
                     <span>{stat.typeName}</span>
                     <span>{stat.percentage}%</span>
                   </div>
-                  <div className="h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                  <div
+                    role="progressbar"
+                    aria-valuenow={stat.percentage}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`${stat.typeName}: ${stat.percentage} persen`}
+                    className="h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"
+                  >
                     <div
                       className={`h-full ${colorClass} transition-all duration-1000`}
                       style={{ width: `${stat.percentage}%` }}

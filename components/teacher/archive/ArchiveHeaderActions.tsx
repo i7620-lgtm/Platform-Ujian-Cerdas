@@ -4,11 +4,12 @@ import {
   PencilIcon,
   CloudArrowUpIcon,
   PrinterIcon,
-  FilePdfIcon,
   TableCellsIcon,
   DocumentDuplicateIcon,
   SparklesIcon,
 } from "../../Icons";
+import { ArrowLeft, Download, FileText } from "lucide-react";
+import { MobileInfoModalButton } from "../../ui/MobileInfoModalButton";
 
 interface ArchiveHeaderActionsProps {
   exam: Exam;
@@ -57,125 +58,177 @@ export const ArchiveHeaderActions: React.FC<ArchiveHeaderActionsProps> = ({
   onGenerateAI,
   hasAiAnalysis,
 }) => {
+  const formattedArchiveDate = exam.createdAt
+    ? new Date(exam.createdAt).toLocaleDateString("id-ID", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "Tanggal tidak diketahui";
+
   return (
-    <div className="p-6 bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 rounded-2xl shadow-sm print:hidden">
+    <div className="p-4 sm:p-6 bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700 rounded-2xl shadow-sm print:hidden">
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2">
-              Pratinjau Arsip:{" "}
-              <span className="text-indigo-600 dark:text-indigo-400">
-                {exam.config.subject}
-              </span>
-              <button
-                onClick={onEditMetadata}
-                className="p-1 text-slate-400 hover:text-indigo-600 transition-colors"
-                title="Edit Info"
-              >
-                <PencilIcon className="w-5 h-5" />
-              </button>
-            </h2>
-            {sourceType === "LOCAL" && (
-              <span className="px-2 py-0.5 bg-gray-100 text-gray-500 rounded text-[10px] font-bold uppercase border border-gray-200">
-                Local File
-              </span>
-            )}
-            {sourceType === "CLOUD" && (
-              <span className="px-2 py-0.5 bg-blue-50 text-blue-600 rounded text-[10px] font-bold uppercase border border-blue-100">
-                Cloud Storage
-              </span>
-            )}
+        <div className="w-full xl:w-auto min-w-0">
+          <div className="flex items-start sm:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <h2 className="text-lg sm:text-xl font-bold text-slate-800 dark:text-white flex items-center gap-2 min-w-0">
+                <span className="truncate">
+                  <span className="hidden sm:inline">Pratinjau Arsip: </span>
+                  <span className="text-indigo-600 dark:text-indigo-400">
+                    {exam.config.subject}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={onEditMetadata}
+                  aria-label="Edit informasi arsip"
+                  className="p-1.5 text-slate-400 hover:text-indigo-600 transition-colors shrink-0"
+                  title="Edit Info"
+                >
+                  <PencilIcon className="w-4 h-4 sm:w-5 sm:h-5" />
+                </button>
+              </h2>
+              {sourceType === "LOCAL" && (
+                <span className="px-2 py-0.5 bg-gray-100 dark:bg-slate-700 text-gray-500 dark:text-slate-300 rounded text-[10px] font-bold uppercase border border-gray-200 dark:border-slate-600">
+                  Local File
+                </span>
+              )}
+              {sourceType === "CLOUD" && (
+                <span className="px-2 py-0.5 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-300 rounded text-[10px] font-bold uppercase border border-blue-100 dark:border-blue-800">
+                  Cloud Storage
+                </span>
+              )}
+            </div>
+
+            <MobileInfoModalButton
+              title={`Arsip: ${exam.config.subject}`}
+              description="Rincian identitas arsip ujian yang sedang dibuka."
+              items={[
+                `Kode Ujian: ${exam.code}`,
+                `Diarsipkan: ${formattedArchiveDate}`,
+                `Sekolah: ${exam.authorSchool || "-"}`,
+                `Author ID: ${exam.authorId || "NONE"}`,
+                sourceType === "CLOUD" && currentCloudFilename
+                  ? `Berkas Cloud: ${currentCloudFilename}`
+                  : "Sumber: Berkas Lokal",
+              ]}
+            />
           </div>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 font-code slashed-zero">
-            {exam.code} •{" "}
-            {exam.createdAt
-              ? `Diarsipkan pada ${new Date(exam.createdAt).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`
-              : "Tanggal tidak diketahui"}
+
+          <p className="hidden sm:block text-sm text-slate-500 dark:text-slate-400 mt-1 font-code slashed-zero">
+            {exam.code} • Diarsipkan pada {formattedArchiveDate}
             {exam.authorSchool ? ` • ${exam.authorSchool}` : ""} • ID:{" "}
             {exam.authorId ? `"${exam.authorId}"` : "NONE"}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto xl:justify-end">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full xl:w-auto xl:justify-end">
           <button
+            type="button"
             onClick={onReset}
-            className="flex-1 sm:flex-none px-4 py-2 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold uppercase rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 transition-all"
+            aria-label="Kembali dan muat arsip lain"
+            title="Muat Arsip Lain"
+            className="min-h-[40px] min-w-[40px] px-3 sm:px-4 py-2 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold uppercase rounded-xl sm:rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 transition-all inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            Muat Lain
+            <ArrowLeft className="w-4 h-4 sm:hidden" />
+            <span className="hidden sm:inline">Muat Lain</span>
           </button>
 
           {sourceType === "LOCAL" && onUploadToCloud && (
             <button
+              type="button"
               onClick={() => onUploadToCloud()}
               disabled={isLoadingCloud}
-              className="flex-1 sm:flex-none px-4 py-2 bg-emerald-600 text-white text-xs font-bold uppercase rounded-lg hover:bg-emerald-700 transition-all shadow-md shadow-emerald-100 dark:shadow-emerald-900/30 flex items-center justify-center gap-2"
+              aria-label="Simpan arsip ke Cloud"
+              title="Simpan ke Cloud"
+              className="min-h-[40px] min-w-[40px] px-3 sm:px-4 py-2 bg-emerald-600 text-white text-xs font-bold uppercase rounded-xl sm:rounded-lg hover:bg-emerald-700 transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
             >
               {isLoadingCloud ? (
-                <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
               ) : (
                 <CloudArrowUpIcon className="w-4 h-4" />
               )}
-              <span>Simpan ke Cloud</span>
+              <span className="hidden sm:inline">Simpan ke Cloud</span>
             </button>
           )}
 
           {onDownloadJSON && (
             <button
+              type="button"
               onClick={onDownloadJSON}
-              className="flex-1 sm:flex-none px-4 py-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold uppercase rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-white transition-all border border-slate-200 dark:border-slate-600 flex items-center justify-center gap-2 shadow-sm"
+              aria-label="Unduh Arsip JSON"
+              className="min-h-[40px] min-w-[40px] px-3 sm:px-4 py-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold uppercase rounded-xl sm:rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-white transition-all border border-slate-200 dark:border-slate-600 flex items-center justify-center gap-2 shadow-sm cursor-pointer"
               title="Unduh file JSON terbaru (dengan hasil AI)"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
-              <span>Unduh Arsip JSON</span>
+              <Download className="w-4 h-4" />
+              <span className="hidden sm:inline">Unduh Arsip JSON</span>
             </button>
           )}
 
           <button
+            type="button"
             onClick={onPrint}
-            className="flex-1 sm:flex-none px-4 py-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold uppercase rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-white transition-all border border-slate-200 dark:border-slate-600 flex items-center justify-center gap-2 shadow-sm"
+            aria-label="Cetak Arsip"
+            title="Print Arsip"
+            className="min-h-[40px] min-w-[40px] px-3 sm:px-4 py-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold uppercase rounded-xl sm:rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-white transition-all border border-slate-200 dark:border-slate-600 flex items-center justify-center gap-2 shadow-sm cursor-pointer"
           >
-            <PrinterIcon className="w-4 h-4" /> Print Arsip
+            <PrinterIcon className="w-4 h-4" />
+            <span className="hidden sm:inline">Print Arsip</span>
           </button>
           <button
+            type="button"
             onClick={onDownloadPDF}
-            className="flex-1 sm:flex-none px-4 py-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold uppercase rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-white transition-all border border-slate-200 dark:border-slate-600 flex items-center justify-center gap-2 shadow-sm"
+            aria-label="Unduh Soal PDF"
+            className="min-h-[40px] min-w-[40px] px-3 sm:px-4 py-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold uppercase rounded-xl sm:rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-white transition-all border border-slate-200 dark:border-slate-600 flex items-center justify-center gap-2 shadow-sm cursor-pointer"
             title="Pratinjau & Cetak Naskah Soal (PDF)"
           >
-            <DocumentDuplicateIcon className="w-4 h-4 text-slate-400" /> SOAL PDF
+            <FileText className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+            <span className="hidden sm:inline">SOAL PDF</span>
           </button>
           <button
+            type="button"
             onClick={onDownloadExcel}
-            className="flex-1 sm:flex-none px-4 py-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold uppercase rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-white transition-all border border-slate-200 dark:border-slate-600 flex items-center justify-center gap-2 shadow-sm"
+            aria-label="Unduh Data Excel"
+            title="Excel Data"
+            className="min-h-[40px] min-w-[40px] px-3 sm:px-4 py-2 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-bold uppercase rounded-xl sm:rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-slate-800 dark:hover:text-white transition-all border border-slate-200 dark:border-slate-600 flex items-center justify-center gap-2 shadow-sm cursor-pointer"
           >
-            <TableCellsIcon className="w-4 h-4" /> Excel Data
+            <TableCellsIcon className="w-4 h-4" />
+            <span className="hidden sm:inline">Excel Data</span>
           </button>
           <button
+            type="button"
             onClick={() => onReuseExam(exam)}
-            className="flex-1 sm:flex-none px-4 py-2 bg-indigo-600 dark:bg-indigo-600 text-white text-xs font-bold uppercase rounded-lg hover:bg-indigo-700 dark:hover:bg-indigo-700 transition-all shadow-md shadow-indigo-100 dark:shadow-indigo-900/30 flex items-center gap-2"
+            aria-label="Duplikasi Soal"
+            className="min-h-[40px] min-w-[40px] px-3 sm:px-4 py-2 bg-indigo-600 dark:bg-indigo-600 text-white text-xs font-bold uppercase rounded-xl sm:rounded-lg hover:bg-indigo-700 dark:hover:bg-indigo-700 transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
             title="Duplikasi Soal"
           >
-            <DocumentDuplicateIcon className="w-4 h-4" /> Duplikasi Soal
+            <DocumentDuplicateIcon className="w-4 h-4" />
+            <span className="hidden sm:inline">Duplikasi Soal</span>
           </button>
 
           {isNoAuthor && onReclaimArchive && (
             <button
+              type="button"
               onClick={onReclaimArchive}
               disabled={isLoadingCloud}
-              className="flex-1 sm:flex-none px-4 py-2 bg-rose-500 text-white text-xs font-bold uppercase rounded-lg hover:bg-rose-600 transition-all shadow-md shadow-rose-100 dark:shadow-rose-900/30 flex items-center justify-center gap-2"
+              aria-label="Klaim Arsip"
+              title="Klaim Arsip"
+              className="min-h-[40px] min-w-[40px] px-3 sm:px-4 py-2 bg-rose-500 text-white text-xs font-bold uppercase rounded-xl sm:rounded-lg hover:bg-rose-600 transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer"
             >
               {isLoadingCloud ? (
-                <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
               ) : (
                 <CloudArrowUpIcon className="w-4 h-4" />
               )}
-              <span>Klaim Arsip</span>
+              <span className="hidden sm:inline">Klaim Arsip</span>
             </button>
           )}
         </div>
       </div>
-      <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div className="flex flex-wrap gap-2">
+      <div className="mt-4 sm:mt-6 pt-3 sm:pt-4 border-t border-slate-100 dark:border-slate-700 flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 sm:gap-4">
+        <div className="flex flex-nowrap sm:flex-wrap gap-1.5 sm:gap-2 overflow-x-auto pb-1 sm:pb-0 custom-scrollbar">
           {(
             (hasAiAnalysis ? ["DETAIL", "STUDENTS", "ANALYSIS", "CLASS_ANALYSIS", "AI_ANALYSIS"] : ["DETAIL", "STUDENTS", "ANALYSIS", "CLASS_ANALYSIS"]) as ArchiveTab[]
           ).map((tab) => {
@@ -192,8 +245,9 @@ export const ArchiveHeaderActions: React.FC<ArchiveHeaderActionsProps> = ({
             return (
               <button
                 key={tab}
+                type="button"
                 onClick={() => setActiveTab(tab)}
-                className={`px-4 py-2 rounded-lg text-sm font-bold transition-colors ${activeTab === tab ? "bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300" : "text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700"}`}
+                className={`min-h-[40px] px-3.5 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${activeTab === tab ? "bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300" : "text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700"}`}
               >
                 {label}
               </button>
@@ -202,11 +256,12 @@ export const ArchiveHeaderActions: React.FC<ArchiveHeaderActionsProps> = ({
         </div>
         {(activeTab === "CLASS_ANALYSIS" || activeTab === "AI_ANALYSIS") && onGenerateAI && (
           <button
+            type="button"
             onClick={onGenerateAI}
-            className="flex-shrink-0 px-4 py-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-sm font-bold rounded-lg shadow-md transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+            className="min-h-[40px] flex-shrink-0 px-4 py-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs sm:text-sm font-bold rounded-lg shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
           >
             <SparklesIcon className="w-4 h-4 text-amber-300" />
-            Prompt & Impor
+            <span>Prompt & Impor</span>
           </button>
         )}
       </div>

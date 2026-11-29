@@ -68,6 +68,115 @@ export interface ChartData {
   cartesianConfig?: CartesianConfig;
 }
 
+export type Scene3DMaterialPreset =
+  | 'matte'
+  | 'glossy'
+  | 'metallic'
+  | 'glass'
+  | 'wood'
+  | 'wireframe';
+
+export type Scene3DPrimitiveType =
+  | 'box'
+  | 'cylinder'
+  | 'cone'
+  | 'sphere'
+  | 'torus'
+  | 'prism'
+  | 'pyramid'
+  | 'capsule'
+  | 'tube_curve'
+  | 'plane'
+  | 'wireframe_edges'
+  | 'axis_helper'
+  | 'grid_floor'
+  | 'vector_arrow'
+  | 'orbit_ring';
+
+export type Scene3DAnimationType =
+  | 'none'
+  | 'rotate_y'
+  | 'rotate_x'
+  | 'orbit'
+  | 'oscillate'
+  | 'pulse_scale';
+
+export interface Scene3DObjectDimensions {
+  width?: number;
+  height?: number;
+  depth?: number;
+  radius?: number;
+  radiusTop?: number;
+  radiusBottom?: number;
+  tube?: number;
+  sides?: number;
+  points?: [number, number, number][];
+  length?: number;
+  direction?: [number, number, number];
+}
+
+export interface Scene3DObjectSpec {
+  id?: string;
+  name?: string;
+  type: Scene3DPrimitiveType;
+  position?: [number, number, number];
+  rotation?: [number, number, number];
+  scale?: [number, number, number];
+  dimensions?: Scene3DObjectDimensions;
+  material?: {
+    preset?: Scene3DMaterialPreset;
+    color?: string;
+    opacity?: number;
+    wireframe?: boolean;
+    emissive?: string;
+    emissiveIntensity?: number;
+  };
+  animation?: {
+    type: Scene3DAnimationType;
+    speed?: number;
+    amplitude?: number;
+    axis?: 'x' | 'y' | 'z';
+    phase?: number;
+    syncGroup?: string;
+    orbitRadius?: number;
+    center?: [number, number, number];
+  };
+  showEdges?: boolean;
+  edgeColor?: string;
+  dashedEdges?: boolean;
+}
+
+export interface Scene3DLabelSpec {
+  text: string;
+  position: [number, number, number];
+  color?: string;
+}
+
+export interface Scene3DCameraPreset {
+  label: string;
+  position: [number, number, number];
+  target?: [number, number, number];
+}
+
+export interface Scene3DSpec {
+  title?: string;
+  caption?: string;
+  subjectContext?: 'geometry' | 'chemistry' | 'physics' | 'astronomy' | 'biology' | 'general';
+  environment?: 'studio' | 'science_lab' | 'solar_space';
+  background?: 'light_studio' | 'neutral_grid' | 'space_dark';
+  autoRotate?: boolean;
+  camera?: {
+    position?: [number, number, number];
+    target?: [number, number, number];
+    minDistance?: number;
+    maxDistance?: number;
+    presets?: Scene3DCameraPreset[];
+  };
+  objects: Scene3DObjectSpec[];
+  labels?: Scene3DLabelSpec[];
+  fallbackSvg?: string;
+}
+
 export interface Question {
   id: string;
   questionText: string;
@@ -78,10 +187,12 @@ export interface Question {
   audioUrl?: string; // URL Audio
   listeningScript?: string; // Naskah percakapan / narasi listening audio (Text-to-Speech)
   videoUrl?: string; // URL Video stimulus jika tersedia
+  maxMediaPlays?: number; // Batas maksimal jumlah pemutaran audio/video oleh siswa (kosong/0 = tanpa batas)
   optionImages?: (string | null)[];
   chartData?: ChartData; 
   optionCharts?: (ChartData | null)[];
   correctAnswerChart?: ChartData;
+  scene3d?: Scene3DSpec; // Spesifikasi adegan 3D deklaratif Three.js untuk stimulus spasial
   
   // Metadata Baru
   category?: string; // e.g., "Teks Prosedur", "Aljabar"
@@ -90,7 +201,7 @@ export interface Question {
   kisiKisi?: string; // NEW: Kisi-kisi materi per soal
   imagePrompt?: string; // Prompt deskripsi visual AI untuk stimulus gambar
   imageSearchKeyword?: string;
-  visualStimulusType?: 'none' | 'geometry' | 'chart' | 'table' | 'wikimedia_photo' | 'ai_svg';
+  visualStimulusType?: 'none' | 'geometry' | 'chart' | 'table' | 'wikimedia_photo' | 'ai_svg' | 'scene_3d';
   svgPrompt?: string;
   svgStyle?: string;
 

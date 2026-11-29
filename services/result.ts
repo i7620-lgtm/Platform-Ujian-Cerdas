@@ -89,8 +89,8 @@ export class ResultService {
             student: studentInfo,
             examCode: row.exam_code as string, 
             answers: answers, // CRITICAL FIX: Fallback to empty object if null
-            score: row.score as number, 
-            correctAnswers: row.correct_answers as number,
+            score: typeof row.score === 'number' ? Math.round(row.score) || 0 : Math.round(Number(row.score ?? 0)) || 0, 
+            correctAnswers: typeof row.correct_answers === 'number' ? Math.round(row.correct_answers) || 0 : Math.round(Number(row.correct_answers ?? 0)) || 0,
             totalQuestions: row.total_questions as number, 
             completionTime: validCompletionTime,
             status: row.status as ResultStatus, 
@@ -558,13 +558,13 @@ export class ResultService {
                     ...sanitizedBase.student,
                     resultId: rpcData.id
                 },
-                score: rpcData.score,
-                correctAnswers: rpcData.correct_answers,
-                wrongAnswers: rpcData.wrong_answers,
-                unansweredQuestions: rpcData.unanswered_questions,
+                score: Math.round(Number(rpcData.score ?? 0)) || 0,
+                correctAnswers: Math.round(Number(rpcData.correct_answers ?? 0)) || 0,
+                wrongAnswers: rpcData.wrong_answers !== undefined && rpcData.wrong_answers !== null ? Math.round(Number(rpcData.wrong_answers)) || 0 : undefined,
+                unansweredQuestions: rpcData.unanswered_questions !== undefined && rpcData.unanswered_questions !== null ? Math.round(Number(rpcData.unanswered_questions)) || 0 : undefined,
                 totalQuestions: rpcData.total_questions || sanitizedBase.totalQuestions,
-                maxScore: rpcData.max_score,
-                minScore: rpcData.min_score,
+                maxScore: rpcData.max_score !== undefined && rpcData.max_score !== null ? Math.round(Number(rpcData.max_score)) || 0 : undefined,
+                minScore: rpcData.min_score !== undefined && rpcData.min_score !== null ? Math.round(Number(rpcData.min_score)) || 0 : undefined,
                 isOlympiadMode: rpcData.is_olympiad,
                 status: rpcData.status,
                 device_id: deviceId || undefined,
@@ -1023,8 +1023,8 @@ export class ResultService {
           return {
               id: payload.id !== undefined ? Number(payload.id) : (validResultId ?? undefined),
               answers: payload.answers || params.nextAnswers,
-              score: Number(payload.score ?? params.nextScore),
-              correctAnswers: Number(payload.correct_answers ?? params.nextCorrectAnswers),
+              score: Math.round(Number(payload.score ?? params.nextScore)) || 0,
+              correctAnswers: Math.round(Number(payload.correct_answers ?? params.nextCorrectAnswers)) || 0,
               totalQuestions:
                   payload.total_questions !== undefined
                       ? Number(payload.total_questions)
@@ -1109,8 +1109,8 @@ export class ResultService {
       return {
           id: Number(updatedRow.id),
           answers: savedAnswers,
-          score: Number(updatedRow.score),
-          correctAnswers: Number(updatedRow.correct_answers),
+          score: Math.round(Number(updatedRow.score)) || 0,
+          correctAnswers: Math.round(Number(updatedRow.correct_answers)) || 0,
           totalQuestions:
               updatedRow.total_questions !== undefined
                   ? Number(updatedRow.total_questions)

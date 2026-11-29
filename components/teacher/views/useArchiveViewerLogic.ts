@@ -7,6 +7,14 @@ import { storageService } from "../../../services/storage";
 import { useArchiveViewer } from "../useArchiveViewer";
 import type { AnalysisTargetItem } from "../archive/AiAnalysisTargetModal";
 import { showAlertModal, showConfirmModal, showToast } from "../../../stores/feedbackStore";
+import {
+  compareAbsentByDigits,
+  compareClassNames,
+  createAbsentDigitResolver,
+  extractCleanClassLabel,
+  normalizeClassToken,
+  normalizeTextToken,
+} from "../../../utils/studentIdentity";
 
 interface UseArchiveViewerLogicProps {
   archiveViewer: any;
@@ -153,25 +161,40 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
   // Sorting & filters memoized
   const sortedResults = React.useMemo(() => {
     if (!archiveData) return [];
+    const getDigits = createAbsentDigitResolver(
+      archiveData.results,
+      archiveData.exam?.config?.targetClasses,
+    );
     return [...archiveData.results].sort((a, b) => {
-      const schoolA = a.student.schoolName || "";
-      const schoolB = b.student.schoolName || "";
+      const schoolA = normalizeTextToken(a.student.schoolName);
+      const schoolB = normalizeTextToken(b.student.schoolName);
       const schoolCompare = schoolA.localeCompare(schoolB, undefined, {
+        numeric: true,
         sensitivity: "base",
       });
       if (schoolCompare !== 0) return schoolCompare;
 
-      const classA = a.student.class || "";
-      const classB = b.student.class || "";
-      const c = classA.localeCompare(classB, undefined, {
-        numeric: true,
-        sensitivity: "base",
-      });
+      const c = compareClassNames(
+        a.student.class,
+        b.student.class,
+        a.student.schoolName,
+        b.student.schoolName,
+      );
       if (c !== 0) return c;
 
-      const absA = parseInt(a.student.absentNumber) || 0;
-      const absB = parseInt(b.student.absentNumber) || 0;
-      return absA - absB;
+      const absCompare = compareAbsentByDigits(
+        a.student.absentNumber,
+        b.student.absentNumber,
+        getDigits(a.student.class, a.student.schoolName),
+        getDigits(b.student.class, b.student.schoolName),
+      );
+      if (absCompare !== 0) return absCompare;
+
+      return (a.student.fullName || "").localeCompare(
+        b.student.fullName || "",
+        undefined,
+        { sensitivity: "base" },
+      );
     });
   }, [archiveData]);
 
@@ -180,7 +203,9 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
     const schools = new Set(
       archiveData.results.map((r) => r.student.schoolName || "Tanpa Sekolah"),
     );
-    return Array.from(schools).sort() as string[];
+    return (Array.from(schools) as string[]).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
+    );
   }, [archiveData]);
 
   const uniqueClasses = React.useMemo<string[]>(() => {
@@ -191,12 +216,16 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
         (r) => (r.student.schoolName || "Tanpa Sekolah") === selectedSchool,
       );
     }
-    const classes = new Set(
-      results.map((r) => String(r.student.class || "Tanpa Kelas")),
-    );
-    return (Array.from(classes) as string[]).sort((a, b) =>
-      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
-    );
+    const classMap = new Map<string, string>();
+    for (const r of results) {
+      const cleanCls =
+        extractCleanClassLabel(r.student.class, r.student.schoolName) || "Tanpa Kelas";
+      const tok = normalizeClassToken(cleanCls) || cleanCls.toLowerCase();
+      if (!classMap.has(tok)) {
+        classMap.set(tok, cleanCls);
+      }
+    }
+    return Array.from(classMap.values()).sort((a, b) => compareClassNames(a, b));
   }, [archiveData, selectedSchool]);
 
   const filteredResults = React.useMemo(() => {
@@ -207,7 +236,14 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
       );
     }
     if (selectedClass !== "ALL") {
-      results = results.filter((r) => String(r.student.class || "Tanpa Kelas") === selectedClass);
+      const selectedTok =
+        normalizeClassToken(selectedClass) || selectedClass.toLowerCase();
+      results = results.filter((r) => {
+        const cleanCls =
+          extractCleanClassLabel(r.student.class, r.student.schoolName) || "Tanpa Kelas";
+        const rowTok = normalizeClassToken(cleanCls) || cleanCls.toLowerCase();
+        return cleanCls === selectedClass || rowTok === selectedTok;
+      });
     }
     return results;
   }, [sortedResults, selectedSchool, selectedClass]);
@@ -303,7 +339,7 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
           (r) => r.student.class === className,
         );
         const scores = classResults.map(
-          (r) => studentStatsMap.get(r.student.studentId)?.score ?? (r.score || 0),
+          (r) => Math.round(Number(studentStatsMap.get(r.student.studentId)?.score ?? (r.score || 0))) || 0,
         );
         const times = classResults
           .map((r) => studentStatsMap.get(r.student.studentId)?.duration ?? (r.completionTime || 0))
@@ -313,14 +349,14 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
           classResults.length > 0
             ? Math.round(
                 scores.reduce((a, b) => a + b, 0) / classResults.length,
-              )
+              ) || 0
             : 0;
         const averageTime =
           times.length > 0
             ? Math.round(times.reduce((a, b) => a + b, 0) / times.length)
             : 0;
-        const lowestScore = classResults.length > 0 ? Math.min(...scores) : 0;
-        const highestScore = classResults.length > 0 ? Math.max(...scores) : 0;
+        const lowestScore = classResults.length > 0 ? Math.round(Math.min(...scores)) || 0 : 0;
+        const highestScore = classResults.length > 0 ? Math.round(Math.max(...scores)) || 0 : 0;
 
         const passCount = scores.filter(
           (s) => s >= (archiveData.exam.config.kkm || 75),
@@ -365,14 +401,14 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
   const averageScore =
     realStudentCount > 0
       ? Math.round(
-          filteredResults.reduce((acc, r) => acc + r.score, 0) /
+          filteredResults.reduce((acc, r) => acc + (Math.round(Number(r.score ?? 0)) || 0), 0) /
             realStudentCount,
-        )
+        ) || 0
       : 0;
   const highestScore =
-    realStudentCount > 0 ? Math.max(...filteredResults.map((r) => r.score)) : 0;
+    realStudentCount > 0 ? Math.round(Math.max(...filteredResults.map((r) => Math.round(Number(r.score ?? 0)) || 0))) || 0 : 0;
   const lowestScore =
-    realStudentCount > 0 ? Math.min(...filteredResults.map((r) => r.score)) : 0;
+    realStudentCount > 0 ? Math.round(Math.min(...filteredResults.map((r) => Math.round(Number(r.score ?? 0)) || 0))) || 0 : 0;
   const validCompletionTimes = filteredResults
     .filter((r) => r.completionTime !== undefined && r.completionTime !== null)
     .map((r) => r.completionTime as number);

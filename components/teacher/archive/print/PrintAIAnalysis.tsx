@@ -30,8 +30,8 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({ title, content
       (n > 1 ? n - 1 : 1);
     const stdDev = Math.sqrt(variance);
     return {
-      mean: Math.round(mean * 10) / 10,
-      stdDev: Math.round(stdDev * 10) / 10 || 5,
+      mean: Math.round(mean) || 0,
+      stdDev: Math.round(stdDev) || 5,
       count: n,
     };
   }, [results]);

@@ -190,7 +190,7 @@ export const TutorialPage: React.FC<TutorialPageProps> = ({ onBack }) => {
           <div className="bg-white dark:bg-slate-800 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
             <div className="flex justify-between items-center text-xs font-bold mb-1.5">
               <span className="text-slate-700 dark:text-slate-200">Sebaran Kompetensi Kelas</span>
-              <span className="text-indigo-600 dark:text-indigo-400">Rata-rata: 78,5</span>
+              <span className="text-indigo-600 dark:text-indigo-400">Rata-rata: 79</span>
             </div>
             <div className="grid grid-cols-4 gap-1 text-[10px] text-center font-bold">
               <div className="bg-rose-50 dark:bg-rose-950/40 text-rose-600 p-1 rounded">Bimbingan (2)</div>

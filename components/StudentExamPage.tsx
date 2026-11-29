@@ -8,6 +8,7 @@ import { StudentExamNavDrawer } from "./student/exam/StudentExamNavDrawer";
 import { StudentExamQuestionCard } from "./student/exam/StudentExamQuestionCard";
 import { StudentExamCompletionCard } from "./student/exam/StudentExamCompletionCard";
 import { StudentDialogModal } from "./student/StudentDialogModal";
+import { StudentExamKioskOverlay } from "./student/exam/StudentExamKioskOverlay";
 
 const FONT_STEP_CONFIGS: FontStepConfig[] = [
   { step: -2, percentage: 80, qSizeRem: 0.825, optSizeRem: 0.775, inputSizeRem: 1.0, lineHeight: 1.55, label: "Sangat Kecil" },
@@ -81,8 +82,15 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
     examDialog,
     closeExamDialog,
     confirmExamDialog,
+    activateKioskSession,
+    reenterKioskFullscreen,
+    kioskViolationOverlay,
+    kioskStatusNotice,
+    dismissKioskStatusNotice,
+    liveAnnouncement,
   } = useStudentExamLogic({ exam, student, initialData, onSubmit, onUpdate });
 
+  const mainContentRef = useRef<HTMLElement>(null);
   const [isSessionBannerDismissed, setIsSessionBannerDismissed] = useState(false);
   const [expandedHints, setExpandedHints] = useState<Record<string, boolean>>({});
   const isSubmittingRef = useRef(isSubmitting);
@@ -140,7 +148,15 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
 
   const handleStartIntro = useCallback(() => {
     setShowConfigIntro(false);
-  }, [setShowConfigIntro]);
+    void activateKioskSession();
+    setTimeout(() => {
+      try {
+        mainContentRef.current?.focus({ preventScroll: true });
+      } catch {
+        // ignore
+      }
+    }, 60);
+  }, [setShowConfigIntro, activateKioskSession]);
 
   const [fontStep, setFontStep] = useState<number>(() => {
     try {
@@ -349,6 +365,10 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
       e.preventDefault();
     };
 
+    const handleDrop = (e: DragEvent) => {
+      e.preventDefault();
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const isCtrlOrCmd = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -361,8 +381,10 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
 
       if (
         e.key === "F12" ||
-        (isCtrlOrCmd && e.shiftKey && ["i", "j", "c"].includes(key)) ||
-        (isCtrlOrCmd && key === "u")
+        e.key === "PrintScreen" ||
+        (isMonitoring && e.key === "F11") ||
+        (isCtrlOrCmd && e.shiftKey && ["i", "j", "c", "s"].includes(key)) ||
+        (isCtrlOrCmd && ["u", "p", "s"].includes(key))
       ) {
         e.preventDefault();
         return;
@@ -378,27 +400,69 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
       }
     };
 
+    // Enforce anti-translate attribute and class on <html> during active exam
+    const htmlEl = document.documentElement;
+    const prevTranslateAttr = htmlEl.getAttribute("translate");
+    const hadNoTranslateClass = htmlEl.classList.contains("notranslate");
+    htmlEl.setAttribute("translate", "no");
+    htmlEl.classList.add("notranslate");
+
     document.addEventListener("contextmenu", handleContextMenu, { capture: true });
     document.addEventListener("selectstart", handleSelectStart, { capture: true });
     document.addEventListener("dragstart", handleDragStart, { capture: true });
+    document.addEventListener("drop", handleDrop, { capture: true });
     document.addEventListener("copy", handleCopy, { capture: true });
     document.addEventListener("cut", handleCut, { capture: true });
     document.addEventListener("paste", handlePaste, { capture: true });
     document.addEventListener("keydown", handleKeyDown, { capture: true });
 
     return () => {
+      if (prevTranslateAttr === null) {
+        htmlEl.removeAttribute("translate");
+      } else {
+        htmlEl.setAttribute("translate", prevTranslateAttr);
+      }
+      if (!hadNoTranslateClass) {
+        htmlEl.classList.remove("notranslate");
+      }
       document.removeEventListener("contextmenu", handleContextMenu, { capture: true });
       document.removeEventListener("selectstart", handleSelectStart, { capture: true });
       document.removeEventListener("dragstart", handleDragStart, { capture: true });
+      document.removeEventListener("drop", handleDrop, { capture: true });
       document.removeEventListener("copy", handleCopy, { capture: true });
       document.removeEventListener("cut", handleCut, { capture: true });
       document.removeEventListener("paste", handlePaste, { capture: true });
       document.removeEventListener("keydown", handleKeyDown, { capture: true });
     };
-  }, []);
+  }, [isMonitoring]);
 
   return (
-    <div className="min-h-[100dvh] bg-[#F8FAFC] dark:bg-slate-950 font-sans exam-secure-shield select-none pb-[calc(10rem+env(safe-area-inset-bottom,0px))] safe-px transition-colors duration-300">
+    <div
+      translate="no"
+      className="notranslate min-h-[100dvh] bg-[#F8FAFC] dark:bg-slate-950 font-sans exam-secure-shield select-none pb-[calc(10rem+env(safe-area-inset-bottom,0px))] safe-px transition-colors duration-300"
+    >
+      <a
+        href="#exam-main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[300] focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-indigo-600 focus:text-white focus:text-xs focus:font-bold focus:shadow-lg"
+      >
+        Lewati ke daftar soal
+      </a>
+
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {liveAnnouncement.priority === "polite" && liveAnnouncement.message
+          ? liveAnnouncement.id % 2 === 0
+            ? liveAnnouncement.message
+            : `${liveAnnouncement.message}\u00A0`
+          : ""}
+      </div>
+      <div role="alert" aria-live="assertive" aria-atomic="true" className="sr-only">
+        {liveAnnouncement.priority === "assertive" && liveAnnouncement.message
+          ? liveAnnouncement.id % 2 === 0
+            ? liveAnnouncement.message
+            : `${liveAnnouncement.message}\u00A0`
+          : ""}
+      </div>
+
       {showConfigIntro && (
         <StudentExamIntroModal
           exam={activeExam}
@@ -452,7 +516,11 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
       />
 
       <main
-        className={`w-full max-w-full mx-auto px-2.5 sm:px-6 exam-main-safe space-y-4 sm:space-y-8 exam-content-scalable exam-font-step-${fontStep}`}
+        id="exam-main-content"
+        ref={mainContentRef}
+        tabIndex={-1}
+        aria-label={`Lembar soal ujian ${activeExam.config.subject || ""}`.trim()}
+        className={`w-full max-w-full mx-auto px-2.5 sm:px-6 exam-main-safe space-y-4 sm:space-y-8 exam-content-scalable exam-font-step-${fontStep} focus:outline-none`}
         style={
           {
             "--exam-prose-size": `${currentFontConfig.qSizeRem}rem`,
@@ -494,7 +562,10 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
         {isSessionGracePeriodActive && !isSessionBannerDismissed && (
           <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-amber-800 dark:text-amber-200 text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 shrink-0">
+              <div
+                aria-hidden="true"
+                className="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300 shrink-0"
+              >
                 <ClockIcon className="w-5 h-5" />
               </div>
               <div>
@@ -514,7 +585,7 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
               aria-label="Lanjut Mengerjakan"
             >
               <span>Lanjut Mengerjakan</span>
-              <CheckIcon className="w-3.5 h-3.5 text-amber-950 dark:text-amber-100" />
+              <CheckIcon className="w-3.5 h-3.5 text-amber-950 dark:text-amber-100" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -551,6 +622,9 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
               key={q.id}
               question={q}
               questionNumber={num}
+              examCode={activeExam.code}
+              studentId={student.studentId}
+              isPreview={student.class === "PREVIEW" || student.studentId.includes("PREVIEW")}
               answered={answered}
               isMissing={isMissing}
               answerValue={answers[q.id] || ""}
@@ -593,6 +667,13 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
             : closeExamDialog
         }
         onClose={closeExamDialog}
+      />
+
+      <StudentExamKioskOverlay
+        violationOverlay={kioskViolationOverlay}
+        statusNotice={kioskStatusNotice}
+        onReenterFullscreen={() => void reenterKioskFullscreen()}
+        onDismissNotice={dismissKioskStatusNotice}
       />
     </div>
   );

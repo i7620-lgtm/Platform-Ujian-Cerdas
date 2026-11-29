@@ -62,21 +62,21 @@ export const FinishedAnalysisTab: React.FC<FinishedAnalysisTabProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-6 lg:grid-cols-5 gap-3 sm:gap-4">
         <StatWidget
           label={isOlympiad ? "Rata-rata Skor" : "Rata-rata"}
-          value={isOlympiad ? `${averageScore} pt` : averageScore}
+          value={isOlympiad ? `${Math.round(averageScore) || 0} pt` : Math.round(averageScore) || 0}
           color="bg-indigo-50"
           icon={ChartBarIcon}
           className="sm:col-span-2 lg:col-span-1"
         />
         <StatWidget
           label={isOlympiad ? "Skor Tertinggi" : "Tertinggi"}
-          value={isOlympiad ? `${highestScore} pt` : highestScore}
+          value={isOlympiad ? `${Math.round(highestScore) || 0} pt` : Math.round(highestScore) || 0}
           color="bg-emerald-50"
           icon={CheckCircleIcon}
           className="sm:col-span-2 lg:col-span-1"
         />
         <StatWidget
           label={isOlympiad ? "Skor Terendah" : "Terendah"}
-          value={isOlympiad ? `${lowestScore} pt` : lowestScore}
+          value={isOlympiad ? `${Math.round(lowestScore) || 0} pt` : Math.round(lowestScore) || 0}
           color="bg-rose-50"
           icon={XMarkIcon}
           className="sm:col-span-2 lg:col-span-1"
@@ -107,7 +107,7 @@ export const FinishedAnalysisTab: React.FC<FinishedAnalysisTabProps> = ({
                 <span>🏆</span> Distribusi Medali & Capaian Olimpiade
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Evaluasi capaian peserta berdasarkan rentang skor olimpiade resmi (Skor Maksimal: {olympiadMedalDistribution.maxPossibleScore} pt).
+                Evaluasi capaian peserta berdasarkan rentang skor olimpiade resmi (Skor Maksimal: {Math.round(olympiadMedalDistribution.maxPossibleScore) || 0} pt).
               </p>
             </div>
             <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 self-start sm:self-auto">

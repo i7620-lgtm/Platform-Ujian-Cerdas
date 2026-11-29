@@ -118,12 +118,25 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
         : "-",
     ];
 
+    const cleanHtmlForExcel = (raw: unknown, has3d?: boolean, title3d?: string): string => {
+      const cleaned = String(raw || "")
+        .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual] ")
+        .replace(/<img\b[^>]*>/gi, " [Gambar] ")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const note3d = has3d
+        ? ` [Visual 3D${title3d ? `: ${title3d}` : ""}]`
+        : "";
+      return `${cleaned}${note3d}`.trim();
+    };
+
     // Add user answers
     scorableQuestions.forEach((q) => {
       const ans = r.answers[q.id];
       let ansStr = "-";
       if (ans) {
-        ansStr = String(ans).replace(/<[^>]*>/g, "");
+        ansStr = cleanHtmlForExcel(ans) || "-";
       }
       row.push(ansStr);
     });
@@ -156,7 +169,10 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
         const ans = r.answers[q.id];
         if (ans !== undefined && ans !== null && String(ans).trim() !== "") {
           answeredCount++;
-          const val = String(ans).replace(/<[^>]*>/g, "").trim();
+          const val = String(ans)
+            .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual] ")
+            .replace(/<[^>]*>/g, "")
+            .trim();
           answerCounts[val] = (answerCounts[val] || 0) + 1;
           const num = parseFloat(val);
           if (!isNaN(num)) {
@@ -168,15 +184,22 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
 
       const total = results.length;
       const partRate = total > 0 ? Math.round((answeredCount / total) * 100) : 0;
-      const avgStr = numericCount > 0 ? ` (Rata-rata: ${(numericSum / numericCount).toFixed(1)})` : "";
+      const avgStr = numericCount > 0 ? ` (Rata-rata: ${Math.round(numericSum / numericCount)})` : "";
 
       const distStr = Object.entries(answerCounts)
         .map(([k, v]) => `${k}: ${v}`)
         .join(", ");
 
+      const cleanQuestionText = `${String(q.questionText || "")
+        .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual] ")
+        .replace(/<img\b[^>]*>/gi, " [Gambar] ")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()}${q.scene3d ? ` [Visual 3D${q.scene3d.title ? `: ${q.scene3d.title}` : ""}]` : ""}`.trim();
+
       analisisSoalData.push([
         String(idx + 1),
-        q.questionText.replace(/<[^>]*>/g, ""),
+        cleanQuestionText,
         `Kuisioner / Angket (Non-Skor)`,
         `Partisipasi ${partRate}%${avgStr}`,
         `${answeredCount} Respon`,
@@ -191,7 +214,10 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
       const status = checkAnswerStatus(q, r.answers);
       if (status === "CORRECT") correctCount++;
       if (ans) {
-        const val = String(ans).replace(/<[^>]*>/g, "");
+        const val = String(ans)
+          .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual] ")
+          .replace(/<[^>]*>/g, "")
+          .trim();
         answerCounts[val] = (answerCounts[val] || 0) + 1;
       }
     });
@@ -204,7 +230,10 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
     if (q.questionType === "MULTIPLE_CHOICE" && q.options) {
       distStr = q.options
         .map((opt) => {
-          const cleanOpt = opt.replace(/<[^>]*>/g, "");
+          const cleanOpt = String(opt || "")
+            .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual] ")
+            .replace(/<[^>]*>/g, "")
+            .trim();
           const count = answerCounts[cleanOpt] || 0;
           return `${cleanOpt}: ${count}`;
         })
@@ -213,9 +242,16 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
       distStr = JSON.stringify(answerCounts);
     }
 
+    const cleanQuestionText = `${String(q.questionText || "")
+      .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual] ")
+      .replace(/<img\b[^>]*>/gi, " [Gambar] ")
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()}${q.scene3d ? ` [Visual 3D${q.scene3d.title ? `: ${q.scene3d.title}` : ""}]` : ""}`.trim();
+
     analisisSoalData.push([
       String(idx + 1),
-      q.questionText.replace(/<[^>]*>/g, ""),
+      cleanQuestionText,
       q.questionType,
       String(correctRate),
       String(correctCount),

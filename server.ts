@@ -13,6 +13,7 @@ import {
   sendExamContentResponse,
 } from "./server/examContent.ts";
 import { moderateExamContentOnServer } from "./server/contentModeration.ts";
+import { handleMediaProxyRequest } from "./server/mediaProxy.ts";
 
 function extractBearerToken(headers: Record<string, any>): string {
   const raw = String(headers?.authorization || headers?.Authorization || "").trim();
@@ -41,6 +42,8 @@ async function startServer() {
       ...(turso ? { turso } : {}),
     });
   });
+
+  app.post("/api/media-proxy", handleMediaProxyRequest);
 
   app.post("/api/moderate-content", async (req, res) => {
     try {

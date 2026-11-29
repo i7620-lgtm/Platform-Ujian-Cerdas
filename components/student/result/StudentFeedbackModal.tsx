@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { StarIcon, CheckCircleIcon, XMarkIcon } from "../../Icons";
 import { supabase } from "../../../lib/supabase";
 
@@ -41,6 +41,17 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
   const [isSubmitted, setIsSubmitted] = useState(false);
 
   const activeRating = hoverRating || rating;
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
 
   const toggleTag = (tag: string) => {
     setSelectedTags((prev) =>
@@ -115,6 +126,9 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
   return (
     <div
       id="modal-feedback-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="feedback-modal-title"
       className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in"
     >
       <div
@@ -126,18 +140,18 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
           onClick={onClose}
           type="button"
           aria-label="Tutup"
-          className="absolute top-4 right-4 p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="absolute top-4 right-4 p-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
         >
-          <XMarkIcon className="w-5 h-5" />
+          <XMarkIcon aria-hidden="true" className="w-5 h-5" />
         </button>
 
         <div className="p-6 sm:p-8">
           {isSubmitted ? (
-            <div className="py-6 flex flex-col items-center space-y-3 animate-fade-in">
-              <div className="w-16 h-16 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-500 flex items-center justify-center shadow-inner">
+            <div role="status" className="py-6 flex flex-col items-center space-y-3 animate-fade-in">
+              <div aria-hidden="true" className="w-16 h-16 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-500 flex items-center justify-center shadow-inner">
                 <CheckCircleIcon className="w-10 h-10 animate-bounce" />
               </div>
-              <h3 className="text-lg font-black text-slate-800 dark:text-white tracking-tight">
+              <h3 id="feedback-modal-title" className="text-lg font-black text-slate-800 dark:text-white tracking-tight">
                 Terima Kasih Banyak!
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-[260px]">
@@ -148,10 +162,10 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
             <form onSubmit={handleSubmit} className="space-y-4">
               {/* Header Icon & Title */}
               <div className="space-y-1">
-                <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-900/20 text-amber-500 mb-2 shadow-sm">
+                <div aria-hidden="true" className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-900/20 text-amber-500 mb-2 shadow-sm">
                   <StarIcon className="w-6 h-6 fill-amber-400 text-amber-400" />
                 </div>
-                <h3 className="text-xl font-black text-slate-800 dark:text-white tracking-tight">
+                <h3 id="feedback-modal-title" className="text-xl font-black text-slate-800 dark:text-white tracking-tight">
                   Bagaimana Pengalaman Anda?
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
@@ -161,11 +175,13 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
 
               {/* Star Rating Controls */}
               <div className="py-2 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-800/80 px-4">
-                <div className="flex items-center justify-center gap-2 sm:gap-3 py-1">
+                <div role="radiogroup" aria-label="Penilaian bintang 1 sampai 5" className="flex items-center justify-center gap-2 sm:gap-3 py-1">
                   {[1, 2, 3, 4, 5].map((star) => (
                     <button
                       key={star}
                       type="button"
+                      role="radio"
+                      aria-checked={rating === star}
                       onClick={() => {
                         setHoverRating(null);
                         setRating(star);
@@ -176,10 +192,11 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
                       onPointerLeave={(e) => {
                         if (e.pointerType === "mouse") setHoverRating(null);
                       }}
-                      className="p-1 sm:p-1.5 focus:outline-none transition-transform hover:scale-125 active:scale-95"
-                      aria-label={`Beri rating ${star} bintang`}
+                      className="p-1 sm:p-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-xl transition-transform hover:scale-125 active:scale-95 cursor-pointer"
+                      aria-label={`Beri ${star} dari 5 bintang`}
                     >
                       <StarIcon
+                        aria-hidden="true"
                         className={`w-8 h-8 transition-colors ${
                           star <= activeRating
                             ? "fill-amber-400 text-amber-400 drop-shadow-sm"
@@ -190,29 +207,31 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
                   ))}
                 </div>
                 <p
+                  aria-live="polite"
                   className={`text-xs font-bold transition-all mt-1 ${
                     RATING_DESCRIPTIONS[activeRating]?.color || "text-slate-500"
                   }`}
                 >
-                  {RATING_DESCRIPTIONS[activeRating]?.emoji}{" "}
+                  <span aria-hidden="true">{RATING_DESCRIPTIONS[activeRating]?.emoji} </span>
                   {RATING_DESCRIPTIONS[activeRating]?.text}
                 </p>
               </div>
 
               {/* Quick Tags Selection */}
               <div className="text-left space-y-1.5">
-                <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 block">
+                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 block">
                   Kesan & Fitur (Opsional):
-                </label>
-                <div className="flex flex-wrap gap-1.5">
+                </span>
+                <div role="group" aria-label="Pilihan kesan cepat" className="flex flex-wrap gap-1.5">
                   {SUGGESTED_TAGS.map((tag) => {
                     const isSelected = selectedTags.includes(tag);
                     return (
                       <button
                         key={tag}
                         type="button"
+                        aria-pressed={isSelected}
                         onClick={() => toggleTag(tag)}
-                        className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border transition-all ${
+                        className={`text-[11px] font-semibold min-h-[36px] px-2.5 py-1 rounded-full border transition-all cursor-pointer ${
                           isSelected
                             ? "bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-300 border-indigo-200 dark:border-indigo-700"
                             : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:border-slate-300"

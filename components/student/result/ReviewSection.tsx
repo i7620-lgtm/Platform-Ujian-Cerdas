@@ -1,7 +1,10 @@
 import React, { useState } from "react";
-import type { Exam, Result, ChartData } from "../../../types";
+import type { Exam, Result, ChartData, Scene3DSpec } from "../../../types";
 import { isAnswerMatch, parseList, normalize, sanitizeHtml } from "../../teacher/examUtils";
 import { ChartRenderer } from "../../ChartRenderer";
+import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
+import { Scene3DViewer } from "../../Scene3DViewer";
+import { enrichAccessibleMathHtml } from "../../../utils/mathRenderer";
 import {
   LightBulbIcon,
   AcademicCapIcon,
@@ -12,8 +15,9 @@ import {
 const renderQuestionTextWithChart = (
   html: string,
   chartData: ChartData | undefined,
+  scene3d?: Scene3DSpec,
 ) => {
-  let sanitized = sanitizeHtml(html);
+  let sanitized = enrichAccessibleMathHtml(sanitizeHtml(html));
   if (/\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]/i.test(sanitized)) {
     sanitized = sanitized.replace(
       /(?:<p>)?\s*\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]\s*(?:<\/p>)?/gi,
@@ -25,10 +29,11 @@ const renderQuestionTextWithChart = (
 
   if (!chartData) {
     return (
-      <div
+      <SafeHtmlStimulus
+        html={sanitized}
+        scene3d={scene3d}
         className={questionProseClass}
-        dangerouslySetInnerHTML={{ __html: sanitized }}
-      ></div>
+      />
     );
   }
 
@@ -39,13 +44,14 @@ const renderQuestionTextWithChart = (
   if (!chartNode) {
     return (
       <>
-        <div
+        <SafeHtmlStimulus
+          html={sanitized}
           className={questionProseClass}
-          dangerouslySetInnerHTML={{ __html: sanitized }}
-        ></div>
+        />
         <div className="mb-4 w-full max-w-3xl mx-auto min-w-0 overflow-hidden">
           <ChartRenderer data={chartData} />
         </div>
+        {scene3d && <Scene3DViewer scene={scene3d} />}
       </>
     );
   }
@@ -61,7 +67,7 @@ const renderQuestionTextWithChart = (
     <div className={questionProseClass}>
       {parts.map((part, index) => (
         <React.Fragment key={index}>
-          <div dangerouslySetInnerHTML={{ __html: part }}></div>
+          <SafeHtmlStimulus html={part} />
           {index < parts.length - 1 && (
             <div className="my-4 w-full max-w-3xl mx-auto min-w-0 overflow-hidden">
               <ChartRenderer data={chartData} />
@@ -69,6 +75,7 @@ const renderQuestionTextWithChart = (
           )}
         </React.Fragment>
       ))}
+      {scene3d && <Scene3DViewer scene={scene3d} />}
     </div>
   );
 };
@@ -96,7 +103,11 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
   };
 
   return (
-    <div className="mt-8 space-y-4 text-left border-t border-slate-50 dark:border-slate-800 pt-6 sm:pt-8 animate-fade-in min-w-0 max-w-full">
+    <section
+      id="student-review-section"
+      aria-label="Pembahasan dan rekapan jawaban"
+      className="mt-8 space-y-4 text-left border-t border-slate-50 dark:border-slate-800 pt-6 sm:pt-8 animate-fade-in min-w-0 max-w-full"
+    >
       {exam.questions
         .filter((q) => q.questionType !== "INFO")
         .map((q, idx) => {
@@ -162,6 +173,8 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
             isCorrect = false;
             try {
               if (q.questionType === "TRUE_FALSE") {
+                const unwrapParagraph = (t: string) =>
+                  (t || "").replace(/^\s*<p[^>]*>/i, "").replace(/<\/p>\s*$/i, "").trim();
                 const ansObj = rawStudentAns ? JSON.parse(rawStudentAns) : {};
                 isAnsweredByStudent = Boolean(ansObj && typeof ansObj === "object" && Object.keys(ansObj).length > 0);
                 const trueLabel = (q.categoryLabels && q.categoryLabels[0]) || "Benar";
@@ -180,14 +193,14 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                           : ansObj[i] === false
                             ? falseLabel
                             : "-";
-                      return `• ${r.text.replace(/<[^>]*>/g, "")}: <strong>${valLabel}</strong>`;
+                      return `• ${unwrapParagraph(r.text)}: <strong>${valLabel}</strong>`;
                     })
                     .join("<br/>") || studentAns;
                 displayCorrectAns =
                   q.trueFalseRows
                     ?.map(
                       (r) =>
-                        `• ${r.text.replace(/<[^>]*>/g, "")}: <strong>${r.answer ? trueLabel : falseLabel}</strong>`,
+                        `• ${unwrapParagraph(r.text)}: <strong>${r.answer ? trueLabel : falseLabel}</strong>`,
                     )
                     .join("<br/>") || correctAns;
               } else {
@@ -212,13 +225,15 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
               }
             } catch {
               if (q.questionType === "TRUE_FALSE") {
+                const unwrapParagraph = (t: string) =>
+                  (t || "").replace(/^\s*<p[^>]*>/i, "").replace(/<\/p>\s*$/i, "").trim();
                 const trueLabel = (q.categoryLabels && q.categoryLabels[0]) || "Benar";
                 const falseLabel = (q.categoryLabels && q.categoryLabels[1]) || "Salah";
                 displayCorrectAns =
                   q.trueFalseRows
                     ?.map(
                       (r) =>
-                        `• ${r.text.replace(/<[^>]*>/g, "")}: <strong>${r.answer ? trueLabel : falseLabel}</strong>`,
+                        `• ${unwrapParagraph(r.text)}: <strong>${r.answer ? trueLabel : falseLabel}</strong>`,
                     )
                     .join("<br/>") || correctAns;
               } else if (q.questionType === "MATCHING") {
@@ -240,14 +255,18 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
           const solutionContent = q.solutionSteps || q.explanation || "";
 
           return (
-            <div
+            <article
               key={q.id}
+              aria-labelledby={`review-q-heading-${q.id}`}
               className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 hover:border-slate-200 dark:hover:border-slate-600 transition-colors min-w-0 max-w-full overflow-hidden"
             >
               <div className="flex items-center justify-between gap-2 mb-3">
-                <span className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-widest shrink-0">
+                <h4
+                  id={`review-q-heading-${q.id}`}
+                  className="text-[10px] font-black uppercase text-slate-400 dark:text-slate-500 tracking-widest shrink-0"
+                >
                   Soal {idx + 1}
-                </span>
+                </h4>
                 {q.questionType === "QUESTIONNAIRE" ? (
                   <span className="text-[10px] font-black px-2.5 py-1 rounded-lg uppercase tracking-wide bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300">
                     Respon Tercatat
@@ -274,7 +293,7 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                   </span>
                 )}
               </div>
-              {renderQuestionTextWithChart(q.questionText, q.chartData)}
+              {renderQuestionTextWithChart(q.questionText, q.chartData, q.scene3d)}
 
               <div className="text-xs space-y-2.5 sm:space-y-2 bg-white dark:bg-slate-900 p-3 sm:p-3.5 rounded-xl border border-slate-100 dark:border-slate-700 min-w-0 max-w-full overflow-hidden">
                 <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1.5 sm:gap-3 min-w-0">
@@ -293,22 +312,26 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                             ? "text-emerald-600 dark:text-emerald-400"
                             : "text-rose-600 dark:text-rose-400"
                     }`}
-                    dangerouslySetInnerHTML={{
-                      __html: sanitizeHtml(displayStudentAns),
-                    }}
-                  ></div>
+                  >
+                    <SafeHtmlStimulus
+                      html={enrichAccessibleMathHtml(sanitizeHtml(displayStudentAns))}
+                      inline
+                      hideControls
+                    />
+                  </div>
                 </div>
                 {showKeys && q.questionType !== "QUESTIONNAIRE" && (
                   <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start border-t border-slate-100 dark:border-slate-800 pt-2.5 sm:pt-2 mt-2 gap-1.5 sm:gap-3 min-w-0">
                     <span className="text-[11px] sm:text-xs text-slate-400 dark:text-slate-500 font-bold shrink-0">
                       Kunci Jawaban:
                     </span>
-                    <div
-                      className="text-left sm:text-right font-black text-slate-700 dark:text-slate-300 option-content w-full sm:w-auto sm:flex-1 min-w-0 max-w-full break-words leading-relaxed [&_p]:inline [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_img]:max-w-full [&_img]:h-auto [&_svg]:max-w-full [&_table]:text-[11px]"
-                      dangerouslySetInnerHTML={{
-                        __html: sanitizeHtml(displayCorrectAns),
-                      }}
-                    ></div>
+                    <div className="text-left sm:text-right font-black text-slate-700 dark:text-slate-300 option-content w-full sm:w-auto sm:flex-1 min-w-0 max-w-full break-words leading-relaxed [&_p]:inline [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_img]:max-w-full [&_img]:h-auto [&_svg]:max-w-full [&_table]:text-[11px]">
+                      <SafeHtmlStimulus
+                        html={enrichAccessibleMathHtml(sanitizeHtml(displayCorrectAns))}
+                        inline
+                        hideControls
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -323,15 +346,17 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleHint(q.id)}
+                        aria-expanded={Boolean(openHints[q.id])}
+                        aria-controls={`review-hint-panel-${q.id}`}
                         className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-amber-100/50 dark:hover:bg-amber-900/30 transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <LightBulbIcon className="w-4 h-4 text-amber-500 shrink-0" />
+                          <LightBulbIcon aria-hidden="true" className="w-4 h-4 text-amber-500 shrink-0" />
                           <span className="text-xs font-bold text-amber-800 dark:text-amber-300 truncate">
                             Petunjuk Pengerjaan
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0 text-amber-600 dark:text-amber-400 text-[11px] font-semibold">
+                        <div aria-hidden="true" className="flex items-center gap-1.5 shrink-0 text-amber-600 dark:text-amber-400 text-[11px] font-semibold">
                           <span>{openHints[q.id] ? "Tutup" : "Buka"}</span>
                           {openHints[q.id] ? (
                             <ChevronUpIcon className="w-3.5 h-3.5" />
@@ -342,12 +367,13 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                       </button>
 
                       {openHints[q.id] && (
-                        <div className="px-3.5 pb-3.5 pt-1 text-xs text-slate-700 dark:text-slate-200 border-t border-amber-100 dark:border-amber-900/40 leading-relaxed min-w-0 max-w-full overflow-hidden">
-                          <div
+                        <div
+                          id={`review-hint-panel-${q.id}`}
+                          className="px-3.5 pb-3.5 pt-1 text-xs text-slate-700 dark:text-slate-200 border-t border-amber-100 dark:border-amber-900/40 leading-relaxed min-w-0 max-w-full overflow-hidden"
+                        >
+                          <SafeHtmlStimulus
+                            html={enrichAccessibleMathHtml(sanitizeHtml(q.hint))}
                             className="prose prose-sm dark:prose-invert max-w-full min-w-0 break-words text-slate-700 dark:text-slate-200 [&_p]:my-1 [&_img]:max-w-full [&_img]:h-auto [&_svg]:max-w-full [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_table]:text-xs"
-                            dangerouslySetInnerHTML={{
-                              __html: sanitizeHtml(q.hint),
-                            }}
                           />
                         </div>
                       )}
@@ -360,15 +386,17 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleSteps(q.id)}
+                        aria-expanded={Boolean(openSteps[q.id])}
+                        aria-controls={`review-steps-panel-${q.id}`}
                         className="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-indigo-100/50 dark:hover:bg-indigo-900/30 transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <AcademicCapIcon className="w-4 h-4 text-indigo-500 shrink-0" />
+                          <AcademicCapIcon aria-hidden="true" className="w-4 h-4 text-indigo-500 shrink-0" />
                           <span className="text-xs font-bold text-indigo-800 dark:text-indigo-300 truncate">
                             Pembahasan Jawaban & Langkah Penyelesaian
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0 text-indigo-600 dark:text-indigo-400 text-[11px] font-semibold">
+                        <div aria-hidden="true" className="flex items-center gap-1.5 shrink-0 text-indigo-600 dark:text-indigo-400 text-[11px] font-semibold">
                           <span>{openSteps[q.id] ? "Tutup" : "Buka"}</span>
                           {openSteps[q.id] ? (
                             <ChevronUpIcon className="w-3.5 h-3.5" />
@@ -379,12 +407,13 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                       </button>
 
                       {openSteps[q.id] && (
-                        <div className="px-3.5 pb-3.5 pt-1 text-xs text-slate-700 dark:text-slate-200 border-t border-indigo-100 dark:border-indigo-900/40 leading-relaxed min-w-0 max-w-full overflow-hidden">
-                          <div
+                        <div
+                          id={`review-steps-panel-${q.id}`}
+                          className="px-3.5 pb-3.5 pt-1 text-xs text-slate-700 dark:text-slate-200 border-t border-indigo-100 dark:border-indigo-900/40 leading-relaxed min-w-0 max-w-full overflow-hidden"
+                        >
+                          <SafeHtmlStimulus
+                            html={enrichAccessibleMathHtml(sanitizeHtml(solutionContent))}
                             className="prose prose-sm dark:prose-invert max-w-full min-w-0 break-words text-slate-700 dark:text-slate-200 [&_p]:my-1 [&_img]:max-w-full [&_img]:h-auto [&_svg]:max-w-full [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_table]:text-xs"
-                            dangerouslySetInnerHTML={{
-                              __html: sanitizeHtml(solutionContent),
-                            }}
                           />
                         </div>
                       )}
@@ -392,9 +421,9 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                   )}
                 </div>
               )}
-            </div>
+            </article>
           );
         })}
-    </div>
+    </section>
   );
 };

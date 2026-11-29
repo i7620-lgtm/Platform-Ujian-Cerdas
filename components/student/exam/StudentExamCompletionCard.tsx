@@ -23,22 +23,23 @@ export const StudentExamCompletionCard: React.FC<StudentExamCompletionCardProps>
   onSubmit,
 }) => {
   return (
-    <div
+    <section
+      aria-labelledby="exam-completion-heading"
       data-math-ignore="true"
       className="mt-6 sm:mt-10 mb-24 sm:mb-28 p-4 sm:p-10 rounded-2xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl"
     >
       <div className="max-w-2xl mx-auto flex flex-col items-center text-center">
         {answeredCount === totalQuestions ? (
-          <div className="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/80 flex items-center justify-center mb-4 shadow-xs">
+          <div aria-hidden="true" className="w-14 h-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/80 flex items-center justify-center mb-4 shadow-xs">
             <CheckCircleIcon className="w-8 h-8" />
           </div>
         ) : (
-          <div className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800/80 flex items-center justify-center mb-4 shadow-xs">
+          <div aria-hidden="true" className="w-14 h-14 rounded-2xl bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800/80 flex items-center justify-center mb-4 shadow-xs">
             <ExclamationTriangleIcon className="w-8 h-8" />
           </div>
         )}
 
-        <h3 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mb-2">
+        <h3 id="exam-completion-heading" className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mb-2">
           {answeredCount === totalQuestions
             ? "Semua Soal Telah Dijawab!"
             : "Lembar Akhir Pengerjaan Ujian"}
@@ -65,7 +66,8 @@ export const StudentExamCompletionCard: React.FC<StudentExamCompletionCardProps>
                   key={id}
                   type="button"
                   onClick={() => scrollToQuestion(id)}
-                  className="min-h-[40px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors cursor-pointer shadow-xs active:scale-95"
+                  aria-label={`Lompat ke soal nomor ${num}`}
+                  className="min-h-[44px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors cursor-pointer shadow-xs active:scale-95"
                   title={`Loncat ke soal nomor ${num}`}
                 >
                   Soal #{num}
@@ -81,10 +83,10 @@ export const StudentExamCompletionCard: React.FC<StudentExamCompletionCardProps>
           disabled={isSubmitting}
           className="w-full sm:w-auto min-w-[260px] min-h-[48px] px-8 py-4 bg-slate-900 hover:bg-indigo-600 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white rounded-2xl font-black text-sm sm:text-base transition-colors flex items-center justify-center gap-3 shadow-xl hover:shadow-indigo-500/25 active:scale-[0.98] disabled:opacity-70 cursor-pointer"
         >
-          <CheckCircleIcon className="w-5 h-5 shrink-0" />
+          <CheckCircleIcon aria-hidden="true" className="w-5 h-5 shrink-0" />
           <span>{isSubmitting ? "Mengirim Jawaban..." : "Selesai & Kumpulkan Jawaban"}</span>
         </button>
       </div>
-    </div>
+    </section>
   );
 });

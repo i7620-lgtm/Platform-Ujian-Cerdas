@@ -16,6 +16,8 @@ import {
   CheckSquare,
   Sliders,
   Headphones,
+  Box,
+  PlayCircle,
 } from "lucide-react";
 import type { Question } from "../../../types";
 import {
@@ -24,6 +26,11 @@ import {
   type CognitiveFramework,
 } from "./externalAiPromptBuilder";
 import { parseExternalAiOutput, type ParseResult } from "./externalAiParser";
+import { rehostQuestionExternalMedia } from "../../../utils/mediaRehost";
+import { showAlertModal } from "../../../stores/feedbackStore";
+import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
+import { sanitizeHtml } from "../examUtils";
+import { hasSmilAnimationInHtml } from "../../../utils/svgRepair";
 
 interface ExternalAiPromptPanelProps {
   onQuestionsGenerated: (questions: Question[], mode: "manual" | "auto") => void;
@@ -228,13 +235,17 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
   ]);
   const [kisiKisi, setKisiKisi] = useState("");
   const [includeVisuals, setIncludeVisuals] = useState(true);
+  const [enableAnimatedSvg, setEnableAnimatedSvg] = useState(false);
+  const [enableVisual3d, setEnableVisual3d] = useState(false);
   const [includeAudioVideo, setIncludeAudioVideo] = useState(false);
+  const [showVisualPreview, setShowVisualPreview] = useState(false);
 
   const [copied, setCopied] = useState(false);
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
 
   const [pastedText, setPastedText] = useState("");
   const [parseResult, setParseResult] = useState<ParseResult | null>(null);
+  const [isDeploying, setIsDeploying] = useState(false);
 
   const activeCognitiveLevels =
     cognitiveFramework === "TKA" ? selectedTkaLevels : selectedBloomLevels;
@@ -275,6 +286,9 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
     cognitiveLevels: activeCognitiveLevels,
     kisiKisi,
     includeVisuals,
+    enableVisual2d: includeVisuals,
+    enableAnimatedSvg: includeVisuals && enableAnimatedSvg,
+    enableVisual3d,
     includeAudioVideo,
     enableScoreWeighting,
     defaultScoreWeight: 1,
@@ -332,9 +346,35 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
     }
   };
 
-  const handleDeployQuestions = () => {
-    if (parseResult && parseResult.success && parseResult.questions.length > 0) {
-      onQuestionsGenerated(parseResult.questions, "auto");
+  const handleDeployQuestions = async () => {
+    if (!parseResult || !parseResult.success || parseResult.questions.length === 0 || isDeploying) {
+      return;
+    }
+
+    setIsDeploying(true);
+    try {
+      const processedQuestions: Question[] = [];
+      let totalRejected = 0;
+
+      for (const q of parseResult.questions) {
+        const res = await rehostQuestionExternalMedia(q, {
+          allowDataUrlFallback: true,
+        });
+        processedQuestions.push(res.question);
+        totalRejected += res.rejectedUrls.length;
+      }
+
+      if (totalRejected > 0) {
+        void showAlertModal({
+          title: "Sebagian Gambar Eksternal Diblokir",
+          message: `${totalRejected} tautan gambar pihak ketiga di luar whitelist CDN gagal disimpan otomatis ke CDN resmi dan telah ditolak demi keamanan. Anda dapat mengunggah gambar pengganti langsung di editor soal.`,
+          tone: "warning",
+        });
+      }
+
+      onQuestionsGenerated(processedQuestions, "auto");
+    } finally {
+      setIsDeploying(false);
     }
   };
 
@@ -548,15 +588,21 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                     </button>
                   </div>
 
-                  {/* Sakelar Visual SVG Kompak */}
-                  <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700" title="Aktifkan pembuatan gambar representatif (Poster, Infografis, Bagan, Geometri SVG)">
+                  {/* Sakelar Visual 2D (SVG) + Sub-sakelar Animasi SMIL */}
+                  <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700" title="Aktifkan pembuatan gambar 2D presisi tinggi (Poster, Infografis, Bagan, Geometri 2D SVG)">
                     <Eye className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                     <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 shrink-0">
-                      Visual SVG
+                      Visual 2D
                     </span>
                     <button
                       type="button"
-                      onClick={() => setIncludeVisuals(!includeVisuals)}
+                      aria-label="Sakelar Visual 2D SVG"
+                      aria-pressed={includeVisuals}
+                      onClick={() => {
+                        const next = !includeVisuals;
+                        setIncludeVisuals(next);
+                        if (!next) setEnableAnimatedSvg(false);
+                      }}
                       className={`w-8 h-4.5 rounded-full transition-colors relative p-0.5 shrink-0 ${
                         includeVisuals ? "bg-indigo-600" : "bg-slate-300 dark:bg-slate-700"
                       }`}
@@ -564,6 +610,53 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                       <div
                         className={`w-3.5 h-3.5 rounded-full bg-white transition-transform ${
                           includeVisuals ? "translate-x-3.5" : "translate-x-0"
+                        }`}
+                      />
+                    </button>
+
+                    {/* Sub-sakelar Animasi Bergerak SMIL */}
+                    <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+                    <button
+                      type="button"
+                      disabled={!includeVisuals}
+                      aria-pressed={includeVisuals && enableAnimatedSvg}
+                      onClick={() => includeVisuals && setEnableAnimatedSvg((v) => !v)}
+                      title={
+                        includeVisuals
+                          ? "Izinkan AI menyisipkan animasi bergerak SVG SMIL native pada materi dinamis (statis saat cetak PDF)"
+                          : "Aktifkan Visual 2D terlebih dahulu untuk mengaktifkan Animasi SMIL"
+                      }
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                        !includeVisuals
+                          ? "opacity-45 cursor-not-allowed bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400"
+                          : enableAnimatedSvg
+                            ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 text-emerald-700 dark:text-emerald-300"
+                            : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-slate-300"
+                      }`}
+                    >
+                      <PlayCircle className="w-3 h-3 shrink-0" />
+                      <span>Animasi SMIL</span>
+                    </button>
+                  </div>
+
+                  {/* Sakelar Visual 3D (Three.js Interaktif) */}
+                  <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700" title="Aktifkan pembuatan model 3D interaktif Three.js untuk bangun ruang, struktur molekul, tata surya, atau fisika spasial (statis saat cetak PDF)">
+                    <Box className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 shrink-0">
+                      Visual 3D
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Sakelar Visual 3D Interaktif"
+                      aria-pressed={enableVisual3d}
+                      onClick={() => setEnableVisual3d((v) => !v)}
+                      className={`w-8 h-4.5 rounded-full transition-colors relative p-0.5 shrink-0 ${
+                        enableVisual3d ? "bg-cyan-600" : "bg-slate-300 dark:bg-slate-700"
+                      }`}
+                    >
+                      <div
+                        className={`w-3.5 h-3.5 rounded-full bg-white transition-transform ${
+                          enableVisual3d ? "translate-x-3.5" : "translate-x-0"
                         }`}
                       />
                     </button>
@@ -875,6 +968,35 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                           <span>Bobot Per Opsi / Baris Aktif</span>
                         </div>
                       )}
+                      {(() => {
+                        const svgCount = parseResult.questions.filter((q) =>
+                          q.questionText?.includes("<svg"),
+                        ).length;
+                        const smilCount = parseResult.questions.filter((q) =>
+                          hasSmilAnimationInHtml(q.questionText || ""),
+                        ).length;
+                        const scene3dCount = parseResult.questions.filter((q) =>
+                          Boolean(q.scene3d),
+                        ).length;
+                        if (svgCount === 0 && scene3dCount === 0) return null;
+                        return (
+                          <div className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 flex flex-wrap items-center justify-between gap-1 pt-0.5 border-t border-emerald-200 dark:border-emerald-900/50">
+                            <span>
+                              Visual: {svgCount > 0 ? `${svgCount} SVG` : ""}
+                              {smilCount > 0 ? ` (${smilCount} SMIL)` : ""}
+                              {svgCount > 0 && scene3dCount > 0 ? " · " : ""}
+                              {scene3dCount > 0 ? `${scene3dCount} Model 3D` : ""}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowVisualPreview((v) => !v)}
+                              className="underline font-bold hover:text-indigo-900 dark:hover:text-indigo-100 cursor-pointer"
+                            >
+                              {showVisualPreview ? "Tutup Pratinjau" : "Lihat Pratinjau"}
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ) : parseResult && !parseResult.success ? (
                     <div className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300 text-[10px] flex items-center gap-1">
@@ -896,19 +1018,66 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
 
             </div>
 
+            {showVisualPreview && parseResult?.success && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3 max-h-[420px] overflow-y-auto">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                    Pratinjau Visual Soal Terdeteksi (2D / SMIL / 3D)
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setShowVisualPreview(false)}
+                    className="text-[11px] font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {parseResult.questions
+                    .map((q, qIdx) => ({ q, qIdx }))
+                    .filter(({ q }) => q.questionText?.includes("<svg") || Boolean(q.scene3d))
+                    .map(({ q, qIdx }) => (
+                      <div
+                        key={q.id || qIdx}
+                        className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                          <span>Soal #{qIdx + 1}</span>
+                          <span>
+                            {q.scene3d
+                              ? "Visual 3D Interaktif"
+                              : hasSmilAnimationInHtml(q.questionText)
+                                ? "SVG Animasi SMIL"
+                                : "SVG 2D"}
+                          </span>
+                        </div>
+                        <SafeHtmlStimulus
+                          html={sanitizeHtml(q.questionText || "")}
+                          scene3d={q.scene3d}
+                          compact3d={true}
+                          className="prose prose-xs dark:prose-invert max-w-none"
+                        />
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+
             {/* FULL-WIDTH BOTTOM BAR: DEPLOY BUTTON */}
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
               <button
                 type="button"
-                disabled={!parseResult?.success || parseResult.questions.length === 0}
+                disabled={!parseResult?.success || parseResult.questions.length === 0 || isDeploying}
                 onClick={handleDeployQuestions}
                 className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:dark:bg-slate-800 disabled:text-slate-400 text-white font-black py-3 px-5 rounded-xl shadow-lg transition-all flex items-center justify-center gap-2 active:scale-95 text-sm"
               >
                 <PlusCircle className="w-5 h-5" />
                 <span>
-                  {parseResult?.success && parseResult.questions.length > 0
-                    ? `Deploy ${parseResult.questions.length} Soal ke Editor (+Nomor Akhir)`
-                    : "Deploy Soal ke Editor"}
+                  {isDeploying
+                    ? "Memverifikasi & Menyimpan Media ke CDN..."
+                    : parseResult?.success && parseResult.questions.length > 0
+                      ? `Deploy ${parseResult.questions.length} Soal ke Editor (+Nomor Akhir)`
+                      : "Deploy Soal ke Editor"}
                 </span>
               </button>
 

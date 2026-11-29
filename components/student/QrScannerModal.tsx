@@ -42,6 +42,17 @@ export const QrScannerModal: React.FC<{
   const [scanError, setScanError] = useState<string | null>(null);
 
   useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
     let isMounted = true;
 
     const initScanner = async () => {
@@ -128,14 +139,19 @@ export const QrScannerModal: React.FC<{
   }, [onScanSuccess]);
 
   return (
-    <div className="fixed inset-0 z-[100] safe-pt safe-pb bg-slate-900/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 animate-fade-in">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="qr-scanner-title"
+      className="fixed inset-0 z-[100] safe-pt safe-pb bg-slate-900/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 animate-fade-in"
+    >
       <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl shadow-2xl w-full max-w-sm relative animate-slide-in-up border border-white dark:border-slate-700">
-        <h3 className="text-center font-black text-slate-800 dark:text-white mb-4 text-lg">
+        <h3 id="qr-scanner-title" className="text-center font-black text-slate-800 dark:text-white mb-4 text-lg">
           Pindai QR Code Ujian
         </h3>
         {scanError ? (
-          <div className="p-5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-center space-y-3">
-            <div className="w-11 h-11 rounded-2xl bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300 flex items-center justify-center mx-auto">
+          <div role="alert" className="p-5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-center space-y-3">
+            <div aria-hidden="true" className="w-11 h-11 rounded-2xl bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300 flex items-center justify-center mx-auto">
               <ExclamationTriangleIcon className="w-6 h-6" />
             </div>
             <p className="text-xs font-medium text-rose-700 dark:text-rose-300 leading-relaxed">
@@ -151,10 +167,10 @@ export const QrScannerModal: React.FC<{
           </div>
         ) : (
           <>
-            <div className="relative rounded-2xl overflow-hidden bg-black aspect-square shadow-inner">
+            <div aria-label="Area pratinjau kamera pemindai QR" className="relative rounded-2xl overflow-hidden bg-black aspect-square shadow-inner">
               <div id="reader-entry" className="w-full h-full"></div>
               {/* Scanning Line Animation */}
-              <div className="absolute inset-0 pointer-events-none overflow-hidden">
+              <div aria-hidden="true" className="absolute inset-0 pointer-events-none overflow-hidden">
                 <div className="w-full h-0.5 bg-emerald-500 shadow-[0_0_15px_rgba(16,185,129,1)] animate-[scan_2s_ease-in-out_infinite]"></div>
                 <style>{`
                              @keyframes scan {
@@ -176,10 +192,10 @@ export const QrScannerModal: React.FC<{
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 w-9 h-9 flex items-center justify-center text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full transition-colors cursor-pointer"
+          className="absolute top-4 right-4 w-11 h-11 flex items-center justify-center text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full transition-colors cursor-pointer"
           aria-label="Tutup pemindai QR"
         >
-          <XMarkIcon className="w-5 h-5" />
+          <XMarkIcon aria-hidden="true" className="w-5 h-5" />
         </button>
       </div>
     </div>

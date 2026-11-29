@@ -85,13 +85,17 @@ const INFO_CONTENT: Record<Exclude<ConfigInfoTopic, null>, InfoEntry> = {
     ],
   },
   detect_behavior: {
-    title: "Deteksi Kecurangan",
+    title: "Deteksi Kecurangan & Mode Kiosk",
     summary:
-      "Mencatat setiap aktivitas keluar aplikasi, berpindah tab browser, atau membuka jendela lain saat ujian berlangsung.",
+      "Mengaktifkan Mode Kiosk (layar penuh, layar tetap menyala, kunci orientasi/keyboard yang didukung) serta mencatat pindah tab, ekstensi AI melayang, terjemahan otomatis, dan layar terbelah.",
     points: [
       {
+        label: "Mode Kiosk & Anti-Ekstensi",
+        text: "Saat siswa menekan Mulai Mengerjakan, browser masuk layar penuh dengan blokir ekstensi AI melayang, anti Google Translate, dan deteksi split-screen/floating window (aman saat keyboard HP muncul untuk mengetik).",
+      },
+      {
         label: "Laporan Pengawas",
-        text: "Jumlah pelanggaran tercatat otomatis pada dasbor monitoring guru untuk bahan pertimbangan integritas ujian.",
+        text: "Seluruh pelanggaran tercatat otomatis pada dasbor Live Monitoring dan hasil ujian guru.",
       },
       {
         label: "Mode PR",
@@ -102,7 +106,7 @@ const INFO_CONTENT: Record<Exclude<ConfigInfoTopic, null>, InfoEntry> = {
   lock_violation: {
     title: "Kunci Akses Jika Melanggar",
     summary:
-      "Pengamanan tingkat lanjut yang langsung menghentikan sesi siswa ketika terdeteksi meninggalkan halaman ujian.",
+      "Pengamanan tingkat lanjut yang langsung menghentikan sesi siswa ketika keluar aplikasi, keluar layar penuh, mengecilkan jendela, atau menyuntikkan ekstensi asing.",
     points: [
       {
         label: "Syarat Aktif",

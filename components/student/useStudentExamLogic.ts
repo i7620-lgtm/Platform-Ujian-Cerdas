@@ -9,6 +9,8 @@ import { useExamAntiCheat } from "../../hooks/useExamAntiCheat";
 import { getOvertimeGraceStatus, isOvertimeAllowedForExam } from "../../utils/scheduleUtils";
 import { measureClientBandwidthBytes, detectClientDevice, countIntegrityViolations } from "../../utils/telemetryUtils";
 import { useTursoSessionStore } from "../../stores/tursoSessionStore";
+import { clearExamMediaPlayCounts } from "../../utils/mediaPlayLimit";
+import { enrichAccessibleMathHtml } from "../../utils/mathRenderer";
 
 export interface ExamDialogState {
   isOpen: boolean;
@@ -103,6 +105,28 @@ export const useStudentExamLogic = ({
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [showConfigIntro, setShowConfigIntro] = useState(true);
+  const [liveAnnouncement, setLiveAnnouncement] = useState<{
+    id: number;
+    message: string;
+    priority: "polite" | "assertive";
+  }>({ id: 0, message: "", priority: "polite" });
+  const announcementSeqRef = useRef(0);
+  const lastSaveAnnounceAtRef = useRef(0);
+  const hasPendingSaveAnnounceRef = useRef(false);
+
+  const announce = useCallback(
+    (message: string, priority: "polite" | "assertive" = "polite") => {
+      const cleanMsg = message.trim();
+      if (!cleanMsg) return;
+      announcementSeqRef.current += 1;
+      setLiveAnnouncement({
+        id: announcementSeqRef.current,
+        message: cleanMsg,
+        priority,
+      });
+    },
+    [],
+  );
 
   const [activeExam, setActiveExam] = useState<Exam>(exam);
   const lastConfigJsonRef = useRef<string>(JSON.stringify(exam.config));
@@ -208,15 +232,24 @@ export const useStudentExamLogic = ({
   const scheduleLocalSave = useCallback(
     (qId: string, delayMs: number) => {
       pendingLastQRef.current = qId;
+      hasPendingSaveAnnounceRef.current = true;
       if (localSaveTimerRef.current) {
         clearTimeout(localSaveTimerRef.current);
       }
       localSaveTimerRef.current = setTimeout(() => {
         localSaveTimerRef.current = null;
         flushLocalProgress();
+        if (hasPendingSaveAnnounceRef.current) {
+          hasPendingSaveAnnounceRef.current = false;
+          const nowMs = Date.now();
+          if (nowMs - lastSaveAnnounceAtRef.current >= 15000) {
+            lastSaveAnnounceAtRef.current = nowMs;
+            announce("Jawaban tersimpan.");
+          }
+        }
       }, delayMs);
     },
-    [flushLocalProgress],
+    [flushLocalProgress, announce],
   );
 
   const executeSubmit = useCallback(
@@ -304,6 +337,7 @@ export const useStudentExamLogic = ({
           });
         } else {
           await storageService.clearLocalProgress(STORAGE_KEY);
+          clearExamMediaPlayCounts(activeExam.code, student.studentId);
         }
 
         try {
@@ -415,7 +449,15 @@ export const useStudentExamLogic = ({
     executeSubmit("completed");
   }, [executeSubmit]);
 
-  const { getTimeLeft, subscribeTimeLeft } = useExamAntiCheat({
+  const {
+    getTimeLeft,
+    subscribeTimeLeft,
+    activateKioskSession,
+    reenterKioskFullscreen,
+    kioskViolationOverlay,
+    kioskStatusNotice,
+    dismissKioskStatusNotice,
+  } = useExamAntiCheat({
     student,
     exam: activeExam,
     initialData,
@@ -427,7 +469,31 @@ export const useStudentExamLogic = ({
     onTeacherForceStop: triggerTeacherForceStop,
     onBeforeFlush: flushLocalProgress,
     isSubmitting,
+    isIntroOpen: showConfigIntro,
   });
+
+  const announced5MinRef = useRef(false);
+  const announced1MinRef = useRef(false);
+  const announced0SecRef = useRef(false);
+
+  useEffect(() => {
+    if (showConfigIntro) return;
+    const unsubscribe = subscribeTimeLeft((seconds) => {
+      if (seconds === Infinity) return;
+      if (seconds <= 0 && !announced0SecRef.current) {
+        announced0SecRef.current = true;
+        announce("Waktu ujian habis. Jawaban sedang dikumpulkan.", "assertive");
+      } else if (seconds > 0 && seconds <= 60 && !announced1MinRef.current) {
+        announced1MinRef.current = true;
+        announced5MinRef.current = true;
+        announce("Perhatian, sisa waktu ujian tinggal 1 menit.", "assertive");
+      } else if (seconds > 60 && seconds <= 300 && !announced5MinRef.current) {
+        announced5MinRef.current = true;
+        announce("Perhatian, sisa waktu ujian tinggal 5 menit.", "polite");
+      }
+    });
+    return unsubscribe;
+  }, [subscribeTimeLeft, showConfigIntro, announce]);
 
   useEffect(() => {
     return () => {
@@ -938,6 +1004,10 @@ export const useStudentExamLogic = ({
           lastSyncedDirtyVersionRef.current = syncAttemptVersion;
           lastSyncedSignatureRef.current = getQuestionAnswersSignature(payloadSnapshot);
           lastServerSyncAtRef.current = Date.now();
+          if (Date.now() - lastSaveAnnounceAtRef.current >= 15000) {
+            lastSaveAnnounceAtRef.current = Date.now();
+            announce("Jawaban tersimpan ke server.");
+          }
           if (typeof res.resultId === "number" && res.resultId > 0) {
             studentResultIdRef.current = res.resultId;
             storageService.saveLocalProgress(STORAGE_KEY, {
@@ -973,6 +1043,7 @@ export const useStudentExamLogic = ({
     activeExam.config.autoSaveInterval,
     activeExam.config.examMode,
     activeExam.config.timeLimit,
+    announce,
     handleSubmit,
     student.class,
     student.fullName,
@@ -1069,8 +1140,33 @@ export const useStudentExamLogic = ({
     const el = document.getElementById(id);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "start" });
+      const focusTarget =
+        (el.querySelector("[data-question-focus='true']") as HTMLElement | null) || el;
+      setTimeout(() => {
+        try {
+          focusTarget.focus({ preventScroll: true });
+        } catch {
+          // ignore
+        }
+      }, 90);
     }
-  }, [activeExam.code, student.studentId]);
+    let displayNum = 0;
+    let targetIsInfo = false;
+    for (const q of activeExam.questions) {
+      if (q.questionType !== "INFO") {
+        displayNum += 1;
+      }
+      if (q.id === id) {
+        targetIsInfo = q.questionType === "INFO";
+        break;
+      }
+    }
+    announce(
+      targetIsInfo
+        ? "Berpindah ke bagian informasi soal."
+        : `Berpindah ke soal nomor ${displayNum}.`,
+    );
+  }, [activeExam.code, activeExam.questions, student.studentId, announce]);
 
   const formatTime = useCallback((s: number) => {
     if (s === Infinity) return "Tanpa Batas Waktu";
@@ -1148,6 +1244,7 @@ export const useStudentExamLogic = ({
       /<video(?![^>]*\bplaysinline\b)/gi,
       '<video playsinline webkit-playsinline',
     );
+    cleaned = enrichAccessibleMathHtml(cleaned);
     if (optimizeHtmlCacheRef.current.size >= 600) {
       const oldestKey = optimizeHtmlCacheRef.current.keys().next().value;
       if (oldestKey !== undefined) optimizeHtmlCacheRef.current.delete(oldestKey);
@@ -1235,5 +1332,12 @@ export const useStudentExamLogic = ({
     examDialog,
     closeExamDialog,
     confirmExamDialog,
+    activateKioskSession,
+    reenterKioskFullscreen,
+    kioskViolationOverlay,
+    kioskStatusNotice,
+    dismissKioskStatusNotice,
+    liveAnnouncement,
+    announce,
   };
 };

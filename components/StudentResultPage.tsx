@@ -390,21 +390,31 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
   const calculatedStats = useMemo(() => {
     const grading = calculateExamScore(enrichedExam, currentResult.answers || {});
     const isOlympiad = !!enrichedExam.config?.isOlympiadMode;
+    const roundedScore = Math.round(Number(currentResult.score ?? grading.score ?? 0)) || 0;
+    const roundedCorrect = Math.round(Number(currentResult.correctAnswers ?? grading.correctAnswers ?? 0)) || 0;
+    const roundedUnanswered = Math.round(Number(currentResult.unansweredQuestions ?? grading.unansweredQuestions ?? 0)) || 0;
+    const roundedWrong = Math.max(
+      0,
+      Math.round(
+        Number(
+          currentResult.wrongAnswers ??
+            grading.wrongAnswers ??
+            (grading.totalQuestions - roundedCorrect - roundedUnanswered),
+        ),
+      ) || 0,
+    );
     return {
-      score: currentResult.score,
-      correctAnswers: currentResult.correctAnswers ?? grading.correctAnswers,
-      wrongAnswers:
-        currentResult.wrongAnswers ??
-        grading.wrongAnswers ??
-        grading.totalQuestions - grading.correctAnswers - (grading.unansweredQuestions || 0),
-      unansweredQuestions: currentResult.unansweredQuestions ?? grading.unansweredQuestions ?? 0,
+      score: roundedScore,
+      correctAnswers: roundedCorrect,
+      wrongAnswers: roundedWrong,
+      unansweredQuestions: roundedUnanswered,
       totalQuestions: currentResult.totalQuestions || grading.totalQuestions,
-      maxScore: currentResult.maxScore ?? grading.maxScore,
-      minScore: currentResult.minScore ?? grading.minScore,
+      maxScore: Math.round(Number(currentResult.maxScore ?? grading.maxScore ?? 100)) || 0,
+      minScore: Math.round(Number(currentResult.minScore ?? grading.minScore ?? 0)) || 0,
       isOlympiadMode: isOlympiad,
-      correctScore: grading.correctScore,
-      wrongPenalty: grading.wrongPenalty,
-      emptyScore: grading.emptyScore,
+      correctScore: Math.round(Number(grading.correctScore ?? 0)) || 0,
+      wrongPenalty: Math.round(Number(grading.wrongPenalty ?? 0)) || 0,
+      emptyScore: Math.round(Number(grading.emptyScore ?? 0)) || 0,
       olympiadScoring: grading.olympiadScoring,
       olympiadTier: grading.olympiadTier,
     };
@@ -457,7 +467,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
         typeof currentResult.score === "number" &&
         !isNaN(currentResult.score) &&
         !isWaitingForServer
-          ? currentResult.score
+          ? Math.round(currentResult.score) || 0
           : 0;
 
       const qrLink = `${window.location.origin}/result/${encodeURIComponent(currentExam.code)}/${encodeURIComponent(currentResult.student.studentId)}`;
@@ -525,7 +535,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     (currentResult.status === "completed" || currentResult.status === "force_closed") &&
     typeof currentResult.score === "number" &&
     !isNaN(currentResult.score)
-      ? currentResult.score
+      ? Math.round(currentResult.score) || 0
       : 0;
 
   return (
@@ -534,24 +544,29 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
       {toggleTheme && (
         <div className="absolute top-[calc(1.5rem+env(safe-area-inset-top,0px))] right-[calc(1.5rem+env(safe-area-inset-right,0px))] z-50">
           <button
+            type="button"
             onClick={toggleTheme}
-            className="p-2.5 rounded-full bg-white/50 dark:bg-slate-800/50 backdrop-blur-md text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition-all shadow-sm border border-white/20 dark:border-slate-700"
+            aria-label={isDarkMode ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
+            aria-pressed={Boolean(isDarkMode)}
+            className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-white/50 dark:bg-slate-800/50 backdrop-blur-md text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition-all shadow-sm border border-white/20 dark:border-slate-700 cursor-pointer"
           >
             {isDarkMode ? (
-              <SunIcon className="w-5 h-5" />
+              <SunIcon aria-hidden="true" className="w-5 h-5" />
             ) : (
-              <MoonIcon className="w-5 h-5" />
+              <MoonIcon aria-hidden="true" className="w-5 h-5" />
             )}
           </button>
         </div>
       )}
 
-      <div
+      <main
+        aria-label="Halaman hasil dan pembahasan ujian"
         className={`w-full ${expandedReview ? "max-w-full" : "max-w-5xl"} text-center animate-gentle-slide transition-all duration-500 relative z-10`}
       >
         <div className="bg-white dark:bg-slate-900 p-5 md:p-8 rounded-[2.5rem] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.05)] dark:shadow-black/30 border border-white dark:border-slate-800 relative overflow-hidden">
           {/* Background decoration */}
           <div
+            aria-hidden="true"
             className={`absolute top-0 left-0 w-full h-2 ${
               isSyncFailed
                 ? "bg-gradient-to-r from-rose-500 to-red-600"
@@ -565,6 +580,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
 
           <div className="mb-6">
             <div
+              aria-hidden="true"
               className={`inline-flex items-center justify-center w-16 h-16 rounded-full mb-4 shadow-sm ${
                 isSyncFailed
                   ? "bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 ring-4 ring-rose-50/70 dark:ring-rose-900/20"
@@ -908,7 +924,11 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
 
                 {/* QR CODE SECTION */}
                 <div className="lg:col-span-3 flex flex-col items-center justify-center p-5 bg-slate-50 dark:bg-slate-800/30 rounded-3xl border border-slate-100 dark:border-slate-800">
-                  <div className="p-2.5 bg-white rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700 mb-3">
+                  <div
+                    role="img"
+                    aria-label="Kode QR verifikasi hasil ujian resmi"
+                    className="p-2.5 bg-white rounded-2xl shadow-sm border border-slate-100 dark:border-slate-700 mb-3"
+                  >
                     <QRCodeCanvas
                       value={`${window.location.origin}/result/${currentExam.code}/${encodeURIComponent(currentResult.student.studentId)}`}
                       size={160}
@@ -938,7 +958,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 pb-3 border-b border-slate-200/60 dark:border-slate-700/60">
                       <div>
                         <h3 className="text-xs font-black text-slate-800 dark:text-white uppercase tracking-wider flex items-center gap-2">
-                          <SparklesIcon className="w-4 h-4 text-indigo-500" />
+                          <SparklesIcon aria-hidden="true" className="w-4 h-4 text-indigo-500" />
                           <span>
                             {config.showCorrectAnswer
                               ? "Rincian Hasil Pengerjaan Soal"
@@ -955,22 +975,22 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
                       {config.showCorrectAnswer ? (
                         <div className="flex items-center gap-3 text-[10px] font-bold text-slate-600 dark:text-slate-400 shrink-0">
                           <span className="flex items-center gap-1">
-                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Benar
+                            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Benar
                           </span>
                           <span className="flex items-center gap-1">
-                            <span className="w-2.5 h-2.5 rounded-full bg-rose-400"></span> Salah
+                            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-rose-400"></span> Salah
                           </span>
                           <span className="flex items-center gap-1">
-                            <span className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600"></span> Kosong
+                            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600"></span> Kosong
                           </span>
                         </div>
                       ) : (
                         <div className="flex items-center gap-3 text-[10px] font-bold text-slate-600 dark:text-slate-400 shrink-0">
                           <span className="flex items-center gap-1">
-                            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500"></span> Sudah Dijawab
+                            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-indigo-500"></span> Sudah Dijawab
                           </span>
                           <span className="flex items-center gap-1">
-                            <span className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600"></span> Kosong
+                            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600"></span> Kosong
                           </span>
                         </div>
                       )}
@@ -1008,15 +1028,19 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
                   <div className="flex flex-col md:flex-row items-center justify-end gap-4 border-t border-slate-50 dark:border-slate-800 pt-6">
                     {config.enableCertificate && (
                       <button
+                        type="button"
                         onClick={handleDownloadCertificate}
                         className="min-h-[44px] text-[10px] font-black uppercase tracking-widest text-emerald-600 dark:text-emerald-400 hover:text-white hover:bg-emerald-600 dark:hover:bg-emerald-500 px-6 py-3 rounded-2xl transition-all inline-flex items-center gap-2 border-2 border-emerald-100 dark:border-emerald-900/30 cursor-pointer"
                       >
-                        <SparklesIcon className="w-3.5 h-3.5" /> Unduh Sertifikat
+                        <SparklesIcon aria-hidden="true" className="w-3.5 h-3.5" /> Unduh Sertifikat
                       </button>
                     )}
 
                     <button
+                      type="button"
                       onClick={() => setExpandedReview(!expandedReview)}
+                      aria-expanded={expandedReview}
+                      aria-controls="student-review-section"
                       className="min-h-[44px] text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 hover:text-white hover:bg-indigo-600 dark:hover:bg-indigo-500 px-6 py-3 rounded-2xl transition-all inline-flex items-center gap-2 border-2 border-indigo-100 dark:border-indigo-900/30 cursor-pointer"
                     >
                       {config.showCorrectAnswer || config.showHints || config.showSolutionSteps
@@ -1027,9 +1051,9 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
                           ? "Tutup Rekapan Jawaban"
                           : "Lihat Rekapan Jawaban"}
                       {expandedReview ? (
-                        <ChevronUpIcon className="w-3 h-3" />
+                        <ChevronUpIcon aria-hidden="true" className="w-3 h-3" />
                       ) : (
-                        <ChevronDownIcon className="w-3 h-3" />
+                        <ChevronDownIcon aria-hidden="true" className="w-3 h-3" />
                       )}
                     </button>
                   </div>
@@ -1044,10 +1068,11 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
                   {config.enableCertificate && (
                     <div className="flex justify-end border-t border-slate-50 dark:border-slate-800 pt-4">
                       <button
+                        type="button"
                         onClick={handleDownloadCertificate}
                         className="min-h-[44px] text-[10px] font-black uppercase tracking-widest text-emerald-600 dark:text-emerald-400 hover:text-white hover:bg-emerald-600 dark:hover:bg-emerald-500 px-6 py-3 rounded-2xl transition-all inline-flex items-center gap-2 border-2 border-emerald-100 dark:border-emerald-900/30 cursor-pointer"
                       >
-                        <SparklesIcon className="w-3.5 h-3.5" /> Unduh Sertifikat
+                        <SparklesIcon aria-hidden="true" className="w-3.5 h-3.5" /> Unduh Sertifikat
                       </button>
                     </div>
                   )}
@@ -1066,21 +1091,22 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
             <button
               onClick={() => setShowFeedbackModal(true)}
               type="button"
-              className="w-full sm:w-auto px-5 py-3.5 rounded-2xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 text-xs font-bold transition-all inline-flex items-center justify-center gap-2"
+              className="w-full sm:w-auto min-h-[44px] px-5 py-3.5 rounded-2xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 text-xs font-bold transition-all inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>⭐</span>
+              <span aria-hidden="true">⭐</span>
               <span>Beri Penilaian & Saran</span>
             </button>
 
             <button
+              type="button"
               onClick={onFinish}
-              className="w-full flex-1 bg-slate-900 dark:bg-indigo-600 text-white font-bold py-3.5 px-6 rounded-2xl hover:bg-black dark:hover:bg-indigo-700 transition-all shadow-lg shadow-slate-200 dark:shadow-indigo-900/30 active:scale-[0.98] text-xs uppercase tracking-widest"
+              className="w-full flex-1 min-h-[44px] bg-slate-900 dark:bg-indigo-600 text-white font-bold py-3.5 px-6 rounded-2xl hover:bg-black dark:hover:bg-indigo-700 transition-all shadow-lg shadow-slate-200 dark:shadow-indigo-900/30 active:scale-[0.98] text-xs uppercase tracking-widest cursor-pointer"
             >
               Tutup Halaman
             </button>
           </div>
         </div>
-      </div>
+      </main>
 
       {/* FEEDBACK MODAL POPUP */}
       {showFeedbackModal && (

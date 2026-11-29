@@ -5,9 +5,11 @@ import { XMarkIcon, PrinterIcon } from "../../../Icons";
 import { Columns2, List } from "lucide-react";
 import { sanitizeHtml } from "../../examUtils";
 import { renderMathInHtml } from "../../../../utils/mathRenderer";
+import { getSafeImageUrl } from "../../../../utils/mediaWhitelist";
 import { FormalPrintDocHeader } from "../../FormalPrintDocHeader";
 import { generateDynamicPetunjukUmum } from "../../printDocumentUtils";
 import { storageService } from "../../../../services/storage";
+import { Scene3DViewer } from "../../../Scene3DViewer";
 import {
   BarChart,
   Bar,
@@ -1040,7 +1042,7 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
 
   const renderFormattedHtml = (rawHtml: string) => {
     if (!rawHtml) return "";
-    const sanitized = sanitizeHtml(rawHtml);
+    const sanitized = sanitizeHtml(rawHtml, { forPrint: true });
     return renderMathInHtml(sanitized);
   };
 
@@ -1286,11 +1288,16 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                     <PrintChartRenderer data={q.chartData} />
                   )}
 
+                  {/* Static 3D Blueprint Stimulus for Print */}
+                  {q.scene3d && (
+                    <Scene3DViewer scene={q.scene3d} forPrint={true} />
+                  )}
+
                   {/* Image Stimulus */}
-                  {q.imageUrl && q.imageUrl.trim() !== "" && (
+                  {getSafeImageUrl(q.imageUrl) && (
                     <div className="my-2 max-w-sm">
                       <img 
-                        src={q.imageUrl} 
+                        src={getSafeImageUrl(q.imageUrl)!} 
                         alt="Gambar Keterangan" 
                         className="max-w-full max-h-48 object-contain rounded border border-slate-200 print:border-black" 
                         onError={(e) => {
@@ -1329,11 +1336,16 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                       <PrintChartRenderer data={q.chartData} />
                     )}
 
+                    {/* Static 3D Blueprint Stimulus for Print */}
+                    {q.scene3d && (
+                      <Scene3DViewer scene={q.scene3d} forPrint={true} />
+                    )}
+
                     {/* Image Stimulus */}
-                    {q.imageUrl && q.imageUrl.trim() !== "" && (
+                    {getSafeImageUrl(q.imageUrl) && (
                       <div className="my-2 max-w-sm">
                         <img 
-                          src={q.imageUrl} 
+                          src={getSafeImageUrl(q.imageUrl)!} 
                           alt="Gambar Soal" 
                           className="max-w-full max-h-48 object-contain rounded border border-slate-200" 
                           onError={(e) => {

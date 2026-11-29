@@ -4,6 +4,16 @@ import { generateGeometrySVG, parseGeometryLabels } from "./geometryUtils";
 import { renderLatexToString, renderMathInHtml, normalizeLatex } from "../../utils/mathRenderer";
 import { convertLlmFormattingToHtml } from "../../utils/llmTextFormatter";
 import { showAlertModal } from "../../stores/feedbackStore";
+import {
+  isWhitelistedAudioUrl,
+  isWhitelistedImageUrl,
+  isWhitelistedVideoUrl,
+} from "../../utils/mediaWhitelist";
+import { freezeSmilInHtml, sanitizeSvgElementInDom } from "../../utils/svgRepair";
+import {
+  buildStaticScene3DBlueprintSvg,
+  validateAndNormalizeScene3D,
+} from "../../utils/scene3dValidator";
 
 export { convertLlmFormattingToHtml };
 
@@ -997,7 +1007,7 @@ export const analyzeStudentPerformance = (
   // Use result.score if valid number (including 0 or negative in Olympiad mode)
   const score =
     typeof result.score === "number" && (isOlympiad ? !isNaN(result.score) : result.score > 0)
-      ? result.score
+      ? Math.round(result.score) || 0
       : calculatedScore;
 
   let recommendation = "";
@@ -2283,28 +2293,41 @@ export const calculateExamScore = (
     }
   });
 
-  const correctScore = isOlympiad ? correctCount * correctMult : correctCount;
-  const wrongPenalty = isOlympiad ? wrongCount * wrongMult : 0;
-  const emptyScore = isOlympiad ? unansweredCount * emptyMult : 0;
+  const roundedCorrectCount = Math.round(correctCount) || 0;
+  const roundedWrongCount = Math.round(wrongCount) || 0;
+  const roundedUnansweredCount = Math.round(unansweredCount) || 0;
+
+  const correctScore = isOlympiad
+    ? Math.round(roundedCorrectCount * correctMult) || 0
+    : roundedCorrectCount;
+  const wrongPenalty = isOlympiad
+    ? Math.round(roundedWrongCount * wrongMult) || 0
+    : 0;
+  const emptyScore = isOlympiad
+    ? Math.round(roundedUnansweredCount * emptyMult) || 0
+    : 0;
 
   const finalScore = isOlympiad
-    ? totalScore
-    : (maxPossibleScore > 0 ? Math.round((totalScore / maxPossibleScore) * 100) : 0);
+    ? Math.round(totalScore) || 0
+    : (maxPossibleScore > 0 ? Math.round((totalScore / maxPossibleScore) * 100) || 0 : 0);
+
+  const roundedMaxScore = isOlympiad ? Math.round(maxPossibleScore) || 0 : 100;
+  const roundedMinScore = isOlympiad ? Math.round(minPossibleScore) || 0 : 0;
 
   return {
     score: finalScore,
-    correctAnswers: correctCount,
-    wrongAnswers: wrongCount,
-    unansweredQuestions: unansweredCount,
+    correctAnswers: roundedCorrectCount,
+    wrongAnswers: roundedWrongCount,
+    unansweredQuestions: roundedUnansweredCount,
     totalQuestions: scorableQuestions.length,
-    maxScore: isOlympiad ? maxPossibleScore : 100,
-    minScore: isOlympiad ? minPossibleScore : 0,
+    maxScore: roundedMaxScore,
+    minScore: roundedMinScore,
     isOlympiadMode: isOlympiad,
     correctScore,
     wrongPenalty,
     emptyScore,
     olympiadScoring: isOlympiad ? { correctMultiplier: correctMult, wrongMultiplier: wrongMult, emptyMultiplier: emptyMult } : undefined,
-    olympiadTier: isOlympiad ? getOlympiadMedalTier(finalScore, maxPossibleScore) : undefined,
+    olympiadTier: isOlympiad ? getOlympiadMedalTier(finalScore, roundedMaxScore) : undefined,
   };
 };
 
@@ -2433,7 +2456,39 @@ const SANITIZE_HTML_CACHE_MAX = 600;
 
 const DOMPURIFY_CONFIG = {
   USE_PROFILES: { html: true, svg: true, svgFilters: true },
-  ADD_TAGS: ["audio", "video", "source", "code", "pre", "s", "del", "blockquote", "ul", "ol", "li"],
+  ADD_TAGS: [
+    "audio",
+    "video",
+    "source",
+    "code",
+    "pre",
+    "s",
+    "del",
+    "blockquote",
+    "ul",
+    "ol",
+    "li",
+    // Verified native SVG SMIL animation & vector aesthetics tags
+    "animate",
+    "animateTransform",
+    "animateMotion",
+    "set",
+    "mpath",
+    "defs",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "filter",
+    "feDropShadow",
+    "feGaussianBlur",
+    "feOffset",
+    "feMerge",
+    "feMergeNode",
+    "marker",
+    "pattern",
+    "clipPath",
+    "mask",
+  ],
   ADD_ATTR: [
     "controls",
     "preload",
@@ -2448,19 +2503,71 @@ const DOMPURIFY_CONFIG = {
     "data-lang",
     "target",
     "rel",
+    "role",
+    "aria-label",
     "aria-hidden",
     "preserveAspectRatio",
     "viewBox",
     "markerWidth",
     "markerHeight",
+    "markerUnits",
     "refX",
     "refY",
     "orient",
     "marker-end",
     "marker-start",
+    "marker-mid",
     "stroke-dasharray",
+    "stroke-linecap",
+    "stroke-linejoin",
     "dominant-baseline",
     "text-anchor",
+    "paint-order",
+    "rx",
+    "ry",
+    "opacity",
+    "fill-opacity",
+    "stroke-opacity",
+    "gradientUnits",
+    "gradientTransform",
+    "offset",
+    "stop-color",
+    "stop-opacity",
+    "stdDeviation",
+    "dx",
+    "dy",
+    "flood-color",
+    "flood-opacity",
+    "patternUnits",
+    "clip-path",
+    "filter",
+    "mask",
+    "font-size",
+    "font-weight",
+    "font-family",
+    "letter-spacing",
+    "text-decoration",
+    // SMIL animation attributes (event handlers & unsafe external links blocked separately)
+    "attributeName",
+    "attributeType",
+    "from",
+    "to",
+    "by",
+    "values",
+    "keyTimes",
+    "keySplines",
+    "calcMode",
+    "dur",
+    "begin",
+    "end",
+    "repeatCount",
+    "repeatDur",
+    "additive",
+    "accumulate",
+    "path",
+    "rotate",
+    "keyPoints",
+    "xlink:href",
   ],
   FORBID_TAGS: [
     "script",
@@ -2472,6 +2579,7 @@ const DOMPURIFY_CONFIG = {
     "link",
     "base",
     "style",
+    "foreignObject",
     "form",
     "input",
     "textarea",
@@ -2494,10 +2602,19 @@ const DOMPURIFY_CONFIG = {
     "onkeydown",
     "onkeyup",
     "onkeypress",
+    "onbegin",
+    "onend",
+    "onrepeat",
+    "onactivate",
+    "onzoom",
+    "onresize",
+    "onscroll",
+    "onunload",
     "formaction",
+    "srcdoc",
   ],
   ALLOWED_URI_REGEXP:
-    /^(?:(?:https?|mailto|tel|blob):|data:(?:image\/(?:png|jpe?g|gif|webp|bmp|avif|svg\+xml)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+)[;,]|[^a-z]|[a-z0-9+.-]+(?:[^a-z0-9+.-:]|$))/i,
+    /^(?:(?:https?|mailto|tel|blob):|data:(?:image\/(?:png|jpe?g|gif|webp|bmp|avif)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+)[;,]|#[a-zA-Z_][\w-]*|[^a-z]|[a-z0-9+.-]+(?:[^a-z0-9+.-:]|$))/i,
 };
 
 export interface SanitizeHtmlOptions {
@@ -2514,11 +2631,13 @@ export const sanitizeHtml = (
   const cached = SANITIZE_HTML_CACHE.get(cacheKey);
   if (cached !== undefined) return cached;
 
+  const workingInput = forPrint ? freezeSmilInHtml(html) : html;
+
   // Step 1: Pre-sanitize untrusted HTML with DOMPurify before formatting & KaTeX processing
   const preSanitized =
     typeof window !== "undefined"
-      ? DOMPurify.sanitize(html, DOMPURIFY_CONFIG)
-      : html;
+      ? DOMPurify.sanitize(workingInput, DOMPURIFY_CONFIG)
+      : workingInput;
 
   // Step 2: Convert LLM/AI markdown formatting (**bold**, *italic*, _underline_, `code`, lists, etc.)
   const formattedHtml = convertLlmFormattingToHtml(preSanitized, {
@@ -2567,6 +2686,44 @@ export const sanitizeHtml = (
       el.style.fontFamily.includes("Noto Sans Balinese"));
 
   doc.body.querySelectorAll("*").forEach((el) => {
+    const tagLower = el.tagName.toLowerCase();
+
+    // Strict media whitelist enforcement (fail-closed for img, audio, video, source)
+    if (tagLower === "img") {
+      const src = el.getAttribute("src") || "";
+      if (!isWhitelistedImageUrl(src)) {
+        el.remove();
+        return;
+      }
+    } else if (tagLower === "audio") {
+      const src = el.getAttribute("src");
+      if (src !== null && !isWhitelistedAudioUrl(src)) {
+        el.remove();
+        return;
+      }
+    } else if (tagLower === "video") {
+      const src = el.getAttribute("src");
+      if (src !== null && !isWhitelistedVideoUrl(src)) {
+        el.remove();
+        return;
+      }
+      const poster = el.getAttribute("poster");
+      if (poster && !isWhitelistedImageUrl(poster)) {
+        el.removeAttribute("poster");
+      }
+    } else if (tagLower === "source") {
+      const src = el.getAttribute("src") || "";
+      const parentTag = el.parentElement?.tagName.toLowerCase();
+      const allowed =
+        parentTag === "video"
+          ? isWhitelistedVideoUrl(src)
+          : isWhitelistedAudioUrl(src);
+      if (!allowed) {
+        el.remove();
+        return;
+      }
+    }
+
     // Enforce safe external link attributes
     if (el.tagName === "A") {
       const target = el.getAttribute("target");
@@ -2649,12 +2806,20 @@ export const sanitizeHtml = (
     });
   }
 
+  // Sanitize SVG elements (enforce internal #id href only, pad clipped viewBox, strip SMIL on print)
+  doc.body.querySelectorAll("svg").forEach((svgNode) => {
+    sanitizeSvgElementInDom(svgNode as unknown as SVGSVGElement, { forPrint });
+  });
+
   const repaired = repairGeometrySvgInHtml(
     cleanOrphanedSvgMarkup(doc.body.innerHTML),
   );
 
   // Step 3: Post-sanitize final markup with DOMPurify to guarantee strict whitelist compliance
-  const finalHtml = DOMPurify.sanitize(repaired, DOMPURIFY_CONFIG);
+  let finalHtml = DOMPurify.sanitize(repaired, DOMPURIFY_CONFIG);
+  if (forPrint) {
+    finalHtml = freezeSmilInHtml(finalHtml);
+  }
 
   if (SANITIZE_HTML_CACHE.size >= SANITIZE_HTML_CACHE_MAX) {
     const oldestKey = SANITIZE_HTML_CACHE.keys().next().value;
@@ -3072,6 +3237,14 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
       });
       return;
     }
+
+    const escapePdfHtml = (value: string): string =>
+      String(value || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 
     let chartCounter = 0;
     let chartScripts = "";
@@ -3638,6 +3811,18 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
 
       let questionHtml = renderMathInHtml(sanitizeHtml(q.questionText || "", { forPrint: true }));
       questionHtml = injectChart(q.chartData, questionHtml);
+      if (q.scene3d) {
+        const safeScene = validateAndNormalizeScene3D(q.scene3d);
+        if (safeScene) {
+          const titleLine = safeScene.title
+            ? `<div style="font-size: 11px; font-weight: 700; color: #334155; margin-bottom: 4px;">${escapePdfHtml(safeScene.title)}</div>`
+            : "";
+          const captionLine = safeScene.caption
+            ? `<div style="font-size: 10px; color: #64748b; margin-top: 4px; font-style: italic;">${escapePdfHtml(safeScene.caption)}</div>`
+            : "";
+          questionHtml += `<div style="margin: 10px auto; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; text-align: center; page-break-inside: avoid;">${titleLine}${buildStaticScene3DBlueprintSvg(safeScene)}${captionLine}</div>`;
+        }
+      }
 
       htmlContent += `<div class="question-text flex gap-4"><span class="font-bold">${index + 1}.</span> <div class="wysiwyg-content prose prose-sm max-w-none text-black flex-1">${questionHtml}</div></div>`;
 
@@ -3666,13 +3851,13 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
                         <thead>
                             <tr class="bg-slate-100">
                                 <th class="p-2 border border-slate-300 text-left">Pernyataan</th>
-                                <th class="p-2 border border-slate-300 w-24 text-center">${tfTrue}</th>
-                                <th class="p-2 border border-slate-300 w-24 text-center">${tfFalse}</th>
+                                <th class="p-2 border border-slate-300 w-24 text-center">${escapePdfHtml(tfTrue)}</th>
+                                <th class="p-2 border border-slate-300 w-24 text-center">${escapePdfHtml(tfFalse)}</th>
                             </tr>
                         </thead>
                         <tbody>`;
           q.trueFalseRows.forEach((row) => {
-            let rowHtml = row.text;
+            let rowHtml = renderMathInHtml(sanitizeHtml(row.text || "", { forPrint: true }));
             if (row.chartData) {
               rowHtml = injectChart(row.chartData, rowHtml);
             }
@@ -3688,7 +3873,7 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
         if (q.matchingPairs) {
           htmlContent += `<div class="mt-2 space-y-4">`;
           q.matchingPairs.forEach((pair) => {
-            let leftHtml = pair.left;
+            let leftHtml = renderMathInHtml(sanitizeHtml(pair.left || "", { forPrint: true }));
             if (pair.leftChart)
               leftHtml = injectChart(pair.leftChart, leftHtml);
 
@@ -3711,15 +3896,16 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
       } else if (q.questionType === "QUESTIONNAIRE") {
         if (q.questionnaireFormat === "scale") {
           htmlContent += `<div class="mt-2 flex items-center justify-between gap-2 max-w-md p-2 border border-slate-200 rounded">
-            <span class="text-xs font-semibold">${q.scaleLabels?.[0] || "1"}</span>
+            <span class="text-xs font-semibold">${escapePdfHtml(q.scaleLabels?.[0] || "1")}</span>
             <div class="flex gap-2">${Array.from({ length: (q.scaleMax ?? 5) - (q.scaleMin ?? 1) + 1 }, (_, i) => `<span class="w-7 h-7 border border-slate-400 rounded flex items-center justify-center font-bold text-xs">${(q.scaleMin ?? 1) + i}</span>`).join("")}</div>
-            <span class="text-xs font-semibold">${q.scaleLabels?.[1] || (q.scaleMax ?? 5)}</span>
+            <span class="text-xs font-semibold">${escapePdfHtml(String(q.scaleLabels?.[1] || (q.scaleMax ?? 5)))}</span>
           </div>`;
         } else if (q.questionnaireFormat === "choice" && q.options) {
           q.options.forEach((opt) => {
+            const optHtml = renderMathInHtml(sanitizeHtml(opt || "", { forPrint: true }));
             htmlContent += `<div class="option-item flex gap-3">
               <span class="w-4 h-4 rounded-full border border-black inline-block mt-1"></span>
-              <div class="wysiwyg-content prose prose-sm max-w-none text-black flex-1">${opt}</div>
+              <div class="wysiwyg-content option-content prose prose-sm max-w-none text-black flex-1">${optHtml}</div>
             </div>`;
           });
         } else if (q.questionnaireFormat === "rating") {
@@ -3748,7 +3934,7 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
         ansStr = "<em>Angket / Refleksi Non-Skor (Menghimpun respon siswa)</em>";
       } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
         ansStr = parseList(q.correctAnswer || "")
-          .map((s) => String(s))
+          .map((s) => renderMathInHtml(sanitizeHtml(String(s), { forPrint: true })))
           .join(", ");
       } else if (q.questionType === "TRUE_FALSE") {
         if (q.trueFalseRows) {
@@ -3757,21 +3943,26 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
           ansStr = q.trueFalseRows
             .map(
               (r) =>
-                `${r.text}: <strong>${r.answer ? tfTrue : tfFalse}</strong>`,
+                `${renderMathInHtml(sanitizeHtml(r.text || "", { forPrint: true }))}: <strong>${r.answer ? escapePdfHtml(tfTrue) : escapePdfHtml(tfFalse)}</strong>`,
             )
             .join("<br/>");
         }
       } else if (q.questionType === "MATCHING") {
         if (q.matchingPairs) {
           ansStr = q.matchingPairs
-            .map((p) => `${p.left} &rarr; ${p.right}`)
+            .map(
+              (p) =>
+                `${renderMathInHtml(sanitizeHtml(p.left || "", { forPrint: true }))} &rarr; ${renderMathInHtml(sanitizeHtml(p.right || "", { forPrint: true }))}`,
+            )
             .join("<br/>");
         }
       } else if (q.correctAnswer) {
         if (Array.isArray(q.correctAnswer)) {
-          ansStr = q.correctAnswer.map((a) => String(a)).join(", ");
+          ansStr = q.correctAnswer
+            .map((a) => renderMathInHtml(sanitizeHtml(String(a), { forPrint: true })))
+            .join(", ");
         } else {
-          ansStr = String(q.correctAnswer);
+          ansStr = renderMathInHtml(sanitizeHtml(String(q.correctAnswer), { forPrint: true }));
         }
       } else {
         ansStr = "<em>Koreksi Manual</em>";

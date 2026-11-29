@@ -131,7 +131,21 @@ function copyDirRecursive(src, dest) {
   }
 }
 
+function runAutomatedTests() {
+  if (process.env.SKIP_BUILD_TESTS === '1' || process.env.SKIP_BUILD_TESTS === 'true') {
+    console.log('[vercel-build] Skipping automated Vitest suite (SKIP_BUILD_TESTS enabled).');
+    return;
+  }
+  console.log('[vercel-build] Running automated Vitest suite...');
+  execSync('npx vitest run', {
+    stdio: 'inherit',
+    env: process.env,
+  });
+}
+
 async function main() {
+  runAutomatedTests();
+
   const isVercelProdMain =
     process.env.VERCEL === '1' &&
     process.env.VERCEL_ENV === 'production' &&

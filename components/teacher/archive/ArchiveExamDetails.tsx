@@ -9,6 +9,7 @@ import {
   ExclamationTriangleIcon,
 } from "../../Icons";
 import { QuestionResultDetailPopover } from "../../QuestionResultDetailPopover";
+import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
 
 interface ArchiveDetailUjianViewProps {
   exam: Exam;
@@ -166,10 +167,12 @@ export const ArchiveDetailUjianView: React.FC<ArchiveDetailUjianViewProps> = ({
                   </div>
                 )}
 
-                <div
+                <SafeHtmlStimulus
+                  html={sanitizeHtml(q.questionText || "")}
+                  scene3d={q.scene3d}
+                  compact3d={true}
                   className="prose prose-sm max-w-none text-slate-700 dark:text-slate-200"
-                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(q.questionText || "") }}
-                ></div>
+                />
 
                 {/* Pilihan Ganda (MC) */}
                 {q.questionType === "MULTIPLE_CHOICE" &&
@@ -449,7 +452,10 @@ export const ArchiveStudentsRecapView: React.FC<
                       r,
                       exam,
                     );
-                    const { correct, wrong, empty, score } = stats;
+                    const correct = Math.round(Number(stats.correct ?? 0)) || 0;
+                    const wrong = Math.max(0, Math.round(Number(stats.wrong ?? 0)) || 0);
+                    const empty = Math.max(0, Math.round(Number(stats.empty ?? 0)) || 0);
+                    const score = Math.round(Number(stats.score ?? 0)) || 0;
                     return (
                       <React.Fragment key={r.student.studentId}>
                         <tr

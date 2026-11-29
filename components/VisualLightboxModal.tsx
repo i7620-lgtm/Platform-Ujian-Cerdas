@@ -96,14 +96,15 @@ export const VisualLightboxModal: React.FC = () => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
 
-      // Ignore clicks on buttons, links, inputs, no-lightbox, or inside a ChartRenderer container
+      // Ignore clicks on buttons, links, inputs, no-lightbox, inside ChartRenderer or Scene3DViewer
       if (
         target.closest("button") ||
         target.closest("a") ||
         target.closest("input") ||
         target.closest(".no-lightbox") ||
         target.closest("[data-chart-renderer]") ||
-        target.closest(".chart-renderer-container")
+        target.closest(".chart-renderer-container") ||
+        target.closest("[data-scene3d-viewer]")
       ) {
         return;
       }
@@ -260,6 +261,8 @@ export const VisualLightboxModal: React.FC = () => {
 
   return (
     <div
+      data-app-portal="true"
+      data-math-ignore="true"
       className="fixed inset-0 z-[99999] bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-between pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] px-3 sm:p-6 select-none animate-in fade-in duration-200"
       onClick={() => {
         if (!didTouchInteractRef.current) {

@@ -9,11 +9,17 @@ import type {
 import { supabase } from "../../../../lib/supabase";
 import { storageService } from "../../../../services/storage";
 import {
+  compareAbsentByDigits,
+  compareClassNames,
+  createAbsentDigitResolver,
+  extractCleanClassLabel,
   isSameStudentIdentity,
   normalizeAbsentNumber,
   normalizeClassToken,
   normalizeTextToken,
+  resolveAbsentInfo,
   stripClassCapacity,
+  type ResolvedAbsentInfo,
   type StudentIdentityCandidate,
 } from "../../../../utils/studentIdentity";
 
@@ -36,15 +42,6 @@ interface EditingStudentData {
 }
 
 const PAGE_SIZE = 50;
-
-const compareAbsentSafe = (aRaw?: string, bRaw?: string): number => {
-  const a = normalizeAbsentNumber(aRaw);
-  const b = normalizeAbsentNumber(bRaw);
-  if (!a && !b) return 0;
-  if (!a || a === "-") return 1;
-  if (!b || b === "-") return -1;
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-};
 
 const isResultRowEqual = (a: Result, b: Result): boolean =>
   a.id === b.id &&
@@ -72,6 +69,9 @@ export const useOngoingExamModal = ({
   const [statusFilter, setStatusFilter] = useState<
     "ALL" | "LOCKED" | "ONLINE" | "COMPLETED"
   >("ALL");
+  const [sortMode, setSortMode] = useState<"CLASS_ABSENT" | "ABSENT_ONLY">(
+    "CLASS_ABSENT",
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [localResults, setLocalResults] = useState<Result[]>([]);
@@ -877,60 +877,121 @@ export const useOngoingExamModal = ({
     displayExam?.authorSchool,
   ]);
 
+  const absentDigitResolver = useMemo(
+    () =>
+      createAbsentDigitResolver(
+        mergedResults,
+        displayExam?.config?.targetClasses,
+      ),
+    [mergedResults, displayExam?.config?.targetClasses],
+  );
+
+  const getAbsentDisplayInfo = useCallback(
+    (r: Result): ResolvedAbsentInfo => {
+      const digits = absentDigitResolver(
+        r.student.class,
+        r.student.schoolName,
+      );
+      return resolveAbsentInfo(r.student.absentNumber, digits);
+    },
+    [absentDigitResolver],
+  );
+
   const schoolScopedResults = useMemo(() => {
     if (!selectedSchool || selectedSchool === "ALL") return mergedResults;
-    return mergedResults.filter((r) => r.student.schoolName === selectedSchool);
+    const selectedSchoolTok = normalizeTextToken(selectedSchool);
+    return mergedResults.filter((r) => {
+      const rawSchool = r.student.schoolName || "Lainnya";
+      return (
+        rawSchool === selectedSchool ||
+        normalizeTextToken(rawSchool) === selectedSchoolTok
+      );
+    });
   }, [mergedResults, selectedSchool]);
 
   const uniqueClassesInResults = useMemo(() => {
-    const classes = new Set(
-      schoolScopedResults.map((r) => r.student.class || "Lainnya"),
-    );
+    const classByToken = new Map<string, string>();
+    for (const r of schoolScopedResults) {
+      const cleanCls =
+        extractCleanClassLabel(r.student.class, r.student.schoolName) ||
+        "Lainnya";
+      const tok = normalizeClassToken(cleanCls) || cleanCls.toLowerCase();
+      if (!classByToken.has(tok)) {
+        classByToken.set(tok, cleanCls);
+      }
+    }
     if (displayExam?.config?.targetClasses) {
       displayExam.config.targetClasses.forEach((tc) => {
-        const match = String(tc).match(/^(.+?)(?:\s*\(\s*(\d+)\s*\))?$/);
-        const raw = match ? match[1].trim() : String(tc).trim();
-        let cls = raw;
-        let sch = "";
-        const dashIdx = raw.indexOf("-");
-        if (dashIdx !== -1) {
-          sch = raw.substring(0, dashIdx).trim();
-          cls = raw.substring(dashIdx + 1).trim();
-        }
+        const parsed = stripClassCapacity(String(tc));
+        const cls = extractCleanClassLabel(
+          parsed.className || String(tc),
+          parsed.schoolName,
+        );
+        const sch = parsed.schoolName;
         if (
           !selectedSchool ||
           selectedSchool === "ALL" ||
           !sch ||
-          sch.toLowerCase() === selectedSchool.toLowerCase()
+          normalizeTextToken(sch) === normalizeTextToken(selectedSchool)
         ) {
-          if (cls) classes.add(cls);
+          if (cls) {
+            const tok = normalizeClassToken(cls) || cls.toLowerCase();
+            if (!classByToken.has(tok)) {
+              classByToken.set(tok, cls);
+            }
+          }
         }
       });
     }
-    return Array.from(classes).sort((a, b) =>
-      a.localeCompare(b, undefined, { numeric: true }),
+    return Array.from(classByToken.values()).sort((a, b) =>
+      compareClassNames(a, b),
     );
   }, [schoolScopedResults, displayExam?.config?.targetClasses, selectedSchool]);
 
   const uniqueSchoolsInResults = useMemo(() => {
-    const schools = new Set(
-      mergedResults.map((r) => r.student.schoolName || "Lainnya"),
+    const schoolByToken = new Map<string, string>();
+    for (const r of mergedResults) {
+      const cleanSchool =
+        (r.student.schoolName || "").trim().replace(/\s+/g, " ") || "Lainnya";
+      const tok = normalizeTextToken(cleanSchool);
+      if (!schoolByToken.has(tok)) {
+        schoolByToken.set(tok, cleanSchool);
+      }
+    }
+    return Array.from(schoolByToken.values()).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
     );
-    return Array.from(schools).sort((a, b) => a.localeCompare(b));
   }, [mergedResults]);
 
   const classCounts = useMemo(() => {
     const counts: Record<string, number> = {};
+    const labelByToken = new Map<string, string>();
+    for (const clsLabel of uniqueClassesInResults) {
+      const tok = normalizeClassToken(clsLabel) || clsLabel.toLowerCase();
+      labelByToken.set(tok, clsLabel);
+    }
     schoolScopedResults.forEach((r) => {
-      const cl = r.student.class || "Lainnya";
-      counts[cl] = (counts[cl] || 0) + 1;
+      const cleanCls =
+        extractCleanClassLabel(r.student.class, r.student.schoolName) ||
+        "Lainnya";
+      const tok = normalizeClassToken(cleanCls) || cleanCls.toLowerCase();
+      const canonical = labelByToken.get(tok) || cleanCls;
+      counts[canonical] = (counts[canonical] || 0) + 1;
     });
     return counts;
-  }, [schoolScopedResults]);
+  }, [schoolScopedResults, uniqueClassesInResults]);
 
   const scopedResults = useMemo(() => {
     if (!selectedClass || selectedClass === "ALL") return schoolScopedResults;
-    return schoolScopedResults.filter((r) => r.student.class === selectedClass);
+    const selectedTok =
+      normalizeClassToken(selectedClass) || selectedClass.toLowerCase();
+    return schoolScopedResults.filter((r) => {
+      const cleanCls =
+        extractCleanClassLabel(r.student.class, r.student.schoolName) ||
+        "Lainnya";
+      const rowTok = normalizeClassToken(cleanCls) || cleanCls.toLowerCase();
+      return cleanCls === selectedClass || rowTok === selectedTok;
+    });
   }, [schoolScopedResults, selectedClass]);
 
   const totalScopedCount = scopedResults.length;
@@ -946,26 +1007,41 @@ export const useOngoingExamModal = ({
     }
 
     return [...filtered].sort((a, b) => {
-      const schoolA = a.student.schoolName || "";
-      const schoolB = b.student.schoolName || "";
+      const schoolA = normalizeTextToken(a.student.schoolName);
+      const schoolB = normalizeTextToken(b.student.schoolName);
       const schoolCompare = schoolA.localeCompare(schoolB, undefined, {
+        numeric: true,
         sensitivity: "base",
       });
       if (schoolCompare !== 0) return schoolCompare;
 
-      const classA = a.student.class || "";
-      const classB = b.student.class || "";
-      const classCompare = classA.localeCompare(classB, undefined, {
-        numeric: true,
-        sensitivity: "base",
-      });
-      if (classCompare !== 0) return classCompare;
+      if (sortMode === "CLASS_ABSENT") {
+        const classCompare = compareClassNames(
+          a.student.class,
+          b.student.class,
+          a.student.schoolName,
+          b.student.schoolName,
+        );
+        if (classCompare !== 0) return classCompare;
+      }
 
-      const absCompare = compareAbsentSafe(
+      const absCompare = compareAbsentByDigits(
         a.student.absentNumber,
         b.student.absentNumber,
+        absentDigitResolver(a.student.class, a.student.schoolName),
+        absentDigitResolver(b.student.class, b.student.schoolName),
       );
       if (absCompare !== 0) return absCompare;
+
+      if (sortMode === "ABSENT_ONLY") {
+        const classCompare = compareClassNames(
+          a.student.class,
+          b.student.class,
+          a.student.schoolName,
+          b.student.schoolName,
+        );
+        if (classCompare !== 0) return classCompare;
+      }
 
       return (a.student.fullName || "").localeCompare(
         b.student.fullName || "",
@@ -973,7 +1049,7 @@ export const useOngoingExamModal = ({
         { sensitivity: "base" },
       );
     });
-  }, [scopedResults, statusFilter]);
+  }, [scopedResults, statusFilter, sortMode, absentDigitResolver]);
 
   const handleGenerateToken = async (
     studentId: string,
@@ -1217,17 +1293,19 @@ export const useOngoingExamModal = ({
       const name = (r.student.fullName || "").toLowerCase();
       const sid = (r.student.studentId || "").toLowerCase();
       const abs = (r.student.absentNumber || "").toLowerCase();
+      const absDisplay = getAbsentDisplayInfo(r).display.toLowerCase();
       const cls = (r.student.class || "").toLowerCase();
       const sch = (r.student.schoolName || "").toLowerCase();
       return (
         name.includes(q) ||
         sid.includes(q) ||
         abs.includes(q) ||
+        absDisplay.includes(q) ||
         cls.includes(q) ||
         sch.includes(q)
       );
     });
-  }, [sortedResults, searchQuery]);
+  }, [sortedResults, searchQuery, getAbsentDisplayInfo]);
 
   const totalFilteredCount = filteredSortedResults.length;
   const totalPages = Math.max(1, Math.ceil(totalFilteredCount / PAGE_SIZE));
@@ -1250,6 +1328,7 @@ export const useOngoingExamModal = ({
     selectedClass,
     selectedSchool,
     statusFilter,
+    sortMode,
     searchQuery,
     currentPage: safeCurrentPage,
     pageSize: PAGE_SIZE,
@@ -1278,6 +1357,7 @@ export const useOngoingExamModal = ({
     setSelectedClass,
     setSelectedSchool,
     setStatusFilter,
+    setSortMode,
     setSearchQuery,
     setCurrentPage,
     setIsAddTimeOpen,
@@ -1317,5 +1397,6 @@ export const useOngoingExamModal = ({
     sortedResults,
     uniqueClassesInResults,
     uniqueSchoolsInResults,
+    getAbsentDisplayInfo,
   };
 };

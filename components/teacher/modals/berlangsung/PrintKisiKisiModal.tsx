@@ -74,7 +74,7 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
   // Math & HTML sanitizer
   const renderFormattedHtml = (rawHtml: string) => {
     if (!rawHtml) return "";
-    const sanitized = sanitizeHtml(rawHtml);
+    const sanitized = sanitizeHtml(rawHtml, { forPrint: true });
     return renderMathInHtml(sanitized);
   };
 
@@ -725,12 +725,21 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
                   if (q.kisiKisi && q.kisiKisi.trim().length > 0) {
                     indicatorHtml = renderFormattedHtml(q.kisiKisi);
                   } else {
-                    // Extract plain question text snippet without HTML tags as fallback
+                    // Extract plain question text snippet without HTML tags or raw SVG text as fallback
                     const strippedText = (q.questionText || "")
+                      .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual] ")
+                      .replace(/<img\b[^>]*>/gi, " [Gambar] ")
                       .replace(/<[^>]*>/g, " ")
                       .replace(/\s+/g, " ")
                       .trim();
-                    const snippet = strippedText.length > 120 ? strippedText.substring(0, 120) + "..." : strippedText;
+                    const visualNote = q.scene3d
+                      ? ` [Visual 3D${q.scene3d.title ? `: ${q.scene3d.title}` : ""}]`
+                      : "";
+                    const combinedSnippet = `${strippedText}${visualNote}`.trim();
+                    const snippet =
+                      combinedSnippet.length > 120
+                        ? combinedSnippet.substring(0, 120) + "..."
+                        : combinedSnippet;
                     indicatorHtml = snippet
                       ? `Disajikan soal materi <em>${itemCategory !== "-" ? itemCategory : "asesmen"}</em>, peserta didik dapat menyelesaikan butir asesmen: "${snippet}"`
                       : `Disajikan materi <em>${itemCategory !== "-" ? itemCategory : "asesmen"}</em>, peserta didik dapat menentukan jawaban yang tepat.`;

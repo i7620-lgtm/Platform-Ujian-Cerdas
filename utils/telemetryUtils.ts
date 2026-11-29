@@ -115,8 +115,20 @@ export function countIntegrityViolations(activityLog?: string[]): number {
       l.includes('keluar jendela') ||
       l.includes('blur') ||
       l.includes('layar terbagi') ||
+      l.includes('layar terbelah') ||
+      l.includes('layar penuh') ||
+      l.includes('fullscreen') ||
+      l.includes('jendela melayang') ||
+      l.includes('split-screen') ||
+      l.includes('ekstensi') ||
+      l.includes('elemen asing') ||
+      l.includes('terjemahan') ||
+      l.includes('kiosk') ||
       l.includes('peringatan') ||
-      l.includes('meninggalkan ujian')
+      l.includes('meninggalkan ujian') ||
+      l.includes('meninggalkan halaman') ||
+      l.includes('kehilangan fokus') ||
+      l.includes('melihat notifikasi')
     ) {
       count++;
     }

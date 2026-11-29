@@ -9,9 +9,16 @@ import {
   ChevronDown,
   ChevronUp,
   Settings2,
+  Lock,
 } from "lucide-react";
 import { showAlertModal } from "../stores/feedbackStore";
 import { isIOSWebKit } from "../utils/platformUtils";
+import {
+  initMediaPlayUsage,
+  readSettledMediaPlayUsage,
+  markMediaSessionStarted,
+  commitMediaPlayCompleted,
+} from "../utils/mediaPlayLimit";
 
 const splitSpeechChunks = (text: string, maxLen = 175): string[] => {
   const normalized = text.replace(/\s+/g, " ").trim();
@@ -49,6 +56,8 @@ export interface AudioPlayerProps {
   script?: string;
   title?: string;
   isTeacher?: boolean;
+  maxPlays?: number;
+  usageKey?: string;
   onEdit?: () => void;
   onDelete?: () => void;
 }
@@ -58,6 +67,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   script,
   title,
   isTeacher = false,
+  maxPlays,
+  usageKey,
   onEdit,
   onDelete,
 }) => {
@@ -69,6 +80,44 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [showScript, setShowScript] = useState(false);
+
+  const normalizedMaxPlays =
+    typeof maxPlays === "number" && maxPlays > 0 ? Math.floor(maxPlays) : undefined;
+  const isPlayLimited = !isTeacher && Boolean(normalizedMaxPlays && usageKey);
+  const limitSignature = `${isPlayLimited ? usageKey || "" : "free"}:${normalizedMaxPlays ?? 0}`;
+
+  const [prevLimitSignature, setPrevLimitSignature] = useState(limitSignature);
+  const [usageState, setUsageState] = useState(() =>
+    isPlayLimited
+      ? readSettledMediaPlayUsage(usageKey, normalizedMaxPlays)
+      : { used: 0, active: false },
+  );
+
+  if (prevLimitSignature !== limitSignature) {
+    setPrevLimitSignature(limitSignature);
+    setUsageState(
+      isPlayLimited
+        ? readSettledMediaPlayUsage(usageKey, normalizedMaxPlays)
+        : { used: 0, active: false },
+    );
+  }
+
+  // Persist settled quota state to localStorage when play limit config mounts/changes
+  useEffect(() => {
+    if (isPlayLimited) {
+      initMediaPlayUsage(usageKey, normalizedMaxPlays);
+    }
+  }, [isPlayLimited, usageKey, normalizedMaxPlays]);
+
+  const remainingPlays =
+    isPlayLimited && normalizedMaxPlays
+      ? Math.max(0, normalizedMaxPlays - usageState.used)
+      : Infinity;
+  const isQuotaExhausted = isPlayLimited && remainingPlays <= 0 && !usageState.active;
+
+  // Track active speech chunk index so pause/resume works seamlessly without consuming quota
+  const speechChunksRef = useRef<string[]>([]);
+  const speechNextIndexRef = useRef<number>(0);
 
   // Web Speech API state for listeningScript
   const isSpeechMode = (!src || src.trim() === "") && Boolean(script && script.trim());
@@ -87,7 +136,14 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     };
     const handlePlay = () => setIsPlaying(true);
     const handlePause = () => setIsPlaying(false);
-    const handleEnded = () => setIsPlaying(false);
+    const handleEnded = () => {
+      setIsPlaying(false);
+      setProgress(100);
+      if (isPlayLimited) {
+        const nextState = commitMediaPlayCompleted(usageKey, normalizedMaxPlays);
+        setUsageState(nextState);
+      }
+    };
     const handleError = () => setIsPlaying(false);
     const handleLoadedMetadata = () => setDuration(audio.duration);
 
@@ -106,10 +162,12 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       audio.removeEventListener("error", handleError);
       audio.removeEventListener("loadedmetadata", handleLoadedMetadata);
     };
-  }, [src, isSpeechMode]);
+  }, [src, isSpeechMode, isPlayLimited, usageKey, normalizedMaxPlays]);
 
   // Clean up speech synthesis when unmounted or script changes
   useEffect(() => {
+    speechNextIndexRef.current = 0;
+    speechChunksRef.current = splitSpeechChunks((script || "").trim());
     return () => {
       speechSessionRef.current += 1;
       if (speechTimerRef.current) {
@@ -122,7 +180,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     };
   }, [script]);
 
-  const stopSpeechPlayback = () => {
+  const stopSpeechPlayback = (resetIndex = false) => {
     speechSessionRef.current += 1;
     if (speechTimerRef.current) {
       clearTimeout(speechTimerRef.current);
@@ -131,10 +189,22 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
+    if (resetIndex) {
+      speechNextIndexRef.current = 0;
+    }
     setIsPlaying(false);
   };
 
   const togglePlay = () => {
+    if (isQuotaExhausted) {
+      void showAlertModal({
+        title: "Batas Pemutaran Habis",
+        message: "Anda telah mencapai batas maksimal pemutaran audio untuk soal ini.",
+        tone: "info",
+      });
+      return;
+    }
+
     if (isSpeechMode) {
       if (typeof window === "undefined" || !("speechSynthesis" in window)) {
         void showAlertModal({
@@ -146,14 +216,27 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       }
 
       if (isPlaying) {
-        stopSpeechPlayback();
+        // Pause: stop speech synthesis at current chunk index without consuming play quota
+        stopSpeechPlayback(false);
         return;
       }
 
-      stopSpeechPlayback();
+      if (isPlayLimited && !usageState.active) {
+        const started = markMediaSessionStarted(usageKey, normalizedMaxPlays);
+        setUsageState(started);
+      }
+
+      stopSpeechPlayback(false);
       const cleanScript = (script || "").trim();
-      const chunks = splitSpeechChunks(cleanScript);
+      const chunks =
+        speechChunksRef.current.length > 0
+          ? speechChunksRef.current
+          : splitSpeechChunks(cleanScript);
+      speechChunksRef.current = chunks;
       if (chunks.length === 0) return;
+
+      const startIndex =
+        speechNextIndexRef.current >= chunks.length ? 0 : speechNextIndexRef.current;
 
       const englishKeywords = /\b(the|is|are|you|what|where|how|listen|conversation|speaker|excuse|hello|please|thank|good|morning)\b/i;
       const targetLang = englishKeywords.test(cleanScript) ? "en-US" : "id-ID";
@@ -171,10 +254,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         if (speechSessionRef.current !== sessionId || index >= chunks.length) {
           if (speechSessionRef.current === sessionId) {
             setIsPlaying(false);
+            speechNextIndexRef.current = 0;
+            if (isPlayLimited) {
+              const nextState = commitMediaPlayCompleted(usageKey, normalizedMaxPlays);
+              setUsageState(nextState);
+            }
           }
           return;
         }
 
+        speechNextIndexRef.current = index;
         const utterance = new SpeechSynthesisUtterance(chunks[index]);
         utterance.lang = targetLang;
         if (matchedVoice) utterance.voice = matchedVoice;
@@ -189,10 +278,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         utterance.onend = () => {
           if (speechSessionRef.current !== sessionId) return;
           if (index + 1 < chunks.length) {
+            speechNextIndexRef.current = index + 1;
             const delay = isIOSWebKit() ? 60 : 20;
             speechTimerRef.current = setTimeout(() => speakChunkAt(index + 1), delay);
           } else {
+            speechNextIndexRef.current = 0;
             setIsPlaying(false);
+            if (isPlayLimited) {
+              const nextState = commitMediaPlayCompleted(usageKey, normalizedMaxPlays);
+              setUsageState(nextState);
+            }
           }
         };
         utterance.onerror = () => {
@@ -210,12 +305,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         }
       };
 
-      speakChunkAt(0);
+      speakChunkAt(startIndex);
     } else if (audioRef.current) {
       if (isPlaying) {
         audioRef.current.pause();
         setIsPlaying(false);
       } else {
+        if (isPlayLimited && !usageState.active) {
+          const started = markMediaSessionStarted(usageKey, normalizedMaxPlays);
+          setUsageState(started);
+        }
         try {
           const playPromise = audioRef.current.play();
           if (playPromise && typeof playPromise.then === "function") {
@@ -243,8 +342,15 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   };
 
   const handleReset = () => {
+    if (isQuotaExhausted) return;
+
+    if (isPlayLimited && usageState.active) {
+      const nextState = commitMediaPlayCompleted(usageKey, normalizedMaxPlays);
+      setUsageState(nextState);
+    }
+
     if (isSpeechMode) {
-      stopSpeechPlayback();
+      stopSpeechPlayback(true);
     } else if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
@@ -264,21 +370,48 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   if (!src && !script) return null;
 
   return (
-    <div className="bg-slate-50 dark:bg-slate-900/90 border border-indigo-100 dark:border-indigo-950/60 rounded-2xl p-3.5 shadow-sm w-full max-w-xl transition-all">
+    <div
+      role="region"
+      aria-label={
+        title ||
+        (isTeacher
+          ? isSpeechMode
+            ? "Stimulus Audio Listening"
+            : "Stimulus Audio Soal"
+          : "Pemutar Audio Soal")
+      }
+      data-math-ignore="true"
+      draggable={false}
+      onContextMenu={(e) => {
+        if (!isTeacher) e.preventDefault();
+      }}
+      onDragStart={(e) => {
+        if (!isTeacher) e.preventDefault();
+      }}
+      className={`bg-slate-50 dark:bg-slate-900/90 border border-indigo-100 dark:border-indigo-950/60 rounded-2xl p-3.5 shadow-sm w-full max-w-xl transition-colors ${!isTeacher ? "exam-secure-media select-none" : ""}`}
+    >
       {!isSpeechMode && src && (
         <audio
           ref={audioRef}
           src={src}
           playsInline
           preload="metadata"
+          controlsList="nodownload noplaybackrate"
+          disableRemotePlayback
+          draggable={false}
+          onContextMenu={(e) => e.preventDefault()}
+          onDragStart={(e) => e.preventDefault()}
           className="hidden"
         />
       )}
 
       {/* Header bar */}
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div
+            aria-hidden="true"
+            className="w-6 h-6 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0"
+          >
             <Volume2 className="w-3.5 h-3.5" />
           </div>
           <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
@@ -294,6 +427,29 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
               Text-to-Speech
             </span>
           )}
+          {isTeacher && normalizedMaxPlays && (
+            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+              · Batas siswa: {normalizedMaxPlays}x putar
+            </span>
+          )}
+          {isPlayLimited && normalizedMaxPlays && (
+            <span
+              aria-live="polite"
+              aria-atomic="true"
+              className={`text-[11px] font-bold tabular-nums ${
+                isQuotaExhausted
+                  ? "text-rose-600 dark:text-rose-400"
+                  : remainingPlays <= 1
+                    ? "text-amber-600 dark:text-amber-400"
+                    : "text-indigo-600 dark:text-indigo-400"
+              }`}
+            >
+              ·{" "}
+              {isQuotaExhausted
+                ? `Batas habis (0/${normalizedMaxPlays})`
+                : `Sisa putar: ${remainingPlays}/${normalizedMaxPlays}`}
+            </span>
+          )}
         </div>
 
         {/* Action Controls for Teacher */}
@@ -303,12 +459,17 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => setShowScript(!showScript)}
+                aria-expanded={showScript}
                 className="flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
                 title="Pratinjau naskah untuk guru"
               >
-                <FileText className="w-3 h-3" />
+                <FileText className="w-3 h-3" aria-hidden="true" />
                 <span>{showScript ? "Tutup Naskah" : "Naskah Guru"}</span>
-                {showScript ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                {showScript ? (
+                  <ChevronUp className="w-3 h-3" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                )}
               </button>
             )}
 
@@ -319,7 +480,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                 className="flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 px-2 py-0.5 rounded-md hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition-colors border border-indigo-200 dark:border-indigo-800/80"
                 title="Ubah atau atur ulang audio"
               >
-                <Settings2 className="w-3 h-3" />
+                <Settings2 className="w-3 h-3" aria-hidden="true" />
                 <span>Kelola Audio</span>
               </button>
             )}
@@ -328,10 +489,11 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
               <button
                 type="button"
                 onClick={onDelete}
+                aria-label="Hapus Audio"
                 className="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 rounded-lg transition-colors shrink-0"
                 title="Hapus Audio"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
           </div>
@@ -343,39 +505,74 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         <button
           type="button"
           onClick={togglePlay}
-          className={`w-10 h-10 flex items-center justify-center rounded-xl font-bold transition-all shadow-sm shrink-0 ${
-            isPlaying
-              ? "bg-amber-600 hover:bg-amber-700 text-white shadow-amber-200 dark:shadow-none"
-              : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-200 dark:shadow-none"
+          disabled={isQuotaExhausted}
+          aria-label={
+            isQuotaExhausted
+              ? "Batas pemutaran audio habis"
+              : isPlaying
+                ? "Jeda Audio"
+                : isPlayLimited && normalizedMaxPlays
+                  ? `Putar Audio (sisa ${remainingPlays} dari ${normalizedMaxPlays})`
+                  : "Putar Audio"
+          }
+          className={`w-10 h-10 flex items-center justify-center rounded-xl font-bold transition-colors shadow-sm shrink-0 ${
+            isQuotaExhausted
+              ? "bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed shadow-none"
+              : isPlaying
+                ? "bg-amber-600 hover:bg-amber-700 text-white shadow-amber-200 dark:shadow-none cursor-pointer"
+                : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-200 dark:shadow-none cursor-pointer"
           }`}
-          title={isPlaying ? "Jeda Audio" : "Putar Audio"}
+          title={
+            isQuotaExhausted
+              ? "Batas putar habis"
+              : isPlaying
+                ? "Jeda Audio"
+                : "Putar Audio"
+          }
         >
-          {isPlaying ? (
-            <Pause className="w-4 h-4" />
+          {isQuotaExhausted ? (
+            <Lock className="w-4 h-4" aria-hidden="true" />
+          ) : isPlaying ? (
+            <Pause className="w-4 h-4" aria-hidden="true" />
           ) : (
-            <Play className="w-4 h-4 ml-0.5" />
+            <Play className="w-4 h-4 ml-0.5" aria-hidden="true" />
           )}
         </button>
 
         <button
           type="button"
           onClick={handleReset}
-          className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors shrink-0"
-          title="Ulangi audio dari awal"
+          disabled={isQuotaExhausted}
+          aria-label="Ulangi audio dari awal"
+          className={`w-9 h-9 flex items-center justify-center rounded-lg transition-colors shrink-0 ${
+            isQuotaExhausted
+              ? "bg-slate-100 dark:bg-slate-800/50 text-slate-300 dark:text-slate-600 cursor-not-allowed"
+              : "bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 cursor-pointer"
+          }`}
+          title={
+            isPlayLimited
+              ? "Ulangi dari awal (menghabiskan 1 kuota sesi aktif)"
+              : "Ulangi audio dari awal"
+          }
         >
-          <RotateCcw className="w-3.5 h-3.5" />
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
 
         <div className="flex-1 min-w-0">
           <div className="flex justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase tracking-wider">
             {isSpeechMode ? (
               <>
-                <span className="flex items-center gap-1">
-                  {isPlaying ? (
+                <span className="flex items-center gap-1 truncate">
+                  {isQuotaExhausted ? (
+                    <span className="text-rose-600 dark:text-rose-400">
+                      Batas putar habis
+                    </span>
+                  ) : isPlaying ? (
                     <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
                       Sedang memutar audio...
                     </span>
+                  ) : usageState.active ? (
+                    "Dijeda · lanjutkan tanpa mengurangi kuota"
                   ) : (
                     "Klik putar untuk mendengarkan"
                   )}
@@ -384,30 +581,84 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
               </>
             ) : (
               <>
-                <span>{formatTime(currentTime)}</span>
-                <span>{formatTime(duration)}</span>
+                <span className="tabular-nums">{formatTime(currentTime)}</span>
+                <span className="tabular-nums">
+                  {isQuotaExhausted ? "Batas habis" : formatTime(duration)}
+                </span>
               </>
             )}
           </div>
 
           <div
+            role={!isSpeechMode && !isPlayLimited ? "slider" : undefined}
+            tabIndex={!isSpeechMode && !isPlayLimited ? 0 : undefined}
+            aria-label={
+              !isSpeechMode && !isPlayLimited
+                ? "Penggeser waktu audio"
+                : undefined
+            }
+            aria-hidden={isSpeechMode || isPlayLimited ? true : undefined}
+            aria-valuemin={!isSpeechMode && !isPlayLimited ? 0 : undefined}
+            aria-valuemax={
+              !isSpeechMode && !isPlayLimited
+                ? Math.max(0, Math.round(duration || 0))
+                : undefined
+            }
+            aria-valuenow={
+              !isSpeechMode && !isPlayLimited
+                ? Math.max(0, Math.round(currentTime || 0))
+                : undefined
+            }
+            aria-valuetext={
+              !isSpeechMode && !isPlayLimited
+                ? `${formatTime(currentTime)} dari ${formatTime(duration)}`
+                : undefined
+            }
             className={`h-2.5 rounded-full overflow-hidden relative ${
-              isSpeechMode
+              isSpeechMode || isPlayLimited
                 ? "bg-slate-200 dark:bg-slate-800"
-                : "bg-slate-200 dark:bg-slate-700 cursor-pointer"
+                : "bg-slate-200 dark:bg-slate-700 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             }`}
             onClick={(e) => {
-              if (!isSpeechMode && audioRef.current && audioRef.current.duration) {
+              if (
+                !isSpeechMode &&
+                !isPlayLimited &&
+                audioRef.current &&
+                audioRef.current.duration
+              ) {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const pos = (e.clientX - rect.left) / rect.width;
                 audioRef.current.currentTime = pos * audioRef.current.duration;
+              }
+            }}
+            onKeyDown={(e) => {
+              if (
+                isSpeechMode ||
+                isPlayLimited ||
+                !audioRef.current ||
+                !audioRef.current.duration
+              ) {
+                return;
+              }
+              if (e.key === "ArrowRight") {
+                e.preventDefault();
+                audioRef.current.currentTime = Math.min(
+                  audioRef.current.duration,
+                  audioRef.current.currentTime + 5,
+                );
+              } else if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                audioRef.current.currentTime = Math.max(
+                  0,
+                  audioRef.current.currentTime - 5,
+                );
               }
             }}
           >
             {isSpeechMode ? (
               <div
                 className={`h-full bg-indigo-500 transition-all duration-300 ${
-                  isPlaying ? "w-full animate-pulse" : "w-0"
+                  isPlaying ? "w-full" : usageState.active ? "w-1/2" : "w-0"
                 }`}
               />
             ) : (

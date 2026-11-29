@@ -1,6 +1,11 @@
 import { Exam, Question, ChartData } from "../../types";
 import { renderMathInHtml } from "../../utils/mathRenderer";
 import { sanitizeHtml } from "./examUtils";
+import { getSafeAudioUrl, getSafeImageUrl, getSafeVideoUrl } from "../../utils/mediaWhitelist";
+import {
+  buildStaticScene3DBlueprintSvg,
+  validateAndNormalizeScene3D,
+} from "../../utils/scene3dValidator";
 
 export const normalizeQuestion = (q: any): any => {
   if (!q) {
@@ -26,8 +31,8 @@ export const normalizeQuestion = (q: any): any => {
   const options = q.options || q.choices || [];
   const optionImages = q.optionImages || q.option_images || [];
   const optionCharts = q.optionCharts || q.option_charts || [];
-  const imageUrl = q.imageUrl || q.image_url || "";
-  const audioUrl = q.audioUrl || q.audio_url || "";
+  const imageUrl = getSafeImageUrl(q.imageUrl || q.image_url) || "";
+  const audioUrl = getSafeAudioUrl(q.audioUrl || q.audio_url) || "";
 
   const category = q.category || "";
   const level = q.level || "";
@@ -58,6 +63,12 @@ export const normalizeQuestion = (q: any): any => {
     chartData: row.chartData || row.chart_data,
   }));
 
+  const rawMaxPlays = q.maxMediaPlays ?? q.max_media_plays;
+  const maxMediaPlays =
+    typeof rawMaxPlays === "number" && Number.isFinite(rawMaxPlays) && rawMaxPlays > 0
+      ? Math.floor(rawMaxPlays)
+      : undefined;
+
   return {
     id: String(q.id || Math.random()),
     questionText,
@@ -66,10 +77,15 @@ export const normalizeQuestion = (q: any): any => {
     correctAnswer,
     imageUrl,
     audioUrl,
+    listeningScript: q.listeningScript || q.listening_script,
+    videoUrl: getSafeVideoUrl(q.videoUrl || q.video_url),
+    maxMediaPlays,
     optionImages,
     chartData: q.chartData || q.chart_data,
     optionCharts,
     correctAnswerChart: q.correctAnswerChart || q.correct_answer_chart,
+    scene3d: validateAndNormalizeScene3D(q.scene3d || q.scene_3d),
+    visualStimulusType: q.visualStimulusType || q.visual_stimulus_type,
     category,
     level,
     scoreWeight,
@@ -85,6 +101,9 @@ export const isLongQuestion = (q: any): boolean => {
   const text = q.questionText || q.question_text || "";
   if (text.length > 250) score += 3;
   if (q.imageUrl || q.image_url) score += 3;
+  if (q.scene3d || q.scene_3d) score += 3;
+  if (q.chartData || q.chart_data) score += 3;
+  if (/<svg\b/i.test(text)) score += 3;
   if (q.options) {
     score += q.options.length * 0.5;
     if (q.optionImages && q.optionImages.some((img: any) => !!img)) {
@@ -352,7 +371,7 @@ export const generateBookHtml = ({
 
   const formatQuestionHtml = (rawHtml: string): string => {
     if (!rawHtml) return "";
-    const sanitized = sanitizeHtml(rawHtml);
+    const sanitized = sanitizeHtml(rawHtml, { forPrint: true });
     return renderMathInHtml(sanitized);
   };
 
@@ -390,6 +409,12 @@ export const generateBookHtml = ({
 
       let cleanedText = formatQuestionHtml(q.questionText || "");
       cleanedText = injectChart(q.chartData, cleanedText);
+      if (q.scene3d) {
+        const safeScene = validateAndNormalizeScene3D(q.scene3d);
+        if (safeScene) {
+          cleanedText += `<div style="margin: 8px auto; text-align: center;">${buildStaticScene3DBlueprintSvg(safeScene)}</div>`;
+        }
+      }
 
       const qFontSize =
         fontSize === "small"
@@ -439,8 +464,12 @@ export const generateBookHtml = ({
         return;
       }
 
+      const shouldAvoidBreak =
+        keepTogether === "always" ||
+        (keepTogether === "auto" && !isLongQuestion(q));
+
       questionsHtmlStr += `
-            <div class="printable-item question-part avoid-break" style="margin-bottom: 14px;">
+            <div class="printable-item question-part${shouldAvoidBreak ? " avoid-break" : ""}" style="margin-bottom: 14px;">
                 <div class="question-container bg-white text-black">
                     <div style="display: flex; gap: 8px; align-items: flex-start;">
                         <span style="font-weight: bold; font-size: ${qFontSize}; min-width: 22px; text-align: right; flex-shrink: 0; color: #000; margin-top: 1px; line-height: ${qLineHeight}; select-none;">${questionNumber}.</span>
@@ -673,7 +702,7 @@ export const generateBookHtml = ({
       rowsHtml += `
         <tr>
           <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${qIndex + 1}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px;">${q.kisiKisi || "-"}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px;">${q.kisiKisi ? formatQuestionHtml(q.kisiKisi) : "-"}</td>
           <td style="border: 1px solid #cbd5e1; padding: 6px;">${q.category || "-"}</td>
           <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${q.level || "-"}</td>
           <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; text-transform: capitalize;">${q.questionType.replace(/_/g, ' ').toLowerCase()}</td>

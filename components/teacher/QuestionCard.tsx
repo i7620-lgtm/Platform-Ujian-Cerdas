@@ -20,9 +20,13 @@ import { MatchingEditor } from "./question-editors/MatchingEditor";
 import { ShortAnswerEditor } from "./question-editors/ShortAnswerEditor";
 import { QuestionnaireEditor } from "./question-editors/QuestionnaireEditor";
 import { AudioPlayer } from "../AudioPlayer";
-import { Volume2 } from "lucide-react";
+import { ProtectedVideoPlayer } from "../ProtectedVideoPlayer";
+import { Volume2, Film, Box, Pencil } from "lucide-react";
 import { QuestionAudioModal } from "./modals/QuestionAudioModal";
 import { showConfirmModal } from "../../stores/feedbackStore";
+import { getSafeAudioUrl, getSafeVideoUrl } from "../../utils/mediaWhitelist";
+import { Scene3DViewer } from "../Scene3DViewer";
+import { validateAndNormalizeScene3D } from "../../utils/scene3dValidator";
 
 interface QuestionCardProps {
   q: Question;
@@ -55,9 +59,96 @@ export const QuestionCard = React.memo(
     const [isHintOpen, setIsHintOpen] = useState(false);
     const [isStepsOpen, setIsStepsOpen] = useState(false);
     const [isAudioModalOpen, setIsAudioModalOpen] = useState(false);
+    const [isEditing3d, setIsEditing3d] = useState(false);
+    const [scene3dEditTab, setScene3dEditTab] = useState<"simple" | "json">("simple");
+    const [scene3dDraftTitle, setScene3dDraftTitle] = useState("");
+    const [scene3dDraftCaption, setScene3dDraftCaption] = useState("");
+    const [scene3dDraftAutoRotate, setScene3dDraftAutoRotate] = useState(false);
+    const [scene3dDraftObjects, setScene3dDraftObjects] = useState<
+      Array<{ name: string; color: string; speed: number; syncGroup: string; hasAnim: boolean }>
+    >([]);
+    const [scene3dJsonText, setScene3dJsonText] = useState("");
+    const [scene3dError, setScene3dError] = useState<string | null>(null);
     const stripHtml = (html?: string) => (html ? html.replace(/<[^>]*>/g, "").trim() : "");
     const hasHint = Boolean(stripHtml(q.hint));
     const hasSteps = Boolean(stripHtml(q.solutionSteps));
+
+    const openEdit3dDrawer = () => {
+      if (!q.scene3d) return;
+      if (isEditing3d) {
+        setIsEditing3d(false);
+        setScene3dError(null);
+        return;
+      }
+      setScene3dDraftTitle(q.scene3d.title || "");
+      setScene3dDraftCaption(q.scene3d.caption || "");
+      setScene3dDraftAutoRotate(Boolean(q.scene3d.autoRotate));
+      setScene3dDraftObjects(
+        (q.scene3d.objects || []).map((obj) => ({
+          name: obj.name || obj.type,
+          color: obj.color || "#3B82F6",
+          speed: obj.animation?.speed ?? 1,
+          syncGroup: obj.animation?.syncGroup || "",
+          hasAnim: Boolean(obj.animation && obj.animation.type !== "none"),
+        })),
+      );
+      setScene3dJsonText(JSON.stringify(q.scene3d, null, 2));
+      setScene3dError(null);
+      setIsEditing3d(true);
+    };
+
+    const handleSaveSimple3d = () => {
+      if (!q.scene3d) return;
+      const merged = {
+        ...q.scene3d,
+        title: scene3dDraftTitle.trim() || undefined,
+        caption: scene3dDraftCaption.trim() || undefined,
+        autoRotate: scene3dDraftAutoRotate,
+        objects: (q.scene3d.objects || []).map((obj, idx) => {
+          const edited = scene3dDraftObjects[idx];
+          if (!edited) return obj;
+          return {
+            ...obj,
+            name: edited.name.trim() || undefined,
+            color: edited.color || obj.color,
+            animation: obj.animation
+              ? {
+                  ...obj.animation,
+                  speed: Number.isFinite(edited.speed) ? edited.speed : obj.animation.speed,
+                  syncGroup: edited.syncGroup.trim() || undefined,
+                }
+              : undefined,
+          };
+        }),
+      };
+      const normalized = validateAndNormalizeScene3D(merged);
+      if (!normalized) {
+        setScene3dError("Skema 3D tidak valid setelah perubahan. Periksa input Anda.");
+        return;
+      }
+      useExamEditorStore.getState().handleUpdateQuestion(q.id, { scene3d: normalized });
+      setScene3dJsonText(JSON.stringify(normalized, null, 2));
+      setScene3dError(null);
+      setIsEditing3d(false);
+    };
+
+    const handleSaveJson3d = () => {
+      try {
+        const parsed = JSON.parse(scene3dJsonText);
+        const normalized = validateAndNormalizeScene3D(parsed);
+        if (!normalized) {
+          setScene3dError(
+            "Skema JSON 3D tidak valid. Pastikan properti 'objects' terisi dengan tipe objek yang didukung.",
+          );
+          return;
+        }
+        useExamEditorStore.getState().handleUpdateQuestion(q.id, { scene3d: normalized });
+        setScene3dError(null);
+        setIsEditing3d(false);
+      } catch {
+        setScene3dError("Format JSON tidak valid. Periksa tanda koma, kurung, dan kutipan.");
+      }
+    };
 
     const toggleHint = () => {
       const isDesktopOrTablet = typeof window !== "undefined" && window.innerWidth >= 768;
@@ -330,11 +421,13 @@ export const QuestionCard = React.memo(
                       useExamEditorStore.getState().handleUpdateQuestion(q.id, {
                         audioUrl: undefined,
                         listeningScript: undefined,
+                        maxMediaPlays: q.videoUrl ? q.maxMediaPlays : undefined,
                         questionText: updatedText,
                       });
                     }}
-                    audioUrl={q.audioUrl}
+                    audioUrl={getSafeAudioUrl(q.audioUrl)}
                     listeningScript={q.listeningScript}
+                    maxMediaPlays={q.maxMediaPlays}
                     onChartClick={(chartType) =>
                       setEditingChartTarget({
                         qId: q.id,
@@ -344,6 +437,313 @@ export const QuestionCard = React.memo(
                     }
                     chartData={q.chartData}
                   />
+
+                  {q.scene3d && (
+                    <div className="mt-4 p-3.5 rounded-2xl border border-cyan-200 dark:border-cyan-900/60 bg-cyan-50/40 dark:bg-slate-900/60 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                          <Box className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                          <span>Visual 3D Interaktif (Three.js)</span>
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={openEdit3dDrawer}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                              isEditing3d
+                                ? "bg-cyan-600 text-white border-cyan-600"
+                                : "bg-white dark:bg-slate-800 text-cyan-700 dark:text-cyan-300 border-cyan-200 dark:border-cyan-800 hover:bg-cyan-50 dark:hover:bg-cyan-950/40"
+                            }`}
+                          >
+                            <Pencil className="w-3 h-3" />
+                            <span>{isEditing3d ? "Tutup Edit 3D" : "Edit 3D"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsEditing3d(false);
+                              useExamEditorStore
+                                .getState()
+                                .handleUpdateQuestion(q.id, {
+                                  scene3d: undefined,
+                                  visualStimulusType: q.questionText?.includes("<svg") ? "ai_svg" : "none",
+                                });
+                            }}
+                            className="px-2 py-1 rounded-lg text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                          >
+                            Hapus Visual 3D
+                          </button>
+                        </div>
+                      </div>
+
+                      {isEditing3d && (
+                        <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-cyan-200/80 dark:border-cyan-800/70 space-y-3">
+                          <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setScene3dEditTab("simple");
+                                  setScene3dError(null);
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                                  scene3dEditTab === "simple"
+                                    ? "bg-cyan-600 text-white"
+                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                }`}
+                              >
+                                Editor Ringkas
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setScene3dJsonText(JSON.stringify(q.scene3d, null, 2));
+                                  setScene3dEditTab("json");
+                                  setScene3dError(null);
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                                  scene3dEditTab === "json"
+                                    ? "bg-cyan-600 text-white"
+                                    : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                }`}
+                              >
+                                JSON Lanjutan
+                              </button>
+                            </div>
+                          </div>
+
+                          {scene3dError && (
+                            <div className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+                              {scene3dError}
+                            </div>
+                          )}
+
+                          {scene3dEditTab === "simple" ? (
+                            <div className="space-y-2.5">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-1">
+                                    Judul Model 3D
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={scene3dDraftTitle}
+                                    onChange={(e) => setScene3dDraftTitle(e.target.value)}
+                                    placeholder="Judul adegan 3D"
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-cyan-500"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase mb-1">
+                                    Keterangan / Caption
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={scene3dDraftCaption}
+                                    onChange={(e) => setScene3dDraftCaption(e.target.value)}
+                                    placeholder="Catatan singkat di bawah model"
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-100 outline-none focus:ring-1 focus:ring-cyan-500"
+                                  />
+                                </div>
+                              </div>
+
+                              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={scene3dDraftAutoRotate}
+                                  onChange={(e) => setScene3dDraftAutoRotate(e.target.checked)}
+                                  className="rounded border-slate-300 text-cyan-600 focus:ring-cyan-500"
+                                />
+                                <span>Putar kamera otomatis secara perlahan (Auto-Rotate)</span>
+                              </label>
+
+                              {scene3dDraftObjects.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <p className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">
+                                    Komponen Objek ({scene3dDraftObjects.length})
+                                  </p>
+                                  <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
+                                    {scene3dDraftObjects.map((objItem, oIdx) => (
+                                      <div
+                                        key={oIdx}
+                                        className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700 text-xs"
+                                      >
+                                        <input
+                                          type="color"
+                                          value={/^#[0-9a-f]{6}$/i.test(objItem.color) ? objItem.color : "#3B82F6"}
+                                          onChange={(e) => {
+                                            const next = [...scene3dDraftObjects];
+                                            next[oIdx] = { ...next[oIdx], color: e.target.value };
+                                            setScene3dDraftObjects(next);
+                                          }}
+                                          className="w-7 h-7 rounded border border-slate-300 dark:border-slate-600 cursor-pointer bg-transparent p-0"
+                                          title="Warna komponen"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={objItem.name}
+                                          onChange={(e) => {
+                                            const next = [...scene3dDraftObjects];
+                                            next[oIdx] = { ...next[oIdx], name: e.target.value };
+                                            setScene3dDraftObjects(next);
+                                          }}
+                                          placeholder={`Objek #${oIdx + 1}`}
+                                          className="flex-1 min-w-[110px] px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                                        />
+                                        {objItem.hasAnim && (
+                                          <>
+                                            <label className="flex items-center gap-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                              <span>Kecepatan:</span>
+                                              <input
+                                                type="number"
+                                                min="0.1"
+                                                max="4"
+                                                step="0.1"
+                                                value={objItem.speed}
+                                                onChange={(e) => {
+                                                  const next = [...scene3dDraftObjects];
+                                                  next[oIdx] = {
+                                                    ...next[oIdx],
+                                                    speed: parseFloat(e.target.value) || 1,
+                                                  };
+                                                  setScene3dDraftObjects(next);
+                                                }}
+                                                className="w-14 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+                                              />
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={objItem.syncGroup}
+                                              onChange={(e) => {
+                                                const next = [...scene3dDraftObjects];
+                                                next[oIdx] = { ...next[oIdx], syncGroup: e.target.value };
+                                                setScene3dDraftObjects(next);
+                                              }}
+                                              placeholder="syncGroup (opsional)"
+                                              className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-800 dark:text-slate-100"
+                                            />
+                                          </>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="flex justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsEditing3d(false);
+                                    setScene3dError(null);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleSaveSimple3d}
+                                  className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-cyan-600 hover:bg-cyan-700 text-white cursor-pointer"
+                                >
+                                  Simpan Perubahan 3D
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-2">
+                              <textarea
+                                value={scene3dJsonText}
+                                onChange={(e) => setScene3dJsonText(e.target.value)}
+                                rows={8}
+                                spellCheck={false}
+                                className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-[11px] text-slate-800 dark:text-slate-200 outline-none focus:ring-1 focus:ring-cyan-500"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsEditing3d(false);
+                                    setScene3dError(null);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleSaveJson3d}
+                                  className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-cyan-600 hover:bg-cyan-700 text-white cursor-pointer"
+                                >
+                                  Terapkan JSON 3D
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <Scene3DViewer scene={q.scene3d} compact={true} />
+                    </div>
+                  )}
+
+                  {getSafeVideoUrl(q.videoUrl) && (
+                    <div className="mt-4 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                          <Film className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                          <span>Video Stimulus Soal</span>
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+                            Batas Putar Siswa:
+                          </span>
+                          {[
+                            { label: "Bebas", val: undefined },
+                            { label: "1x", val: 1 },
+                            { label: "2x", val: 2 },
+                            { label: "3x", val: 3 },
+                          ].map((opt) => {
+                            const active = (q.maxMediaPlays || undefined) === opt.val;
+                            return (
+                              <button
+                                key={opt.label}
+                                type="button"
+                                onClick={() =>
+                                  useExamEditorStore
+                                    .getState()
+                                    .handleUpdateQuestion(q.id, { maxMediaPlays: opt.val })
+                                }
+                                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                                  active
+                                    ? "bg-indigo-600 text-white"
+                                    : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              useExamEditorStore
+                                .getState()
+                                .handleUpdateQuestion(q.id, { videoUrl: undefined })
+                            }
+                            className="px-2 py-1 rounded-lg text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                          >
+                            Hapus Video
+                          </button>
+                        </div>
+                      </div>
+                      <ProtectedVideoPlayer
+                        src={getSafeVideoUrl(q.videoUrl)!}
+                        isTeacher={true}
+                        maxPlays={q.maxMediaPlays}
+                      />
+                    </div>
+                  )}
 
                   {q.questionType === "MULTIPLE_CHOICE" && (
                     <MultipleChoiceEditor q={q} />
@@ -558,6 +958,7 @@ export const QuestionCard = React.memo(
               onClose={() => setIsAudioModalOpen(false)}
               initialAudioUrl={q.audioUrl}
               initialScript={q.listeningScript}
+              initialMaxPlays={q.maxMediaPlays}
               onSave={(data) => {
                 let updatedQuestionText = q.questionText || "";
                 const hasAudio = Boolean(data.audioUrl || data.listeningScript);
@@ -572,6 +973,7 @@ export const QuestionCard = React.memo(
                 useExamEditorStore.getState().handleUpdateQuestion(q.id, {
                   audioUrl: data.audioUrl,
                   listeningScript: data.listeningScript,
+                  maxMediaPlays: data.maxMediaPlays,
                   questionText: updatedQuestionText,
                 });
               }}

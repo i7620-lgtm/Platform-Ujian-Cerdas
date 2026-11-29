@@ -7,6 +7,9 @@ import {
 } from "../../Icons";
 import { parseList, isAnswerMatch, sanitizeHtml } from "../examUtils";
 import { useQuestionAnalysisItemLogic } from "./useQuestionAnalysisItemLogic";
+import { getSafeImageUrl } from "../../../utils/mediaWhitelist";
+import { openVisualLightbox } from "../../../utils/lightboxUtils";
+import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
 
 const QuestionnaireAnalysisContent: React.FC<{
   q: Question;
@@ -28,7 +31,7 @@ const QuestionnaireAnalysisContent: React.FC<{
       countNumeric += count;
     }
   });
-  const avg = countNumeric > 0 ? (sumNumeric / countNumeric).toFixed(1) : null;
+  const avg = countNumeric > 0 ? String(Math.round(sumNumeric / countNumeric)) : null;
 
   const scaleMin = q.scaleMin ?? 1;
   const scaleMax = q.scaleMax ?? 5;
@@ -65,7 +68,7 @@ const QuestionnaireAnalysisContent: React.FC<{
               Rata-rata Skor Penilaian:
             </span>
             <p className="text-sm font-black text-amber-600 dark:text-amber-400 mt-0.5">
-              ★ {avg} <span className="text-xs font-normal text-slate-500">/ {format === "rating" ? "5.0" : `${scaleMax}.0`}</span>
+              ★ {avg} <span className="text-xs font-normal text-slate-500">/ {format === "rating" ? "5" : `${Math.round(scaleMax)}`}</span>
             </p>
           </div>
         )}
@@ -234,7 +237,8 @@ export const QuestionAnalysisItem: React.FC<{
     (q.imageUrl && q.imageUrl.trim() !== "") ||
     (q.questionText && (q.questionText.includes("<img") || q.questionText.includes("<svg"))) ||
     (q.optionImages && q.optionImages.some((img) => !!img && img.trim() !== "")) ||
-    q.chartData
+    q.chartData ||
+    q.scene3d
   );
 
   return (
@@ -297,31 +301,43 @@ export const QuestionAnalysisItem: React.FC<{
             dangerouslySetInnerHTML={{ __html: sanitizeHtml(q.questionText || "-") }}
           ></div>
         ) : (
-          <div className="space-y-3">
-            <div
+          <div className="space-y-3" onClick={(e) => e.stopPropagation()}>
+            <SafeHtmlStimulus
+              html={sanitizeHtml(q.questionText || "-")}
+              scene3d={q.scene3d}
+              compact3d={true}
               className="text-sm text-slate-800 dark:text-slate-200 font-medium option-content leading-relaxed [&_img]:max-w-full [&_img]:max-h-72 [&_img]:object-contain [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 dark:[&_img]:border-slate-700 [&_img]:bg-white dark:[&_img]:bg-slate-900 [&_img]:p-1 [&_img]:mx-auto [&_img]:my-2 [&_svg]:max-w-full [&_svg]:max-h-72 [&_svg]:mx-auto [&_svg]:my-2 [&_table]:max-w-full [&_table]:overflow-x-auto"
-              dangerouslySetInnerHTML={{ __html: sanitizeHtml(q.questionText || "-") }}
-            ></div>
+            />
 
             {/* Dedicated Stimulus Image (q.imageUrl) */}
-            {q.imageUrl && q.imageUrl.trim() !== "" && (
-              <div
-                className="my-3 flex flex-col items-center justify-center p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <img
-                  src={q.imageUrl}
-                  alt={`Stimulus Soal ${index + 1}`}
-                  className="max-w-full max-h-64 sm:max-h-72 object-contain rounded-lg shadow-xs hover:opacity-95 transition-opacity cursor-pointer border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                  loading="lazy"
-                  referrerPolicy="no-referrer"
-                  onClick={() => window.open(q.imageUrl, "_blank")}
-                />
-                <span className="text-[10px] text-slate-400 mt-1.5 flex items-center gap-1">
-                  🔍 Klik gambar untuk membuka ukuran penuh di tab baru
-                </span>
-              </div>
-            )}
+            {(() => {
+              const safeImageUrl = getSafeImageUrl(q.imageUrl);
+              if (!safeImageUrl) return null;
+              return (
+                <div
+                  className="my-3 flex flex-col items-center justify-center p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <img
+                    src={safeImageUrl}
+                    alt={`Stimulus Soal ${index + 1}`}
+                    className="max-w-full max-h-64 sm:max-h-72 object-contain rounded-lg shadow-xs hover:opacity-95 transition-opacity cursor-pointer border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    onClick={() =>
+                      openVisualLightbox({
+                        src: safeImageUrl,
+                        alt: `Stimulus Soal ${index + 1}`,
+                        title: `Gambar Stimulus Soal #${index + 1}`,
+                      })
+                    }
+                  />
+                  <span className="text-[10px] text-slate-400 mt-1.5 flex items-center gap-1">
+                    🔍 Klik gambar untuk memperbesar
+                  </span>
+                </div>
+              );
+            })()}
           </div>
         )}
 

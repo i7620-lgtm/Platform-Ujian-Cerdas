@@ -23,18 +23,31 @@ export const StudentExamIntroModal: React.FC<StudentExamIntroModalProps> = ({
   return (
     <div
       data-math-ignore="true"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="exam-intro-title"
+      aria-describedby="exam-intro-desc"
       className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-4 bg-slate-900/65"
     >
       <div className="bg-white dark:bg-slate-900 w-full max-w-lg sm:max-w-xl md:max-w-2xl max-h-[92dvh] overflow-y-auto custom-scrollbar rounded-[1.75rem] sm:rounded-[2.25rem] shadow-2xl border border-white dark:border-slate-800 p-5 sm:p-6 md:p-7">
         <div className="flex flex-col items-center text-center mb-4 sm:mb-5">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 bg-indigo-50 dark:bg-indigo-900/30 rounded-2xl flex items-center justify-center text-indigo-600 dark:text-indigo-400 mb-2.5 sm:mb-3 shadow-xs">
+          <div
+            aria-hidden="true"
+            className="w-11 h-11 sm:w-12 sm:h-12 bg-indigo-50 dark:bg-indigo-900/30 rounded-2xl flex items-center justify-center text-indigo-600 dark:text-indigo-400 mb-2.5 sm:mb-3 shadow-xs"
+          >
             <ShieldCheckIcon className="w-6 h-6 sm:w-6.5 sm:h-6.5" />
           </div>
 
-          <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-white tracking-tight">
+          <h2
+            id="exam-intro-title"
+            className="text-xl sm:text-2xl font-black text-slate-800 dark:text-white tracking-tight"
+          >
             Aturan Ujian
           </h2>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium mt-0.5">
+          <p
+            id="exam-intro-desc"
+            className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium mt-0.5"
+          >
             Mohon perhatikan konfigurasi ujian berikut:
           </p>
         </div>
@@ -91,12 +104,15 @@ export const StudentExamIntroModal: React.FC<StudentExamIntroModalProps> = ({
               </div>
               <div className="min-w-0">
                 <p className="text-[10px] sm:text-[11px] font-black uppercase text-rose-500 dark:text-rose-400 tracking-wider">
-                  Pengawasan Aktif
+                  Pengawasan & Mode Kiosk
                 </p>
                 <p className="text-xs sm:text-sm font-bold text-rose-700 dark:text-rose-300 truncate">
                   {exam.config.continueWithPermission
-                    ? "Akses Terkunci Jika Curang"
-                    : "Aktivitas Tercatat Sistem"}
+                    ? "Layar Penuh · Akses Terkunci Jika Curang"
+                    : "Layar Penuh · Aktivitas Tercatat Sistem"}
+                </p>
+                <p className="text-[10px] text-rose-600/85 dark:text-rose-300/80 truncate mt-0.5">
+                  Anti-ekstensi AI, terjemah &amp; layar belah aktif
                 </p>
               </div>
             </div>

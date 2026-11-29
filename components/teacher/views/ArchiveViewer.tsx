@@ -13,6 +13,7 @@ import {
 } from "../examUtils";
 import { archiveService } from "../../../services/archive";
 import { ExclamationTriangleIcon } from "../../Icons";
+import { MobileInfoModalButton } from "../../ui/MobileInfoModalButton";
 
 // Subcomponents
 import { ArchiveSavedList } from "../archive/ArchiveSavedList";
@@ -33,35 +34,12 @@ import {
   checkAnswerStatus,
 } from "../archive/archiveUtils";
 import { useArchiveViewer } from "../useArchiveViewer";
+import { lazyWithRetry } from "../../../utils/cdnFallback";
 
-function lazyWithRetry<T extends React.ComponentType<any>>(
-  componentImport: () => Promise<{ default: T }>
-): React.LazyExoticComponent<T> {
-  return React.lazy(async () => {
-    try {
-      return await componentImport();
-    } catch (error) {
-      console.error("Gagal memuat komponen dinamis, memuat ulang halaman...", error);
-      const isChunkLoadFailed = 
-        error instanceof TypeError ||
-        (error as any)?.name === "ChunkLoadError" ||
-        /Failed to fetch dynamically imported module|chunk/i.test(String(error));
-        
-      if (isChunkLoadFailed) {
-        const lastReload = sessionStorage.getItem("last-chunk-reload-print");
-        const now = Date.now();
-        if (!lastReload || now - parseInt(lastReload, 10) > 10000) {
-          sessionStorage.setItem("last-chunk-reload-print", String(now));
-          window.location.reload();
-          return new Promise(() => {});
-        }
-      }
-      throw error;
-    }
-  });
-}
-
-const ArchivePrintLayout = lazyWithRetry(() => import("../archive/ArchivePrintLayout").then(module => ({ default: module.ArchivePrintLayout })));
+const ArchivePrintLayout = lazyWithRetry(
+  () => import("../archive/ArchivePrintLayout").then(module => ({ default: module.ArchivePrintLayout })),
+  "archive-print"
+);
 
 export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
   onReuseExam,
@@ -180,7 +158,7 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
 
   if (!archiveData) {
     return (
-      <div className="w-full max-w-full mx-auto space-y-8 animate-fade-in">
+      <div className="w-full max-w-full mx-auto space-y-5 sm:space-y-8 animate-fade-in">
         {isLoadingCloud && (
           <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50">
             <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-xl flex flex-col items-center">
@@ -192,16 +170,22 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
           </div>
         )}
 
-        <div className="text-center mb-8">
-          <h2 className="text-2xl font-bold text-slate-800 dark:text-white">
-            Buka Arsip Ujian
-          </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">
+        <div className="text-left sm:text-center mb-4 sm:mb-8">
+          <div className="flex items-center justify-between sm:justify-center gap-2">
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-white">
+              Buka Arsip Ujian
+            </h2>
+            <MobileInfoModalButton
+              title="Buka Arsip Ujian"
+              description="Akses data ujian lama dari Cloud Storage atau unggah berkas arsip JSON dari perangkat Anda untuk meninjau hasil, mencetak soal, maupun menduplikasi ulang ujian."
+            />
+          </div>
+          <p className="hidden sm:block text-sm text-slate-500 dark:text-slate-400 mt-2">
             Akses data ujian lama dari Cloud Storage atau file lokal.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8">
           <ArchiveSavedList
             cloudArchives={cloudArchives}
             userRole={userRole}

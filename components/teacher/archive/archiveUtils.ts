@@ -1,6 +1,7 @@
 import type { Exam, Result, Question } from "../../../types";
 import { isAnswerMatch, parseList, compressImage, calculateExamScore } from "../examUtils";
 import { storageService } from "../../../services/storage";
+import { getSafeAudioUrl, getSafeImageUrl, getSafeVideoUrl } from "../../../utils/mediaWhitelist";
 
 export type ArchiveData = {
   exam: Exam;
@@ -82,12 +83,20 @@ export const checkAnswerStatus = (
 export const getCalculatedStats = (r: Result, exam: Exam) => {
   const grading = calculateExamScore(exam, r.answers || {});
   const duration = r.completionTime || 0;
+  const correct = Math.round(Number(grading.correctAnswers ?? 0)) || 0;
+  const empty = Math.round(Number(grading.unansweredQuestions ?? 0)) || 0;
+  const wrong = Math.max(
+    0,
+    Math.round(
+      Number(grading.wrongAnswers ?? (grading.totalQuestions - correct - empty)),
+    ) || 0,
+  );
 
   return {
-    correct: grading.correctAnswers,
-    wrong: grading.wrongAnswers ?? (grading.totalQuestions - grading.correctAnswers - (grading.unansweredQuestions || 0)),
-    empty: grading.unansweredQuestions ?? 0,
-    score: grading.score,
+    correct,
+    wrong,
+    empty,
+    score: Math.round(Number(grading.score ?? 0)) || 0,
     duration,
   };
 };
@@ -162,8 +171,8 @@ export const normalizeQuestion = (q: any): any => {
   const options = q.options || q.choices || [];
   const optionImages = q.optionImages || q.option_images || [];
   const optionCharts = q.optionCharts || q.option_charts || [];
-  const imageUrl = q.imageUrl || q.image_url || "";
-  const audioUrl = q.audioUrl || q.audio_url || "";
+  const imageUrl = getSafeImageUrl(q.imageUrl || q.image_url) || "";
+  const audioUrl = getSafeAudioUrl(q.audioUrl || q.audio_url) || "";
 
   const category = q.category || "";
   const level = q.level || "";
@@ -235,6 +244,12 @@ export const normalizeQuestion = (q: any): any => {
     };
   });
 
+  const rawMaxPlays = q.maxMediaPlays ?? q.max_media_plays;
+  const maxMediaPlays =
+    typeof rawMaxPlays === "number" && Number.isFinite(rawMaxPlays) && rawMaxPlays > 0
+      ? Math.floor(rawMaxPlays)
+      : undefined;
+
   return {
     id: String(q.id || Math.random()),
     questionText,
@@ -243,10 +258,15 @@ export const normalizeQuestion = (q: any): any => {
     correctAnswer,
     imageUrl,
     audioUrl,
+    listeningScript: q.listeningScript || q.listening_script,
+    videoUrl: getSafeVideoUrl(q.videoUrl || q.video_url),
+    maxMediaPlays,
     optionImages,
     chartData: q.chartData || q.chart_data,
     optionCharts,
     correctAnswerChart: q.correctAnswerChart || q.correct_answer_chart,
+    scene3d: q.scene3d || q.scene_3d,
+    visualStimulusType: q.visualStimulusType || q.visual_stimulus_type,
     category,
     level,
     scoreWeight,
