@@ -175,6 +175,8 @@ export const FeedbackHost: React.FC = () => {
     <>
       {toasts.length > 0 && (
         <div
+          data-app-portal="true"
+          data-math-ignore="true"
           aria-label="Notifikasi"
           className="fixed top-[calc(1rem+env(safe-area-inset-top,0px))] right-[calc(1rem+env(safe-area-inset-right,0px))] left-[calc(1rem+env(safe-area-inset-left,0px))] sm:left-auto z-[11060] pointer-events-none flex flex-col items-center sm:items-end gap-2.5 max-w-full"
         >
@@ -186,6 +188,8 @@ export const FeedbackHost: React.FC = () => {
 
       {activeModal && modalStyles && (
         <div
+          data-app-portal="true"
+          data-math-ignore="true"
           className="fixed inset-0 z-[11050] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
           role="dialog"
           aria-modal="true"

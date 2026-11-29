@@ -255,7 +255,7 @@ export const CertificateDOM: React.FC<CertificateDOMProps> = ({
                   zIndex: 10,
                 }}
               >
-                {score}
+                {typeof score === "number" ? Math.round(score) || 0 : score}
               </div>
             )}
             {positions.signature?.visible && (

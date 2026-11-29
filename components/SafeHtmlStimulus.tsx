@@ -1,0 +1,154 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Pause, Play } from "lucide-react";
+import type { Scene3DSpec } from "../types";
+import { hasSmilAnimationInHtml } from "../utils/svgRepair";
+import { Scene3DViewer } from "./Scene3DViewer";
+
+interface SafeHtmlStimulusProps {
+  html: string;
+  scene3d?: Scene3DSpec;
+  className?: string;
+  forPrint?: boolean;
+  compact3d?: boolean;
+  hideControls?: boolean;
+  inline?: boolean;
+}
+
+/**
+ * Merender konten HTML soal yang telah disanitasi dengan dukungan:
+ * 1. Kontrol Putar/Jeda otomatis bila mengandung animasi SVG SMIL native terverifikasi
+ *    (serta menghormati prefers-reduced-motion).
+ * 2. Penampil interaktif 3D Three.js (atau blueprint statis saat cetak PDF) bila scene3d tersedia.
+ */
+export const SafeHtmlStimulus: React.FC<SafeHtmlStimulusProps> = ({
+  html,
+  scene3d,
+  className = "",
+  forPrint = false,
+  compact3d = false,
+  hideControls = false,
+  inline = false,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const hasSmil = useMemo(
+    () => !forPrint && hasSmilAnimationInHtml(html),
+    [html, forPrint],
+  );
+  const [smilPaused, setSmilPaused] = useState<boolean>(() => {
+    if (typeof window !== "undefined" && window.matchMedia) {
+      return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+    return false;
+  });
+  const [isOffscreen, setIsOffscreen] = useState<boolean>(false);
+  const [isTabHidden, setIsTabHidden] = useState<boolean>(() =>
+    typeof document !== "undefined" ? document.hidden : false,
+  );
+
+  // Jeda otomatis animasi SVG SMIL saat di luar area layar (viewport)
+  useEffect(() => {
+    if (!hasSmil || typeof IntersectionObserver === "undefined") return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        setIsOffscreen(!entry.isIntersecting);
+      },
+      { rootMargin: "60px 0px", threshold: 0.01 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasSmil, html]);
+
+  // Jeda otomatis animasi SVG SMIL saat tab/aplikasi tidak aktif
+  useEffect(() => {
+    if (!hasSmil || typeof document === "undefined") return;
+    const onVisibilityChange = () => {
+      setIsTabHidden(document.hidden);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [hasSmil]);
+
+  const effectivePaused = smilPaused || isOffscreen || isTabHidden;
+
+  useEffect(() => {
+    if (!hasSmil || !containerRef.current) return;
+    const svgs = containerRef.current.querySelectorAll("svg");
+    svgs.forEach((svg) => {
+      try {
+        if (effectivePaused) {
+          if (typeof svg.pauseAnimations === "function") {
+            svg.pauseAnimations();
+          }
+        } else {
+          if (typeof svg.unpauseAnimations === "function") {
+            svg.unpauseAnimations();
+          }
+        }
+      } catch {
+        // Ignore browsers without SVGSVGElement SMIL control methods
+      }
+    });
+  }, [hasSmil, effectivePaused, html]);
+
+  if (inline) {
+    return (
+      <span className="inline-block min-w-0 max-w-full align-baseline">
+        <span
+          ref={containerRef as React.RefObject<HTMLSpanElement>}
+          className={`${className} ${hasSmil ? "stimulus-2d-isolated" : ""}`.trim()}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+        {scene3d && (
+          <Scene3DViewer
+            scene={scene3d}
+            forPrint={forPrint}
+            compact={compact3d}
+          />
+        )}
+      </span>
+    );
+  }
+
+  return (
+    <div className="min-w-0 max-w-full">
+      <div
+        ref={containerRef}
+        className={`${className} ${hasSmil ? "stimulus-2d-isolated" : ""}`.trim()}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {hasSmil && !hideControls && (
+        <div className="print:hidden no-lightbox mt-1.5 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setSmilPaused((p) => !p)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors shadow-2xs cursor-pointer"
+          >
+            {smilPaused ? (
+              <>
+                <Play className="w-3 h-3" />
+                <span>Putar Animasi Diagram</span>
+              </>
+            ) : (
+              <>
+                <Pause className="w-3 h-3" />
+                <span>Jeda Animasi Diagram</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+      {scene3d && (
+        <Scene3DViewer
+          scene={scene3d}
+          forPrint={forPrint}
+          compact={compact3d}
+        />
+      )}
+    </div>
+  );
+};

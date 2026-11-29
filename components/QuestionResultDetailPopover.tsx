@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { Question } from "../types";
 import {
@@ -13,8 +13,12 @@ import {
   normalize,
   sanitizeHtml,
 } from "./teacher/examUtils";
-import { renderMathInHtml } from "../utils/mathRenderer";
+import { renderMathInHtml, enrichAccessibleMathHtml } from "../utils/mathRenderer";
 import { openVisualLightbox } from "../utils/lightboxUtils";
+import { getSafeImageUrl } from "../utils/mediaWhitelist";
+import { SafeHtmlStimulus } from "./SafeHtmlStimulus";
+import { ChartRenderer } from "./ChartRenderer";
+import { Scene3DViewer } from "./Scene3DViewer";
 
 interface QuestionResultDetailPopoverProps {
   question: Question;
@@ -60,6 +64,18 @@ export const QuestionResultDetailPopover: React.FC<
   size = "sm",
 }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setIsModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isModalOpen]);
 
   const studentAns = answers[question.id] || "";
   const correctAns = question.correctAnswer || "";
@@ -151,14 +167,17 @@ export const QuestionResultDetailPopover: React.FC<
         {/* Header Rincian Terpadu & Tombol Tutup Bersanding Aman */}
         <div className="flex items-start sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-            <span className="font-black text-sm sm:text-base text-slate-900 dark:text-white shrink-0">
+            <h3
+              id={`popover-q-title-${question.id}`}
+              className="font-black text-sm sm:text-base text-slate-900 dark:text-white shrink-0"
+            >
               Soal #{questionIndex + 1}
-            </span>
+            </h3>
             <span
               className={`text-[10px] sm:text-xs font-bold px-2.5 py-0.5 sm:py-1 rounded-full border ${statusBadgeStyle} inline-flex items-center gap-1.5`}
             >
               <span>{statusText}</span>
-              <span className="opacity-40">·</span>
+              <span aria-hidden="true" className="opacity-40">·</span>
               <span className="font-mono font-bold">{pointsText}</span>
             </span>
           </div>
@@ -167,10 +186,10 @@ export const QuestionResultDetailPopover: React.FC<
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 -mt-1 -mr-1 cursor-pointer"
+              className="w-11 h-11 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 -mt-1 -mr-1 cursor-pointer"
               aria-label="Tutup Detail Soal"
             >
-              <XMarkIcon className="w-5 h-5" />
+              <XMarkIcon aria-hidden="true" className="w-5 h-5" />
             </button>
           )}
         </div>
@@ -180,32 +199,93 @@ export const QuestionResultDetailPopover: React.FC<
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-1">
             Pertanyaan:
           </p>
-          <div
-            className="font-medium text-slate-800 dark:text-slate-200 prose prose-xs max-w-none dark:prose-invert leading-relaxed [&_img]:max-w-full [&_img]:max-h-72 [&_img]:object-contain [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 dark:[&_img]:border-slate-700 [&_img]:bg-white dark:[&_img]:bg-slate-900 [&_img]:p-1 [&_img]:mx-auto [&_img]:my-2 [&_svg]:max-w-full [&_svg]:max-h-72 [&_svg]:mx-auto [&_svg]:my-2 [&_table]:w-auto [&_table]:max-w-full [&_table]:overflow-x-auto"
-            dangerouslySetInnerHTML={{
-              __html: renderMathInHtml(sanitizeHtml(question.questionText || "-")),
-            }}
-          />
-          {question.imageUrl && question.imageUrl.trim() !== "" && (
-            <div className="mt-2.5 flex flex-col items-center justify-center p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-              <img
-                src={question.imageUrl}
-                alt={`Stimulus Soal #${questionIndex + 1}`}
-                className="max-w-full max-h-64 sm:max-h-72 object-contain rounded-lg shadow-2xs cursor-pointer hover:opacity-95"
-                loading="lazy"
-                referrerPolicy="no-referrer"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openVisualLightbox({
-                    src: question.imageUrl!,
-                    alt: `Stimulus Soal #${questionIndex + 1}`,
-                    title: `Gambar Stimulus Soal #${questionIndex + 1}`,
-                  });
-                }}
-              />
-              <span className="text-[10px] text-slate-400 mt-1">Klik gambar untuk memperbesar</span>
-            </div>
-          )}
+          {(() => {
+            let processedHtml = enrichAccessibleMathHtml(
+              renderMathInHtml(sanitizeHtml(question.questionText || "-")),
+            );
+            if (/\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]/i.test(processedHtml)) {
+              processedHtml = processedHtml.replace(
+                /(?:<p>)?\s*\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]\s*(?:<\/p>)?/gi,
+                '<span data-chart="true"></span>',
+              );
+            }
+            const proseClass =
+              "font-medium text-slate-800 dark:text-slate-200 prose prose-sm max-w-none dark:prose-invert leading-relaxed [&_img]:max-w-full [&_img]:max-h-72 [&_img]:object-contain [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 dark:[&_img]:border-slate-700 [&_img]:bg-white dark:[&_img]:bg-slate-900 [&_img]:p-1 [&_img]:mx-auto [&_img]:my-2 [&_svg]:max-w-full [&_svg]:max-h-72 [&_svg]:mx-auto [&_svg]:my-2 [&_table]:w-auto [&_table]:max-w-full [&_table]:overflow-x-auto";
+
+            if (!question.chartData) {
+              return (
+                <SafeHtmlStimulus
+                  html={processedHtml}
+                  scene3d={question.scene3d}
+                  compact3d={true}
+                  className={proseClass}
+                />
+              );
+            }
+
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(processedHtml, "text/html");
+            const chartNode = doc.querySelector('[data-chart="true"]');
+            if (!chartNode) {
+              return (
+                <>
+                  <SafeHtmlStimulus html={processedHtml} className={proseClass} />
+                  <div className="my-2 w-full max-w-md mx-auto">
+                    <ChartRenderer data={question.chartData} />
+                  </div>
+                  {question.scene3d && (
+                    <Scene3DViewer scene={question.scene3d} compact={true} />
+                  )}
+                </>
+              );
+            }
+
+            const marker = "___CHART_MARKER___";
+            chartNode.insertAdjacentText("beforebegin", marker);
+            chartNode.remove();
+            const parts = doc.body.innerHTML.split(marker);
+            return (
+              <div className={proseClass}>
+                {parts.map((part, pIdx) => (
+                  <React.Fragment key={pIdx}>
+                    <SafeHtmlStimulus html={part} />
+                    {pIdx < parts.length - 1 && (
+                      <div className="my-2 w-full max-w-md mx-auto">
+                        <ChartRenderer data={question.chartData} />
+                      </div>
+                    )}
+                  </React.Fragment>
+                ))}
+                {question.scene3d && (
+                  <Scene3DViewer scene={question.scene3d} compact={true} />
+                )}
+              </div>
+            );
+          })()}
+          {(() => {
+            const safeImageUrl = getSafeImageUrl(question.imageUrl);
+            if (!safeImageUrl) return null;
+            return (
+              <div className="mt-2.5 flex flex-col items-center justify-center p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                <img
+                  src={safeImageUrl}
+                  alt={`Stimulus Soal #${questionIndex + 1}`}
+                  className="max-w-full max-h-64 sm:max-h-72 object-contain rounded-lg shadow-2xs cursor-pointer hover:opacity-95"
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openVisualLightbox({
+                      src: safeImageUrl,
+                      alt: `Stimulus Soal #${questionIndex + 1}`,
+                      title: `Gambar Stimulus Soal #${questionIndex + 1}`,
+                    });
+                  }}
+                />
+                <span className="text-[10px] text-slate-400 mt-1">Klik gambar untuk memperbesar</span>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Opsi & Jawaban: Pilihan Ganda Biasa */}
@@ -277,9 +357,11 @@ export const QuestionResultDetailPopover: React.FC<
                       {optLetter}
                     </span>
                     <div className="flex-1 min-w-0 flex flex-col gap-1">
-                      <span
+                      <SafeHtmlStimulus
+                        html={enrichAccessibleMathHtml(renderMathInHtml(sanitizeHtml(opt)))}
+                        inline
+                        hideControls
                         className="option-content [&_img]:max-h-20 [&_img]:max-w-full [&_img]:object-contain"
-                        dangerouslySetInnerHTML={{ __html: renderMathInHtml(sanitizeHtml(opt)) }}
                       />
                       {question.optionImages?.[oIdx] && (
                         <img
@@ -360,9 +442,11 @@ export const QuestionResultDetailPopover: React.FC<
                         )}
                       </div>
                       <div className="flex-1 min-w-0 flex flex-col gap-1">
-                        <span
-                          className="[&_img]:max-h-20 [&_img]:max-w-full [&_img]:object-contain"
-                          dangerouslySetInnerHTML={{ __html: renderMathInHtml(sanitizeHtml(opt)) }}
+                        <SafeHtmlStimulus
+                          html={enrichAccessibleMathHtml(renderMathInHtml(sanitizeHtml(opt)))}
+                          inline
+                          hideControls
+                          className="option-content [&_img]:max-h-20 [&_img]:max-w-full [&_img]:object-contain"
                         />
                         {question.optionImages?.[oIdx] && (
                           <img
@@ -443,12 +527,13 @@ export const QuestionResultDetailPopover: React.FC<
                     key={rIdx}
                     className="p-2.5 flex items-center justify-between gap-3 text-xs"
                   >
-                    <span
-                      className="flex-1 font-medium text-slate-700 dark:text-slate-200"
-                      dangerouslySetInnerHTML={{
-                        __html: renderMathInHtml(sanitizeHtml(statementHtml)),
-                      }}
-                    />
+                    <div className="flex-1 font-medium text-slate-700 dark:text-slate-200 min-w-0">
+                      <SafeHtmlStimulus
+                        html={enrichAccessibleMathHtml(renderMathInHtml(sanitizeHtml(statementHtml)))}
+                        inline
+                        hideControls
+                      />
+                    </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-black ${
@@ -505,11 +590,9 @@ export const QuestionResultDetailPopover: React.FC<
                     key={pIdx}
                     className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-xs flex flex-col gap-1"
                   >
-                    <div
+                    <SafeHtmlStimulus
+                      html={enrichAccessibleMathHtml(renderMathInHtml(sanitizeHtml(pair.left)))}
                       className="font-bold text-slate-800 dark:text-slate-200"
-                      dangerouslySetInnerHTML={{
-                        __html: renderMathInHtml(sanitizeHtml(pair.left)),
-                      }}
                     />
                     <div className="flex flex-wrap items-center gap-2 text-[11px] pt-1 border-t border-slate-100 dark:border-slate-800">
                       <span
@@ -524,21 +607,21 @@ export const QuestionResultDetailPopover: React.FC<
                         }`}
                       >
                         Pasangan Siswa:{" "}
-                        <span
+                        <SafeHtmlStimulus
+                          html={enrichAccessibleMathHtml(renderMathInHtml(sanitizeHtml(studentPairRight)))}
+                          inline
+                          hideControls
                           className="inline [&_p]:inline"
-                          dangerouslySetInnerHTML={{
-                            __html: renderMathInHtml(sanitizeHtml(studentPairRight)),
-                          }}
                         />
                       </span>
                       {showCorrectAnswer && (
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
                           Kunci:{" "}
-                          <span
+                          <SafeHtmlStimulus
+                            html={enrichAccessibleMathHtml(renderMathInHtml(sanitizeHtml(pair.right)))}
+                            inline
+                            hideControls
                             className="inline [&_p]:inline"
-                            dangerouslySetInnerHTML={{
-                              __html: renderMathInHtml(sanitizeHtml(pair.right)),
-                            }}
                           />
                         </span>
                       )}
@@ -567,9 +650,9 @@ export const QuestionResultDetailPopover: React.FC<
                 <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 block mb-1">
                   Kunci Jawaban / Pembahasan Singkat:
                 </span>
-                <div
-                  className="font-bold text-emerald-900 dark:text-emerald-200 prose prose-xs max-w-none dark:prose-invert"
-                  dangerouslySetInnerHTML={{ __html: renderMathInHtml(sanitizeHtml(correctAns)) }}
+                <SafeHtmlStimulus
+                  html={enrichAccessibleMathHtml(renderMathInHtml(sanitizeHtml(correctAns)))}
+                  className="font-bold text-emerald-900 dark:text-emerald-200 prose prose-sm max-w-none dark:prose-invert"
                 />
               </div>
             )}
@@ -607,14 +690,12 @@ export const QuestionResultDetailPopover: React.FC<
         {canShowHints && question.hint && question.hint.trim() !== "" && (
           <div className="mt-3 p-3 rounded-2xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/80">
             <div className="flex items-center gap-1.5 text-amber-800 dark:text-amber-300 font-black text-xs mb-1.5">
-              <LightBulbIcon className="w-4 h-4 shrink-0 text-amber-500" />
+              <LightBulbIcon aria-hidden="true" className="w-4 h-4 shrink-0 text-amber-500" />
               <span>Petunjuk Pengerjaan:</span>
             </div>
-            <div
-              className="text-xs text-amber-950 dark:text-amber-100 leading-relaxed prose prose-xs max-w-none dark:prose-invert"
-              dangerouslySetInnerHTML={{
-                __html: renderMathInHtml(sanitizeHtml(question.hint)),
-              }}
+            <SafeHtmlStimulus
+              html={enrichAccessibleMathHtml(renderMathInHtml(sanitizeHtml(question.hint)))}
+              className="text-xs text-amber-950 dark:text-amber-100 leading-relaxed prose prose-sm max-w-none dark:prose-invert"
             />
           </div>
         )}
@@ -623,14 +704,12 @@ export const QuestionResultDetailPopover: React.FC<
         {showSolutionSteps && solutionContent.trim() !== "" && (
           <div className="mt-3 p-3 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/50 border border-indigo-200/80 dark:border-indigo-800/80">
             <div className="flex items-center gap-1.5 text-indigo-700 dark:text-indigo-300 font-black text-xs mb-1.5">
-              <AcademicCapIcon className="w-4 h-4 shrink-0 text-indigo-500" />
+              <AcademicCapIcon aria-hidden="true" className="w-4 h-4 shrink-0 text-indigo-500" />
               <span>Pembahasan Soal:</span>
             </div>
-            <div
-              className="text-xs text-indigo-950 dark:text-indigo-200 leading-relaxed prose prose-xs max-w-none dark:prose-invert"
-              dangerouslySetInnerHTML={{
-                __html: renderMathInHtml(sanitizeHtml(solutionContent)),
-              }}
+            <SafeHtmlStimulus
+              html={enrichAccessibleMathHtml(renderMathInHtml(sanitizeHtml(solutionContent)))}
+              className="text-xs text-indigo-950 dark:text-indigo-200 leading-relaxed prose prose-sm max-w-none dark:prose-invert"
             />
           </div>
         )}
@@ -648,15 +727,20 @@ export const QuestionResultDetailPopover: React.FC<
           size === "md" ? "w-9 h-9 text-xs" : "w-7 h-7 text-[10px]"
         } flex items-center justify-center rounded-lg font-bold cursor-pointer transition-all duration-150 transform hover:scale-105 active:scale-95 shadow-2xs select-none ${badgeColorClass}`}
         title={`Soal #${questionIndex + 1}: ${statusText} · ${pointsText} (Klik untuk rincian)`}
-        aria-label={`Rincian Soal #${questionIndex + 1}`}
+        aria-label={`Rincian Soal nomor ${questionIndex + 1}, ${statusText}, ${pointsText}`}
       >
-        {questionIndex + 1}
+        <span aria-hidden="true">{questionIndex + 1}</span>
       </button>
 
       {/* Modal Dialog Pop-up Rincian Saat Diklik */}
       {isModalOpen &&
         createPortal(
           <div
+            data-app-portal="true"
+            data-math-ignore="true"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`popover-q-title-${question.id}`}
             className="fixed inset-0 z-[10000] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-fade-in"
             onClick={() => setIsModalOpen(false)}
           >
