@@ -1,69 +1,10 @@
 import React, { useEffect } from "react";
 import { TeacherProfile } from "../../types";
 import { BookOpenIcon, MagnifyingGlassIcon } from "../Icons";
-import { ChartRenderer } from "../ChartRenderer";
-import {
-  normalizeQuestion,
-  isLongQuestion,
-  getFormattedAnswerText,
-} from "./bookHelpers";
 import { useBookGenerator } from "./useBookGenerator";
 import { hydrateMathInContainer } from "../../utils/mathRenderer";
-
-const renderQuestionTextWithChart = (
-  html: string,
-  chartData: any,
-  className: string = "",
-) => {
-  if (!chartData) {
-    return (
-      <div
-        className={className}
-        dangerouslySetInnerHTML={{ __html: html }}
-      ></div>
-    );
-  }
-
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(html, "text/html");
-  const chartNode = doc.querySelector('[data-chart="true"]');
-
-  if (!chartNode) {
-    return (
-      <>
-        <div
-          className={className}
-          dangerouslySetInnerHTML={{ __html: html }}
-        ></div>
-        <div className="mb-4 w-full max-w-3xl mx-auto">
-          <ChartRenderer data={chartData} />
-        </div>
-      </>
-    );
-  }
-
-  const marker = "___CHART_MARKER___";
-  chartNode.insertAdjacentText("beforebegin", marker);
-  chartNode.remove();
-
-  const newHtml = doc.body.innerHTML;
-  const parts = newHtml.split(marker);
-
-  return (
-    <div className={className}>
-      {parts.map((part, index) => (
-        <React.Fragment key={index}>
-          <div dangerouslySetInnerHTML={{ __html: part }}></div>
-          {index < parts.length - 1 && (
-            <div className="my-4 w-full max-w-3xl mx-auto">
-              <ChartRenderer data={chartData} />
-            </div>
-          )}
-        </React.Fragment>
-      ))}
-    </div>
-  );
-};
+import { SlidersHorizontal } from "lucide-react";
+import { MobileInfoModalButton } from "../ui/MobileInfoModalButton";
 
 const PrinterIcon: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
   <svg
@@ -161,44 +102,50 @@ export const BookGeneratorView: React.FC<BookGeneratorViewProps> = ({
     );
 
   return (
-    <div className="p-4 sm:p-8">
+    <div className="p-3 sm:p-8">
       <div className="print:hidden">
-        <div className="flex items-center gap-3 mb-6">
-          <BookOpenIcon className="w-8 h-8 text-indigo-600 dark:text-indigo-400" />
-          <h2 className="text-2xl font-bold text-slate-800 dark:text-white">
-            Generator Buku Soal
-          </h2>
+        <div className="flex items-center justify-between gap-3 mb-4 sm:mb-6">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <BookOpenIcon className="w-7 h-7 sm:w-8 sm:h-8 text-indigo-600 dark:text-indigo-400 shrink-0" />
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-800 dark:text-white truncate">
+              Generator Buku Soal
+            </h2>
+          </div>
+          <MobileInfoModalButton
+            title="Generator Buku Soal"
+            description="Gabungkan beberapa paket ujian menjadi buku soal siap cetak PDF dengan pengaturan ukuran huruf, jarak baris, margin kertas, serta pemisahan halaman otomatis."
+          />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8">
           {/* Left Panel: Select Exams */}
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm p-5 border border-slate-200 dark:border-slate-800">
-            <h3 className="font-bold text-lg mb-4 text-slate-800 dark:text-white">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm p-4 sm:p-5 border border-slate-200 dark:border-slate-800">
+            <h3 className="font-bold text-base sm:text-lg mb-3 sm:mb-4 text-slate-800 dark:text-white">
               Pilih Sumber Soal
             </h3>
 
-            <div className="relative mb-4">
+            <div className="relative mb-3 sm:mb-4">
               <MagnifyingGlassIcon className="w-5 h-5 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
                 placeholder="Cari pelajaran, sekolah, atau tipe..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                className="w-full pl-10 pr-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
               />
             </div>
 
-            <div className="overflow-y-auto h-[400px] space-y-2 pr-2 custom-scrollbar relative">
+            <div className="overflow-y-auto h-[320px] sm:h-[400px] space-y-2 pr-1 sm:pr-2 custom-scrollbar relative">
               {filteredExams.map((exam) => (
                 <div
                   key={exam.code}
                   className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-700/50 rounded-xl transition-all hover:border-indigo-300 dark:hover:border-indigo-500/50"
                 >
                   <div className="min-w-0 pr-3">
-                    <p className="font-bold text-slate-800 dark:text-slate-200 truncate">
+                    <p className="font-bold text-slate-800 dark:text-slate-200 truncate text-sm">
                       {exam.subject} {exam.examType ? `- ${exam.examType}` : ""}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                       {exam.school || "Sekolah Tidak Diketahui"} • {exam.count}{" "}
                       Soal
                     </p>
@@ -207,9 +154,11 @@ export const BookGeneratorView: React.FC<BookGeneratorViewProps> = ({
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={() => handleSelect(exam)}
                     disabled={!!selectedExams.find((e) => e.code === exam.code)}
-                    className="p-2 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-800/50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0"
+                    aria-label={`Tambahkan ${exam.subject} ke buku`}
+                    className="min-w-[40px] min-h-[40px] p-2 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-800/50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0 flex items-center justify-center"
                   >
                     <PlusCircleIcon className="w-5 h-5" />
                   </button>
@@ -224,13 +173,13 @@ export const BookGeneratorView: React.FC<BookGeneratorViewProps> = ({
           </div>
 
           {/* Right Panel: Selected Exams & Book Config */}
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm p-5 border border-slate-200 dark:border-slate-800 flex flex-col min-h-[660px]">
-            <h3 className="font-bold text-lg mb-4 text-slate-800 dark:text-white">
+          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm p-4 sm:p-5 border border-slate-200 dark:border-slate-800 flex flex-col md:min-h-[660px]">
+            <h3 className="font-bold text-base sm:text-lg mb-3 sm:mb-4 text-slate-800 dark:text-white">
               Pengaturan Buku
             </h3>
 
             <div className="space-y-4 mb-4 shrink-0">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
                     Judul Buku
@@ -239,7 +188,7 @@ export const BookGeneratorView: React.FC<BookGeneratorViewProps> = ({
                     type="text"
                     value={bookTitle}
                     onChange={(e) => setBookTitle(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm"
+                    className="w-full px-3 py-2 sm:py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm"
                   />
                 </div>
                 <div>
@@ -250,16 +199,23 @@ export const BookGeneratorView: React.FC<BookGeneratorViewProps> = ({
                     type="text"
                     value={bookSubtitle}
                     onChange={(e) => setBookSubtitle(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm"
+                    className="w-full px-3 py-2 sm:py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm"
                   />
                 </div>
               </div>
 
               {/* Panel Tata Letak Cetak */}
               <div className="bg-indigo-50/20 dark:bg-slate-800/20 border border-slate-100 dark:border-slate-800 rounded-xl p-3.5 space-y-3 shrink-0">
-                <p className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <span>⚙️</span> Pengaturan Tata Letak & Toleransi Cetak
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>Tata Letak & Toleransi Cetak</span>
+                  </p>
+                  <MobileInfoModalButton
+                    title="Pemisahan Halaman Auto Repair"
+                    description="Pemisahan Auto Repair mencegah soal pendek terputus di akhir halaman, namun mengizinkan soal panjang atau tabel terpecah agar bagian bawah kertas tidak kosong atau meluap."
+                  />
+                </div>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   {/* Font Size Selector */}
@@ -328,7 +284,7 @@ export const BookGeneratorView: React.FC<BookGeneratorViewProps> = ({
                     </select>
                   </div>
                 </div>
-                <p className="text-[9px] text-slate-400 dark:text-slate-500 leading-normal">
+                <p className="hidden sm:block text-[9px] text-slate-400 dark:text-slate-500 leading-normal">
                   *Pemisahan <strong>Auto Repair</strong> mencegah soal pendek
                   terputus, namun mengizinkan soal panjang / tabel terpecah agar
                   bagian bawah kertas tidak kosong atau meluap.
@@ -337,28 +293,30 @@ export const BookGeneratorView: React.FC<BookGeneratorViewProps> = ({
             </div>
 
             <div className="flex items-center justify-between mb-2">
-              <h4 className="font-bold text-sm text-slate-700 dark:text-slate-300">
+              <h4 className="font-bold text-sm text-slate-700 dark:text-slate-300 tabular-nums">
                 Soal Terpilih ({selectedExams.length})
               </h4>
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-2 pr-2 mb-4 custom-scrollbar min-h-[140px]">
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1 sm:pr-2 mb-4 custom-scrollbar min-h-[140px]">
               {selectedExams.map((exam) => (
                 <div
                   key={exam.code}
-                  className="flex items-center justify-between p-2 bg-indigo-50/50 dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-900/30 rounded-lg group"
+                  className="flex items-center justify-between p-2.5 bg-indigo-50/50 dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-900/30 rounded-lg group"
                 >
                   <div className="min-w-0 pr-2">
                     <p className="font-bold text-sm text-slate-800 dark:text-slate-200 truncate">
                       {exam.config.subject}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
                       {exam.questions.length} Soal • {exam.code}
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={() => handleDeselect(exam.code)}
-                    className="p-1.5 text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/30 rounded-md transition-colors opacity-80 group-hover:opacity-100 shrink-0"
+                    aria-label={`Hapus ${exam.config.subject} dari buku`}
+                    className="min-w-[40px] min-h-[40px] p-2 text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/30 rounded-md transition-colors opacity-80 group-hover:opacity-100 shrink-0 flex items-center justify-center"
                     title="Hapus dari buku"
                   >
                     <MinusCircleIcon className="w-5 h-5" />
@@ -366,11 +324,11 @@ export const BookGeneratorView: React.FC<BookGeneratorViewProps> = ({
                 </div>
               ))}
               {selectedExams.length === 0 && (
-                <div className="text-center p-8 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl text-slate-400 text-sm font-medium">
+                <div className="text-center p-6 sm:p-8 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl text-slate-400 text-sm font-medium">
                   Belum ada soal terpilih.
                   <br />
                   <span className="text-xs font-normal">
-                    Pilih ujian dari panel sebelah kiri.
+                    Pilih ujian dari daftar sumber soal.
                   </span>
                 </div>
               )}
@@ -383,9 +341,10 @@ export const BookGeneratorView: React.FC<BookGeneratorViewProps> = ({
             )}
 
             <button
+              type="button"
               onClick={handleDownload}
               disabled={selectedExams.length === 0 || isPrinting}
-              className="w-full shrink-0 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:hover:bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-[0.98]"
+              className="w-full min-h-[44px] shrink-0 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:hover:bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-[0.98]"
             >
               {isPrinting ? (
                 <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>

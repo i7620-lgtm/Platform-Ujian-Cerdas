@@ -471,6 +471,7 @@ export const WysiwygEditor: React.FC<{
   onAudioDelete?: () => void;
   audioUrl?: string;
   listeningScript?: string;
+  maxMediaPlays?: number;
   chartData?: ChartData;
 }> = ({
   value,
@@ -483,6 +484,7 @@ export const WysiwygEditor: React.FC<{
   onAudioDelete,
   audioUrl,
   listeningScript,
+  maxMediaPlays,
   chartData,
 }) => {
   const {
@@ -644,7 +646,27 @@ export const WysiwygEditor: React.FC<{
 
           // Clean any orphaned SVG code fragments from past errors and repair geometry SVGs
           newHtml = repairGeometrySvgInHtml(cleanOrphanedSvgMarkup(newHtml));
-          editorRef.current.innerHTML = newHtml;
+          const tempDiv = document.createElement("div");
+          tempDiv.innerHTML = newHtml;
+          tempDiv.querySelectorAll("svg").forEach((svg) => {
+            if (
+              svg.closest(
+                ".geometry-shape, .katex, .math-visual, .chart-placeholder, .ai-svg-wrapper",
+              )
+            ) {
+              return;
+            }
+            const wrapper = document.createElement("span");
+            wrapper.className = "ai-svg-wrapper";
+            wrapper.setAttribute("contenteditable", "false");
+            wrapper.setAttribute("data-ai-svg", "true");
+            wrapper.style.display = "inline-block";
+            wrapper.style.maxWidth = "100%";
+            wrapper.style.userSelect = "none";
+            svg.parentNode?.insertBefore(wrapper, svg);
+            wrapper.appendChild(svg);
+          });
+          editorRef.current.innerHTML = tempDiv.innerHTML;
 
           // Rehydrate any KaTeX math elements or raw LaTeX
           hydrateMathInContainer(editorRef.current);
@@ -792,6 +814,7 @@ export const WysiwygEditor: React.FC<{
                 src={audioUrl}
                 script={listeningScript}
                 isTeacher={true}
+                maxPlays={maxMediaPlays}
                 onEdit={onAudioClick}
                 onDelete={onAudioDelete}
               />

@@ -8,6 +8,8 @@ import {
   setCaretCharacterOffsetWithin,
 } from "./caretUtils";
 import { showAlertModal } from "../../stores/feedbackStore";
+import { rehostExternalImagesInHtml } from "../../utils/mediaRehost";
+import { isWhitelistedImageUrl } from "../../utils/mediaWhitelist";
 
 export type WysiwygTab = "FORMAT" | "PARAGRAPH" | "INSERT" | "MATH";
 
@@ -116,6 +118,14 @@ export const useWysiwygEditor = ({
         p.textContent = "[AUDIO_STIMULUS]";
         node.parentNode?.replaceChild(p, node);
       });
+      clone.querySelectorAll('.ai-svg-wrapper[data-ai-svg="true"]').forEach((wrapper) => {
+        const svg = wrapper.querySelector("svg");
+        if (svg) {
+          wrapper.parentNode?.replaceChild(svg, wrapper);
+        } else {
+          wrapper.remove();
+        }
+      });
       const html = clone.innerHTML;
       const sanitized = sanitizeHtml(html);
       lastEmittedValueRef.current = sanitized;
@@ -161,6 +171,14 @@ export const useWysiwygEditor = ({
         const p = document.createElement("p");
         p.textContent = "[AUDIO_STIMULUS]";
         node.parentNode?.replaceChild(p, node);
+      });
+      clone.querySelectorAll('.ai-svg-wrapper[data-ai-svg="true"]').forEach((wrapper) => {
+        const svg = wrapper.querySelector("svg");
+        if (svg) {
+          wrapper.parentNode?.replaceChild(svg, wrapper);
+        } else {
+          wrapper.remove();
+        }
       });
       const html = clone.innerHTML;
       const sanitized = sanitizeHtml(html);
@@ -517,6 +535,41 @@ export const useWysiwygEditor = ({
 
     const text = e.clipboardData.getData("text/plain");
     const html = e.clipboardData.getData("text/html");
+
+    const hasExternalImagesInHtml = (() => {
+      if (!html || !/<img\b/i.test(html) || typeof DOMParser === "undefined") {
+        return false;
+      }
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const imgs = Array.from(doc.querySelectorAll("img"));
+      return imgs.some((img) => {
+        const src = (img.getAttribute("src") || "").trim();
+        return src.length > 0 && !isWhitelistedImageUrl(src);
+      });
+    })();
+
+    if (hasExternalImagesInHtml && html) {
+      saveSelection();
+      void (async () => {
+        const rehosted = await rehostExternalImagesInHtml(html, {
+          allowDataUrlFallback: true,
+        });
+        restoreSelection();
+        const cleaned = convertLlmFormattingToHtml(sanitizeHtml(rehosted.html));
+        if (cleaned) {
+          document.execCommand("insertHTML", false, cleaned);
+          handleInput();
+        }
+        if (rehosted.rejectedUrls.length > 0) {
+          void showAlertModal({
+            title: "Gambar Eksternal Diblokir",
+            message: `${rehosted.rejectedUrls.length} gambar dari tautan eksternal di luar whitelist CDN gagal disimpan ke CDN resmi dan telah ditolak demi keamanan. Silakan unggah berkas gambar secara langsung melalui tombol Sisipkan Gambar.`,
+            tone: "warning",
+          });
+        }
+      })();
+      return;
+    }
 
     let content = "";
     if (html && (html.includes("<table") || html.includes("<ul") || html.includes("<ol") || html.includes("<blockquote") || html.includes("<img"))) {

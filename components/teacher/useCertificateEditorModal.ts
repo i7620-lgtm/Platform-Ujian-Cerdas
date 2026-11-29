@@ -77,17 +77,24 @@ export const useCertificateEditorModal = ({
   useEffect(() => {
     if (!isOpen || !wrapperRef.current) return;
 
+    let rafId = 0;
     const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const { width, height } = entry.contentRect;
-        const scaleX = width / 1000;
-        const scaleY = height / 707;
-        setScale(Math.min(scaleX, scaleY, 1));
-      }
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      const nextScale = Math.min(width / 1000, height / 707, 1);
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        setScale(nextScale);
+      });
     });
 
     observer.observe(wrapperRef.current);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [isOpen]);
 
   const [processedSignatureUrl, setProcessedSignatureUrl] = useState<string | null>(null);
