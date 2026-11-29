@@ -47,7 +47,7 @@ export const PrintSchoolClassReport: React.FC<PrintSchoolClassReportProps> = ({
                 );
                 
                 const avgScore = classResults.length > 0 
-                  ? Math.round(classResults.reduce((sum, r) => sum + r.score, 0) / classResults.length)
+                  ? Math.round(classResults.reduce((sum, r) => sum + (Math.round(Number(r.score ?? 0)) || 0), 0) / classResults.length) || 0
                   : 0;
                   
                 return (
@@ -67,7 +67,7 @@ export const PrintSchoolClassReport: React.FC<PrintSchoolClassReportProps> = ({
                         {classResults.map((r, i) => (
                           <tr key={`res-${i}`}>
                             <td className="border p-1">{r.student.fullName}</td>
-                            <td className="border p-1 text-center font-bold">{r.score}</td>
+                            <td className="border p-1 text-center font-bold">{Math.round(Number(r.score ?? 0)) || 0}</td>
                             <td className="border p-1 text-center text-slate-500">{formatDuration(r.completionTime)}</td>
                           </tr>
                         ))}

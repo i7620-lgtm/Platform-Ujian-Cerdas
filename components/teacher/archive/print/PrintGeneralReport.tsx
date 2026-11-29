@@ -109,22 +109,22 @@ export const PrintGeneralReport: React.FC<PrintGeneralReportProps> = ({
                   );
                   if (schoolResults.length === 0) return null;
                   const scores = schoolResults.map(
-                    (r) => getCalculatedStats(r, exam).score,
+                    (r) => Math.round(Number(getCalculatedStats(r, exam).score ?? 0)) || 0,
                   );
                   const times = schoolResults
                     .map((r) => getCalculatedStats(r, exam).duration)
                     .filter((t) => t > 0);
                   const avg = Math.round(
                     scores.reduce((a, b) => a + b, 0) / schoolResults.length,
-                  );
+                  ) || 0;
                   const avgTime =
                     times.length > 0
                       ? Math.round(
                           times.reduce((a, b) => a + b, 0) / times.length,
                         )
                       : 0;
-                  const max = Math.max(...scores);
-                  const min = Math.min(...scores);
+                  const max = Math.round(Math.max(...scores)) || 0;
+                  const min = Math.round(Math.min(...scores)) || 0;
                   return (
                     <tr key={school}>
                       <td className="border border-slate-300 p-1 font-bold">
