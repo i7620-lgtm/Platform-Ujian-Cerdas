@@ -1,5 +1,6 @@
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import { latexToIndonesianSpeech } from "./mathSpeech";
 
 // Expose on window for any legacy or template consumers
 if (typeof window !== "undefined") {
@@ -162,16 +163,14 @@ export const normalizeLatex = (latex: string): string => {
   return clean;
 };
 
-/**
- * Renders a LaTeX string into KaTeX HTML with safe fallback.
- */
-export const renderLatexToString = (
-  rawLatex: string,
-  displayMode = false,
-): string => {
-  if (!rawLatex) return "";
-  const cleanLatex = normalizeLatex(rawLatex);
+const escapeAttrValue = (val: string): string =>
+  val
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 
+const renderVisualInnerLatex = (cleanLatex: string, displayMode = false): string => {
   try {
     const k = (typeof window !== "undefined" && (window as any).katex) || katex;
     if (k && typeof k.renderToString === "function") {
@@ -212,12 +211,105 @@ export const renderLatexToString = (
   return `<span class="math-fallback font-mono">${fallbackHtml}</span>`;
 };
 
-const escapeAttrValue = (val: string): string =>
-  val
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+const wrapMathVisualSpan = (
+  cleanLatex: string,
+  displayMode: boolean,
+  prefix = "",
+  suffix = "",
+): string => {
+  const rendered = renderVisualInnerLatex(cleanLatex, displayMode);
+  const speech = latexToIndonesianSpeech(cleanLatex);
+  const ariaAttrs = speech
+    ? ` role="img" aria-label="${escapeAttrValue(speech)}"`
+    : "";
+  const styleAttr = displayMode
+    ? 'style="display: block; text-align: center; margin: 0.5rem 0;"'
+    : 'style="display: inline-block; vertical-align: baseline;"';
+
+  return `${prefix}&#8203;<span class="math-visual" ${styleAttr} contenteditable="false" data-latex="${escapeAttrValue(cleanLatex)}"${ariaAttrs}><span aria-hidden="true">${rendered}</span></span>&#8203;${suffix}`;
+};
+
+const applyAccessibilityToMathElement = (el: Element, cleanLatex: string) => {
+  const speech = latexToIndonesianSpeech(cleanLatex);
+  if (speech) {
+    el.setAttribute("role", "img");
+    el.setAttribute("aria-label", speech);
+  }
+  Array.from(el.children).forEach((child) => {
+    child.setAttribute("aria-hidden", "true");
+  });
+};
+
+/**
+ * Renders a LaTeX string into KaTeX HTML with safe fallback and Indonesian screen-reader aria-label.
+ */
+export const renderLatexToString = (
+  rawLatex: string,
+  displayMode = false,
+): string => {
+  if (!rawLatex) return "";
+  const cleanLatex = normalizeLatex(rawLatex);
+  const rendered = renderVisualInnerLatex(cleanLatex, displayMode);
+  const speech = latexToIndonesianSpeech(cleanLatex);
+
+  if (!speech) return rendered;
+  return `<span class="math-accessible-inline" role="img" aria-label="${escapeAttrValue(speech)}"><span aria-hidden="true">${rendered}</span></span>`;
+};
+
+/**
+ * Enriches existing sanitized HTML containing .math-visual or standalone .katex elements
+ * with natural Indonesian aria-labels for TalkBack and VoiceOver.
+ */
+export const enrichAccessibleMathHtml = (html: string): string => {
+  if (!html) return "";
+  if (
+    !html.includes("math-visual") &&
+    !html.includes("katex") &&
+    !html.includes("math-fallback")
+  ) {
+    return html;
+  }
+
+  if (typeof window !== "undefined" && typeof DOMParser !== "undefined") {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(`<body>${html}</body>`, "text/html");
+      let changed = false;
+
+      doc.querySelectorAll(".math-visual[data-latex]").forEach((el) => {
+        const latex = el.getAttribute("data-latex") || "";
+        if (!latex) return;
+        applyAccessibilityToMathElement(el, latex);
+        changed = true;
+      });
+
+      doc.querySelectorAll(".katex").forEach((katexEl) => {
+        if (katexEl.closest(".math-visual") || katexEl.closest(".math-accessible-inline")) {
+          return;
+        }
+        const annotation = katexEl.querySelector('annotation[encoding="application/x-tex"]');
+        const latex =
+          katexEl.getAttribute("data-latex") || annotation?.textContent || "";
+        if (!latex) return;
+        const speech = latexToIndonesianSpeech(latex);
+        if (speech) {
+          katexEl.setAttribute("role", "img");
+          katexEl.setAttribute("aria-label", speech);
+          katexEl.querySelectorAll(".katex-html, .katex-mathml").forEach((part) => {
+            part.setAttribute("aria-hidden", "true");
+          });
+          changed = true;
+        }
+      });
+
+      return changed ? doc.body.innerHTML : html;
+    } catch {
+      return html;
+    }
+  }
+
+  return html;
+};
 
 /**
  * Helper to convert math delimiters and naked math patterns within plain text into math-visual spans.
@@ -229,27 +321,23 @@ const convertTextToMathSpans = (text: string): string => {
   // 1. Process Block Math: $$...$$ or \[...\]
   result = result.replace(/\$\$([\s\S]+?)\$\$/g, (_, latex) => {
     const clean = normalizeLatex(latex);
-    const rendered = renderLatexToString(clean, true);
-    return `&#8203;<span class="math-visual" style="display: block; text-align: center; margin: 0.5rem 0;" contenteditable="false" data-latex="${escapeAttrValue(clean)}">${rendered}</span>&#8203;`;
+    return wrapMathVisualSpan(clean, true);
   });
 
   result = result.replace(/\\\[([\s\S]+?)\\\]/g, (_, latex) => {
     const clean = normalizeLatex(latex);
-    const rendered = renderLatexToString(clean, true);
-    return `&#8203;<span class="math-visual" style="display: block; text-align: center; margin: 0.5rem 0;" contenteditable="false" data-latex="${escapeAttrValue(clean)}">${rendered}</span>&#8203;`;
+    return wrapMathVisualSpan(clean, true);
   });
 
   // 2. Process Inline Math: $...$ or \(...\)
   result = result.replace(/\$([^$\n]+?)\$/g, (_, latex) => {
     const clean = normalizeLatex(latex);
-    const rendered = renderLatexToString(clean, false);
-    return `&#8203;<span class="math-visual" style="display: inline-block; vertical-align: baseline;" contenteditable="false" data-latex="${escapeAttrValue(clean)}">${rendered}</span>&#8203;`;
+    return wrapMathVisualSpan(clean, false);
   });
 
   result = result.replace(/\\\(([\s\S]+?)\\\)/g, (_, latex) => {
     const clean = normalizeLatex(latex);
-    const rendered = renderLatexToString(clean, false);
-    return `&#8203;<span class="math-visual" style="display: inline-block; vertical-align: baseline;" contenteditable="false" data-latex="${escapeAttrValue(clean)}">${rendered}</span>&#8203;`;
+    return wrapMathVisualSpan(clean, false);
   });
 
   // 3. Process un-delimited LaTeX fractions, roots, or units
@@ -257,10 +345,9 @@ const convertTextToMathSpans = (text: string): string => {
     /(?:^|\s)((\d+[\d.,]*\s*)?\\(?:text|mathrm)\{[^}]+\}\^[0-9]+|\\frac\{[^}]+\}\{[^}]+\}|\\sqrt(?:\[[^\]]+\])?\{[^}]+\})(?:$|\s)/g,
     (fullMatch, latexSnippet) => {
       const clean = normalizeLatex(latexSnippet);
-      const rendered = renderLatexToString(clean, false);
       const prefix = fullMatch.startsWith(" ") ? " " : "";
       const suffix = fullMatch.endsWith(" ") ? " " : "";
-      return `${prefix}&#8203;<span class="math-visual" style="display: inline-block; vertical-align: baseline;" contenteditable="false" data-latex="${escapeAttrValue(clean)}">${rendered}</span>&#8203;${suffix}`;
+      return wrapMathVisualSpan(clean, false, prefix, suffix);
     },
   );
 
@@ -293,7 +380,7 @@ export const renderMathInHtml = (html: string): string => {
       const parser = new DOMParser();
       const doc = parser.parseFromString(`<body>${html}</body>`, "text/html");
 
-      // 1. First ensure any existing .math-visual elements have their KaTeX markup hydrated and baseline aligned
+      // 1. First ensure any existing .math-visual elements have their KaTeX markup hydrated, aligned, and aria-labeled
       doc.querySelectorAll(".math-visual[data-latex]").forEach((el) => {
         const htmlEl = el as HTMLElement;
         const isBlock = htmlEl.style.display === "block";
@@ -305,8 +392,9 @@ export const renderMathInHtml = (html: string): string => {
           latex.includes("\\frac") &&
           Boolean(el.querySelector(".mfrac .katex-sizing.size3, .mfrac .sizing.size3"));
         if (!el.querySelector(".katex") || el.innerHTML.trim() === "" || hasLegacySmallFrac) {
-          el.innerHTML = renderLatexToString(latex, isBlock);
+          el.innerHTML = `<span aria-hidden="true">${renderVisualInnerLatex(latex, isBlock)}</span>`;
         }
+        applyAccessibilityToMathElement(el, latex);
       });
 
       // 2. Find all text nodes that are not inside .math-visual, svg, script, style, code, pre
@@ -395,7 +483,10 @@ export const hydrateMathInContainer = (container: Element | Document = document)
       Boolean(latex && latex.includes("\\frac")) &&
       Boolean(el.querySelector(".mfrac .katex-sizing.size3, .mfrac .sizing.size3"));
     if (latex && (!el.querySelector(".katex") || el.innerHTML.trim() === "" || hasLegacySmallFrac)) {
-      el.innerHTML = renderLatexToString(latex, displayMode);
+      el.innerHTML = `<span aria-hidden="true">${renderVisualInnerLatex(latex, displayMode)}</span>`;
+    }
+    if (latex) {
+      applyAccessibilityToMathElement(el, latex);
     }
     el.setAttribute("data-math-hydrated", "true");
   });

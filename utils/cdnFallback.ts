@@ -159,6 +159,48 @@ export async function purgeScriptCachesOnly(): Promise<void> {
   }
 }
 
+/**
+ * Unregisters any lingering development Service Workers and Workbox caches
+ * when PWA dev mode is disabled, preserving all student/teacher storage data.
+ */
+export async function cleanupDevServiceWorkers(): Promise<void> {
+  if (typeof window === 'undefined') return;
+
+  let unregisteredAny = false;
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      for (const reg of registrations) {
+        const urls = [reg.active?.scriptURL, reg.waiting?.scriptURL, reg.installing?.scriptURL].filter(
+          Boolean
+        ) as string[];
+        const isDevSw = urls.some((u) => /dev-sw|sw\.js/i.test(u));
+        if (isDevSw || registrations.length > 0) {
+          const ok = await reg.unregister().catch(() => false);
+          if (ok) unregisteredAny = true;
+        }
+      }
+    }
+  } catch {
+    // Ignore restricted Service Worker contexts
+  }
+
+  if (unregisteredAny) {
+    try {
+      if ('caches' in window) {
+        const cacheKeys = await caches.keys();
+        await Promise.all(
+          cacheKeys
+            .filter((k) => /workbox|precache|vite-pwa|large-vendor|external-cdn|cdnjs|unpkg/i.test(k))
+            .map((key) => caches.delete(key).catch(() => false))
+        );
+      }
+    } catch {
+      // Ignore restricted CacheStorage contexts
+    }
+  }
+}
+
 function readAttemptState(storageKey: string, windowMs: number): RecoveryAttemptState {
   try {
     if (typeof sessionStorage === 'undefined') {
@@ -344,6 +386,10 @@ export function verifyJsDelivrOriginOnBoot(): void {
   window.setTimeout(() => {
     resetRecoveryAttempts();
   }, STABLE_BOOT_RESET_DELAY_MS);
+
+  // Dev server never serves jsDelivr production bundles; skip CDN origin probe in dev
+  const isProdBuild = Boolean((import.meta as unknown as { env?: { PROD?: boolean } })?.env?.PROD);
+  if (!isProdBuild) return;
 
   const runProbe = async () => {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
