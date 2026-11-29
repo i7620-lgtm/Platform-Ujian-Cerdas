@@ -17,13 +17,19 @@ export const UnlockForm: React.FC<{
       }}
       className="space-y-3"
     >
+      <label htmlFor="unlock-session-token" className="sr-only">
+        Token buka kunci sesi
+      </label>
       <input
+        id="unlock-session-token"
         type="text"
         value={token}
         onChange={(e) => {
           setToken(e.target.value);
           if (errorMessage && onClearError) onClearError();
         }}
+        aria-invalid={Boolean(errorMessage)}
+        aria-describedby={errorMessage ? "unlock-session-error" : undefined}
         className="w-full text-center text-xl font-mono font-black tracking-[0.3em] py-3 bg-slate-50 dark:bg-slate-950 border-2 border-slate-200 dark:border-slate-800 rounded-xl focus:border-rose-400 dark:focus:border-rose-500 focus:bg-white dark:focus:bg-slate-900 outline-none uppercase transition-all text-slate-900 dark:text-slate-100 placeholder:text-slate-300 dark:placeholder:text-slate-700"
         placeholder="TOKEN"
         maxLength={6}
@@ -31,6 +37,7 @@ export const UnlockForm: React.FC<{
       />
       {errorMessage && (
         <div
+          id="unlock-session-error"
           role="alert"
           className="px-3 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-300 text-xs font-bold text-center animate-fast-fade"
         >

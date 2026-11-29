@@ -48,9 +48,9 @@ export const StudentInvitationCard: React.FC<StudentInvitationCardProps> = ({
     : "";
 
   return (
-    <div className="min-h-[100dvh] safe-pt safe-pb w-full flex flex-col items-center justify-center bg-[#FAFAFA] dark:bg-slate-950 p-4 font-sans relative selection:bg-indigo-100 selection:text-indigo-800 transition-colors duration-300">
+    <main className="min-h-[100dvh] safe-pt safe-pb w-full flex flex-col items-center justify-center bg-[#FAFAFA] dark:bg-slate-950 p-4 font-sans relative selection:bg-indigo-100 selection:text-indigo-800 transition-colors duration-300">
       {/* Background Ambience */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
+      <div aria-hidden="true" className="fixed inset-0 pointer-events-none overflow-hidden">
         <div
           className="absolute top-[-10%] left-[-10%] w-[60%] h-[60%] bg-gradient-to-br from-indigo-100/40 to-purple-100/40 dark:from-indigo-900/15 dark:to-purple-900/15 rounded-full blur-[100px] animate-pulse"
           style={{ animationDuration: "8s" }}
@@ -68,18 +68,19 @@ export const StudentInvitationCard: React.FC<StudentInvitationCardProps> = ({
             <button
               type="button"
               onClick={onBack}
-              className="absolute left-4 top-4 p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
+              aria-label="Kembali ke formulir masuk ujian"
+              className="absolute left-4 top-4 p-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
               title="Kembali ke formulir"
             >
-              <ArrowLeftIcon className="w-4 h-4" />
+              <ArrowLeftIcon aria-hidden="true" className="w-4 h-4" />
             </button>
 
             <span className="inline-block text-[10px] font-black tracking-widest uppercase px-3 py-1 rounded-full bg-white/20 backdrop-blur-md mb-2">
               Kartu Undangan Ujian
             </span>
-            <h2 className="text-xl sm:text-2xl font-black tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight">
               {exam.config.subject || "Ujian Sekolah"}
-            </h2>
+            </h1>
             <p className="text-xs text-indigo-100 mt-1 max-w-sm mx-auto font-medium">
               {exam.config.description || exam.authorSchool || "Pelaksanaan Ujian Resmi Berbasis Komputer"}
             </p>
@@ -88,7 +89,7 @@ export const StudentInvitationCard: React.FC<StudentInvitationCardProps> = ({
           <div className="p-6 sm:p-7 space-y-6">
             {/* Student Identity Badge */}
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800 flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+              <div aria-hidden="true" className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
                 <UserIcon className="w-6 h-6" />
               </div>
               <div className="min-w-0 flex-1">
@@ -144,33 +145,38 @@ export const StudentInvitationCard: React.FC<StudentInvitationCardProps> = ({
 
                 {/* Real-time Countdown Digits or Informative Status */}
                 {countdownSeconds > 0 ? (
-                  <div className="flex items-center justify-center gap-2 sm:gap-3 py-1">
+                  <div
+                    role="timer"
+                    aria-live="off"
+                    aria-label={`Hitung mundur sesi: ${days > 0 ? `${days} hari ` : ""}${hours} jam ${minutes} menit ${seconds} detik`}
+                    className="flex items-center justify-center gap-2 sm:gap-3 py-1"
+                  >
                     {days > 0 && (
                       <>
-                        <div className="flex flex-col items-center">
+                        <div aria-hidden="true" className="flex flex-col items-center">
                           <span className="w-12 sm:w-14 h-12 sm:h-14 flex items-center justify-center rounded-2xl bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 font-mono font-black text-xl sm:text-2xl shadow-xs border border-indigo-100 dark:border-slate-700">
                             {pad(days)}
                           </span>
                           <span className="text-[10px] font-bold text-slate-400 mt-1 uppercase">Hari</span>
                         </div>
-                        <span className="text-indigo-300 font-bold text-xl self-center pb-4">:</span>
+                        <span aria-hidden="true" className="text-indigo-300 font-bold text-xl self-center pb-4">:</span>
                       </>
                     )}
-                    <div className="flex flex-col items-center">
+                    <div aria-hidden="true" className="flex flex-col items-center">
                       <span className="w-12 sm:w-14 h-12 sm:h-14 flex items-center justify-center rounded-2xl bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 font-mono font-black text-xl sm:text-2xl shadow-xs border border-indigo-100 dark:border-slate-700">
                         {pad(hours)}
                       </span>
                       <span className="text-[10px] font-bold text-slate-400 mt-1 uppercase">Jam</span>
                     </div>
-                    <span className="text-indigo-300 font-bold text-xl self-center pb-4">:</span>
-                    <div className="flex flex-col items-center">
+                    <span aria-hidden="true" className="text-indigo-300 font-bold text-xl self-center pb-4">:</span>
+                    <div aria-hidden="true" className="flex flex-col items-center">
                       <span className="w-12 sm:w-14 h-12 sm:h-14 flex items-center justify-center rounded-2xl bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 font-mono font-black text-xl sm:text-2xl shadow-xs border border-indigo-100 dark:border-slate-700">
                         {pad(minutes)}
                       </span>
                       <span className="text-[10px] font-bold text-slate-400 mt-1 uppercase">Menit</span>
                     </div>
-                    <span className="text-indigo-300 font-bold text-xl self-center pb-4">:</span>
-                    <div className="flex flex-col items-center">
+                    <span aria-hidden="true" className="text-indigo-300 font-bold text-xl self-center pb-4">:</span>
+                    <div aria-hidden="true" className="flex flex-col items-center">
                       <span className="w-12 sm:w-14 h-12 sm:h-14 flex items-center justify-center rounded-2xl bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 font-mono font-black text-xl sm:text-2xl shadow-xs border border-indigo-100 dark:border-slate-700">
                         {pad(seconds)}
                       </span>
@@ -281,7 +287,7 @@ export const StudentInvitationCard: React.FC<StudentInvitationCardProps> = ({
               <button
                 type="button"
                 onClick={onBack}
-                className="w-full py-2.5 text-xs font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors"
+                className="w-full min-h-[44px] py-2.5 text-xs font-semibold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 transition-colors cursor-pointer"
               >
                 Ganti Nama / Kelas
               </button>
@@ -289,6 +295,6 @@ export const StudentInvitationCard: React.FC<StudentInvitationCardProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 };

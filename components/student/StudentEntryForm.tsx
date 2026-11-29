@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import {
   ArrowLeftIcon,
   UserIcon,
@@ -103,6 +103,23 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
   const [dismissedInAppBanner, setDismissedInAppBanner] = useState(false);
   const inAppInfo = useMemo(() => detectInAppBrowser(), []);
 
+  useEffect(() => {
+    if (!pendingStudentData && !retakeChoiceData) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (pendingStudentData) {
+          setPendingStudentData(null);
+          setIsLoading(false);
+        } else if (retakeChoiceData) {
+          setRetakeChoiceData(null);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pendingStudentData, retakeChoiceData, setPendingStudentData, setIsLoading, setRetakeChoiceData]);
+
   const handleCopyExamLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -194,18 +211,18 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
           : "Sesi Terkunci";
 
     return (
-      <div className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-[#FAFAFA] dark:bg-slate-950 relative font-sans safe-pt safe-pb transition-colors duration-300">
-        <div className="fixed inset-0 pointer-events-none overflow-hidden">
+      <main className="min-h-[100dvh] w-full flex flex-col items-center justify-center bg-[#FAFAFA] dark:bg-slate-950 relative font-sans safe-pt safe-pb transition-colors duration-300">
+        <div aria-hidden="true" className="fixed inset-0 pointer-events-none overflow-hidden">
           <div className="absolute top-[-10%] left-[-10%] w-[60%] h-[60%] bg-gradient-to-br from-rose-50/60 to-orange-50/60 dark:from-rose-900/20 dark:to-orange-900/20 rounded-full blur-[100px] animate-pulse"></div>
         </div>
         <div className="w-full max-w-[420px] px-4 relative z-10 py-10 my-auto">
           <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl p-6 sm:p-8 rounded-[2rem] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.03)] dark:shadow-none border border-white dark:border-slate-800 ring-1 ring-slate-50 dark:ring-slate-800 text-center">
-            <div className="inline-flex items-center justify-center w-16 h-16 bg-rose-50 dark:bg-rose-900/30 text-rose-500 dark:text-rose-400 rounded-full mb-4 ring-8 ring-rose-50/50 dark:ring-rose-900/20">
+            <div aria-hidden="true" className="inline-flex items-center justify-center w-16 h-16 bg-rose-50 dark:bg-rose-900/30 text-rose-500 dark:text-rose-400 rounded-full mb-4 ring-8 ring-rose-50/50 dark:ring-rose-900/20">
               <LockClosedIcon className="w-8 h-8" />
             </div>
-            <h2 className="text-xl font-black text-slate-800 dark:text-white mb-2 tracking-tight">
+            <h1 className="text-xl font-black text-slate-800 dark:text-white mb-2 tracking-tight">
               {lockedTitle}
-            </h2>
+            </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-6 leading-relaxed">
               {error ? error : `Akun "${fullName}" (Kelas ${studentClass}, No ${absentNumber}) sedang aktif atau dihentikan paksa.`}
               {!error?.includes("Token") && (
@@ -230,13 +247,13 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
             />
           </div>
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
     <div className="min-h-[100dvh] w-full overflow-x-hidden overflow-y-auto overscroll-y-contain flex flex-col justify-between items-center bg-[#FAFAFA] dark:bg-slate-950 relative font-sans selection:bg-indigo-100 selection:text-indigo-800 safe-pt safe-pb safe-px transition-colors duration-300 select-none">
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
+      <div aria-hidden="true" className="fixed inset-0 pointer-events-none overflow-hidden">
         <div
           className="absolute top-[-10%] left-[-10%] w-[60%] h-[60%] bg-gradient-to-br from-indigo-50/60 to-purple-50/60 dark:from-indigo-900/20 dark:to-purple-900/20 rounded-full blur-[100px] animate-pulse"
           style={{ animationDuration: "8s" }}
@@ -250,20 +267,23 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
       {toggleTheme && (
         <div className="fixed top-[calc(0.875rem+env(safe-area-inset-top,0px))] sm:top-[calc(1.25rem+env(safe-area-inset-top,0px))] right-[calc(0.875rem+env(safe-area-inset-right,0px))] sm:right-[calc(1.5rem+env(safe-area-inset-right,0px))] z-50">
           <button
+            type="button"
             onClick={toggleTheme}
-            className="p-2.5 rounded-full bg-white/80 dark:bg-slate-800/80 backdrop-blur-md text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition-all shadow-sm border border-white/20 dark:border-slate-700 active:scale-95"
+            aria-label={isDarkMode ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
+            aria-pressed={Boolean(isDarkMode)}
+            className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-white/80 dark:bg-slate-800/80 backdrop-blur-md text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition-all shadow-sm border border-white/20 dark:border-slate-700 active:scale-95 cursor-pointer"
           >
             {isDarkMode ? (
-              <SunIcon className="w-4 h-4 sm:w-5 sm:h-5" />
+              <SunIcon aria-hidden="true" className="w-4 h-4 sm:w-5 sm:h-5" />
             ) : (
-              <MoonIcon className="w-4 h-4 sm:w-5 sm:h-5" />
+              <MoonIcon aria-hidden="true" className="w-4 h-4 sm:w-5 sm:h-5" />
             )}
           </button>
         </div>
       )}
 
       {/* Main Container Layout (Adaptive 2-Column for Landscape/Desktop) */}
-      <div className="w-full max-w-4xl px-4 sm:px-6 relative z-10 flex-1 flex flex-col justify-center items-center py-4 sm:py-6">
+      <main aria-label="Formulir masuk ujian siswa" className="w-full max-w-4xl px-4 sm:px-6 relative z-10 flex-1 flex flex-col justify-center items-center py-4 sm:py-6">
         {inAppInfo.isInApp && !dismissedInAppBanner && (
           <div className="w-full max-w-[420px] lg:max-w-2xl mb-3 p-3 rounded-2xl bg-amber-50/95 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-100 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-start gap-2.5 min-w-0 text-left">
@@ -351,12 +371,13 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                 className={`transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${isFocused === "school" ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20" : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"}`}
               >
                 <div className="px-4 pt-2">
-                  <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5">
+                  <label htmlFor="entry-school" className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5">
                     Asal Sekolah
                   </label>
                   {availableSchools.length > 0 ? (
                     <div className="relative group">
                       <select
+                        id="entry-school"
                         value={schoolName}
                         onChange={(e) => {
                           setSchoolName(e.target.value);
@@ -380,12 +401,13 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                           </option>
                         ))}
                       </select>
-                      <div className="absolute right-0 top-0 text-slate-400 pointer-events-none">
+                      <div aria-hidden="true" className="absolute right-0 top-0 text-slate-400 pointer-events-none">
                         <ChevronDownIcon className="w-4 h-4" />
                       </div>
                     </div>
                   ) : (
                     <input
+                      id="entry-school"
                       type="text"
                       value={schoolName}
                       onChange={(e) => setSchoolName(e.target.value)}
@@ -407,13 +429,18 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                 }`}
               >
                 <div className="px-4 pt-2">
-                  <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5 text-left">
+                  <label htmlFor="entry-fullname" className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5 text-left">
                     Nama Lengkap
                   </label>
                   <div className="relative flex items-center">
                     <input
+                      id="entry-fullname"
                       ref={nameInputRef}
                       type="text"
+                      role={nameSuggestions.length > 0 ? "combobox" : undefined}
+                      aria-autocomplete={nameSuggestions.length > 0 ? "list" : undefined}
+                      aria-expanded={nameSuggestions.length > 0 ? (isNameDropdownOpen && filteredSuggestions.length > 0) : undefined}
+                      aria-controls={nameSuggestions.length > 0 ? "entry-name-listbox" : undefined}
                       value={fullName}
                       onChange={(e) => {
                         handleFullNameChange(e.target.value);
@@ -434,11 +461,13 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                     {nameSuggestions.length > 0 && (
                       <button
                         type="button"
-                        tabIndex={-1}
+                        aria-label="Tampilkan atau sembunyikan daftar nama siswa"
+                        aria-expanded={isNameDropdownOpen}
                         onClick={() => setIsNameDropdownOpen((prev) => !prev)}
-                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 pb-2 pl-2 focus:outline-none cursor-pointer"
+                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 pb-2 pl-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded cursor-pointer"
                       >
                         <ChevronDownIcon
+                          aria-hidden="true"
                           className={`w-4 h-4 transition-transform duration-200 ${
                             isNameDropdownOpen ? "rotate-180" : ""
                           }`}
@@ -450,6 +479,9 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
 
                 {isNameDropdownOpen && filteredSuggestions.length > 0 && (
                   <div
+                    id="entry-name-listbox"
+                    role="listbox"
+                    aria-label="Daftar saran siswa"
                     data-scrollable="true"
                     onPointerDown={(e) => e.preventDefault()}
                     onTouchStart={(e) => e.stopPropagation()}
@@ -460,13 +492,16 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                         fullName.trim().toLowerCase() ===
                         s.student_name.trim().toLowerCase();
                       return (
-                        <div
+                        <button
                           key={s.id || `${s.class_name}-${s.absent_number}-${s.student_name}`}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
                           onClick={() => {
                             handleSelectStudent(s);
                             setIsNameDropdownOpen(false);
                           }}
-                          className={`px-4 py-2.5 text-left transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                          className={`w-full px-4 py-2.5 min-h-[44px] text-left transition-colors flex items-center justify-between gap-3 cursor-pointer ${
                             isSelected
                               ? "bg-indigo-50/80 dark:bg-indigo-950/40 text-indigo-900 dark:text-indigo-200"
                               : "hover:bg-slate-50 dark:hover:bg-slate-800/80 text-slate-800 dark:text-slate-200"
@@ -499,11 +534,11 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                             </span>
                           </div>
                           {s.absent_number != null && s.absent_number !== "" && (
-                            <span className="shrink-0 text-xs px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono font-medium">
+                            <span aria-hidden="true" className="shrink-0 text-xs px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono font-medium">
                               #{s.absent_number}
                             </span>
                           )}
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -515,7 +550,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                   className={`transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${isFocused === "class" ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20" : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"}`}
                 >
                   <div className="px-4 pt-2">
-                    <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5 text-left">
+                    <label htmlFor="entry-class" className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5 text-left">
                       Kelas
                     </label>
 
@@ -523,6 +558,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                     registeredData.length > 0 ? (
                       <div className="relative group">
                         <select
+                          id="entry-class"
                           value={studentClass}
                           onChange={(e) => handleClassChange(e.target.value)}
                           onFocus={() => setIsFocused("class")}
@@ -555,12 +591,13 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                             );
                           })}
                         </select>
-                        <div className="absolute right-0 top-0 text-slate-400 pointer-events-none">
+                        <div aria-hidden="true" className="absolute right-0 top-0 text-slate-400 pointer-events-none">
                           <ChevronDownIcon className="w-4 h-4" />
                         </div>
                       </div>
                     ) : (
                       <input
+                        id="entry-class"
                         type="text"
                         value={studentClass}
                         onChange={(e) => handleClassChange(e.target.value)}
@@ -578,12 +615,13 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                   className={`transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${isFocused === "absent" ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20" : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"}`}
                 >
                   <div className="px-4 pt-2">
-                    <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5 font-sans leading-none text-left">
+                    <label htmlFor="entry-absent" className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5 font-sans leading-none text-left">
                       No. Absen / NIS
                     </label>
                     {absentOptions.length > 0 ? (
                       <div className="relative group">
                         <select
+                          id="entry-absent"
                           value={absentNumber}
                           onChange={(e) => handleAbsentNumberChange(e.target.value)}
                           onFocus={() => setIsFocused("absent")}
@@ -608,12 +646,13 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                             </option>
                           ))}
                         </select>
-                        <div className="absolute right-0 top-0 text-slate-400 pointer-events-none">
+                        <div aria-hidden="true" className="absolute right-0 top-0 text-slate-400 pointer-events-none">
                           <ChevronDownIcon className="w-4 h-4" />
                         </div>
                       </div>
                     ) : (
                       <input
+                        id="entry-absent"
                         type="text"
                         value={absentNumber}
                         onChange={(e) => handleAbsentNumberChange(e.target.value)}
@@ -630,17 +669,18 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
             </div>
 
             <div className="flex items-center gap-4 py-1">
-              <div className="h-px bg-slate-100 dark:bg-slate-800 flex-1"></div>
+              <div aria-hidden="true" className="h-px bg-slate-100 dark:bg-slate-800 flex-1"></div>
               <div className="text-[10px] font-bold text-slate-300 dark:text-slate-600 uppercase tracking-widest">
                 Akses Ujian
               </div>
-              <div className="h-px bg-slate-100 dark:bg-slate-800 flex-1"></div>
+              <div aria-hidden="true" className="h-px bg-slate-100 dark:bg-slate-800 flex-1"></div>
             </div>
 
             <div
               className={`relative group transition-all duration-300 ${isFocused === "code" ? "scale-[1.02]" : ""}`}
             >
               <div
+                aria-hidden="true"
                 className={`absolute -inset-0.5 bg-gradient-to-r from-indigo-500 to-purple-500 rounded-xl opacity-0 group-hover:opacity-20 transition duration-500 blur ${isFocused === "code" ? "opacity-30" : ""}`}
               ></div>
               <div
@@ -649,13 +689,18 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsQrScannerOpen(true)}
-                  className="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-50 dark:bg-slate-800 text-indigo-500 dark:text-indigo-400 shrink-0 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors cursor-pointer active:scale-95"
+                  aria-label="Pindai QR Code ujian"
+                  className="w-11 h-11 flex items-center justify-center rounded-lg bg-slate-50 dark:bg-slate-800 text-indigo-500 dark:text-indigo-400 shrink-0 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors cursor-pointer active:scale-95"
                   title="Pindai QR Code"
                 >
-                  <QrCodeIcon className="w-5 h-5" />
+                  <QrCodeIcon aria-hidden="true" className="w-5 h-5" />
                 </button>
-                <div className="h-6 w-px bg-slate-100 dark:bg-slate-800 mx-2"></div>
+                <div aria-hidden="true" className="h-6 w-px bg-slate-100 dark:bg-slate-800 mx-2"></div>
+                <label htmlFor="entry-exam-code" className="sr-only">
+                  Kode Ujian
+                </label>
                 <input
+                  id="entry-exam-code"
                   ref={examCodeInputRef}
                   type="text"
                   value={examCode}
@@ -816,8 +861,8 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
             )}
 
             {error && (
-              <div className="flex items-start gap-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20 border border-rose-100 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-xs font-medium animate-fast-fade">
-                <div className="shrink-0 mt-0.5 w-4 h-4 rounded-full bg-rose-100 dark:bg-rose-800 flex items-center justify-center text-rose-500 dark:text-rose-300 font-bold">
+              <div role="alert" className="flex items-start gap-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-900/20 border border-rose-100 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-xs font-medium animate-fast-fade">
+                <div aria-hidden="true" className="shrink-0 mt-0.5 w-4 h-4 rounded-full bg-rose-100 dark:bg-rose-800 flex items-center justify-center text-rose-500 dark:text-rose-300 font-bold">
                   !
                 </div>
                 <p>{error}</p>
@@ -855,7 +900,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
         </div>
       </div>
     </div>
-  </div>
+  </main>
 
   <div className="py-2 text-center shrink-0 z-10">
         <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-[0.2em]">
@@ -884,19 +929,22 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
       {pendingStudentData && (
         <div
           id="modal-konfirmasi-data-diri-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-identity-title"
           className="fixed inset-0 z-[100] bg-slate-900/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 animate-fade-in"
         >
           <div
             id="modal-konfirmasi-data-diri-card"
             className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl shadow-2xl w-full max-w-md relative animate-slide-in-up border border-white dark:border-slate-700"
           >
-            <div className="flex justify-center mb-4">
+            <div aria-hidden="true" className="flex justify-center mb-4">
               <div className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-indigo-50 dark:bg-indigo-900/30 text-indigo-500 dark:text-indigo-400 shadow-sm">
                 <UserIcon className="w-7 h-7" />
               </div>
             </div>
             <div className="text-center mb-6">
-              <h3 className="font-black text-slate-800 dark:text-white text-xl mb-1 tracking-tight">
+              <h3 id="confirm-identity-title" className="font-black text-slate-800 dark:text-white text-xl mb-1 tracking-tight">
                 Konfirmasi Data Diri
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1003,19 +1051,22 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
       {retakeChoiceData && (
         <div
           id="modal-pilihan-ujian-ulang-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="retake-choice-title"
           className="fixed inset-0 z-[100] bg-slate-900/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 animate-fade-in"
         >
           <div
             id="modal-pilihan-ujian-ulang-card"
             className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl shadow-2xl w-full max-w-md relative animate-slide-in-up border border-white dark:border-slate-700"
           >
-            <div className="flex justify-center mb-4">
+            <div aria-hidden="true" className="flex justify-center mb-4">
               <div className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 shadow-sm">
                 <CheckCircleIcon className="w-7 h-7" />
               </div>
             </div>
             <div className="text-center mb-5">
-              <h3 className="font-black text-slate-800 dark:text-white text-xl mb-1 tracking-tight">
+              <h3 id="retake-choice-title" className="font-black text-slate-800 dark:text-white text-xl mb-1 tracking-tight">
                 {retakeChoiceData.isQueuedOnly
                   ? "Jawaban Menunggu Sinkronisasi"
                   : "Ujian Sudah Pernah Dikerjakan"}

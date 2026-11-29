@@ -74,6 +74,7 @@ export const StudentDialogModal: React.FC<StudentDialogModalProps> = ({
 
   return createPortal(
     <div
+      data-app-portal="true"
       data-math-ignore="true"
       className="fixed inset-0 z-[10050] bg-slate-950/70 flex items-center justify-center p-4"
       role="dialog"
@@ -98,7 +99,7 @@ export const StudentDialogModal: React.FC<StudentDialogModalProps> = ({
           </button>
         )}
 
-        <div className="flex justify-center mb-4">
+        <div aria-hidden="true" className="flex justify-center mb-4">
           <div
             className={`w-14 h-14 rounded-2xl border flex items-center justify-center shadow-xs ${iconWrapperClass}`}
           >
