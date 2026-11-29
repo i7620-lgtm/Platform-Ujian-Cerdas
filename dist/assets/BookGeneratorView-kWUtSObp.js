@@ -1,25 +1,25 @@
-var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPropertyDescriptors;var X=Object.getOwnPropertySymbols;var ae=Object.prototype.hasOwnProperty,ie=Object.prototype.propertyIsEnumerable;var Q=(t,o,s)=>o in t?q(t,o,{enumerable:!0,configurable:!0,writable:!0,value:s}):t[o]=s,D=(t,o)=>{for(var s in o||(o={}))ae.call(o,s)&&Q(t,s,o[s]);if(X)for(var s of X(o))ie.call(o,s)&&Q(t,s,o[s]);return t},F=(t,o)=>ee(t,te(o));var Y=(t,o,s)=>new Promise((r,c)=>{var d=m=>{try{g(s.next(m))}catch(u){c(u)}},p=m=>{try{g(s.throw(m))}catch(u){c(u)}},g=m=>m.done?r(m.value):Promise.resolve(m.value).then(d,p);g((s=s.apply(t,o)).next())});import{p as j,z as e}from"./vendor-react-core-epku87Fy.js";import{k as re,r as ne,g as oe,aC as V,ak as se,K as le}from"./index-qpKBrSRM.js";import"./vendor-state-e5U2a8Cz.js";import"./vendor-jspdf-BLhL8ge0.js";import"./vendor-supabase-D6h2Ap73.js";import"./vendor-math-markdown-FpRZ496j.js";import"./vendor-charts-C3V2zGwb.js";import"./vendor-xlsx-Ccx-kdi7.js";const de=t=>{if(!t)return{id:String(Math.random()),questionText:"",questionType:"MULTIPLE_CHOICE"};const o=t.questionText||t.question_text||"",s=t.questionType||t.question_type||"MULTIPLE_CHOICE";let r=String(s).toUpperCase().trim();r==="MULTIPLE-CHOICE"&&(r="MULTIPLE_CHOICE"),r==="COMPLEX-MULTIPLE-CHOICE"&&(r="COMPLEX_MULTIPLE_CHOICE"),r==="TRUE-FALSE"&&(r="TRUE_FALSE"),r==="FILL-IN-THE-BLANK"&&(r="FILL_IN_THE_BLANK");const c=t.correctAnswer||t.correct_answer||"",d=t.options||t.choices||[],p=t.optionImages||t.option_images||[],g=t.optionCharts||t.option_charts||[],m=t.imageUrl||t.image_url||"",u=t.audioUrl||t.audio_url||"",f=t.category||"",E=t.level||"",T=typeof t.scoreWeight=="number"?t.scoreWeight:typeof t.score_weight=="number"?t.score_weight:1,I=t.kisiKisi||t.kisi_kisi||"";let x=t.matchingPairs||t.matching_pairs||[];x=x.map(y=>({left:y.left||"",right:y.right||"",leftChart:y.leftChart||y.left_chart,rightChart:y.rightChart||y.right_chart}));let A=t.trueFalseRows||t.true_false_rows||[];return A=A.map(y=>({text:y.text||"",answer:y.answer===!0||y.answer==="true"||y.answer==="Benar"||y.answer==="BENAR",chartData:y.chartData||y.chart_data})),{id:String(t.id||Math.random()),questionText:o,questionType:r,options:d,correctAnswer:c,imageUrl:m,audioUrl:u,optionImages:p,chartData:t.chartData||t.chart_data,optionCharts:g,correctAnswerChart:t.correctAnswerChart||t.correct_answer_chart,category:f,level:E,scoreWeight:T,kisiKisi:I,matchingPairs:x,trueFalseRows:A}},pe=t=>{const o=String(t.questionType||t.question_type||"").toUpperCase().trim(),s=t.options||t.choices||[],r=(t.correctAnswer||t.correct_answer||"").trim();if(o==="MULTIPLE_CHOICE"){const c=parseInt(r,10);if(!isNaN(c)&&s&&c>=0&&c<s.length)return String.fromCharCode(65+c);if(s&&s.length>0){const p=s.findIndex(g=>g&&g.trim()===r);if(p!==-1)return String.fromCharCode(65+p)}const d=r.toUpperCase();return d.length===1&&d>="A"&&d<="Z"?d:r.replace(/<[^>]*>/g,"").trim()||"-"}if(o==="COMPLEX_MULTIPLE_CHOICE"||o==="COMPLEX-MULTIPLE-CHOICE"){let c=[];if(r.startsWith("[")&&r.endsWith("]"))try{const p=JSON.parse(r);Array.isArray(p)?c=p.map(g=>String(g).trim()):c=[r]}catch(p){c=[r]}else c=r?r.split(/,\s*/):[];const d=[];return c.forEach(p=>{const g=p.trim(),m=parseInt(g,10);if(!isNaN(m)&&s&&m>=0&&m<s.length){d.push(String.fromCharCode(65+m));return}if(s&&s.length>0){const f=s.findIndex(E=>E&&E.trim()===g);if(f!==-1){d.push(String.fromCharCode(65+f));return}}const u=g.toUpperCase();if(u.length===1&&u>="A"&&u<="Z"){d.push(u);return}g&&d.push(g.replace(/<[^>]*>/g,"").trim())}),d.length>0?Array.from(new Set(d)).sort().join(", "):r.replace(/<[^>]*>/g,"").trim()||"-"}if(o==="TRUE_FALSE"||o==="TRUE-FALSE"){const c=t.trueFalseRows||t.true_false_rows||[],d=t.categoryLabels&&t.categoryLabels[0]||"Benar",p=t.categoryLabels&&t.categoryLabels[1]||"Salah",g=d.charAt(0).toUpperCase(),m=p.charAt(0).toUpperCase(),u=c.map(f=>f.answer===!0||String(f.answer).toLowerCase().trim()==="true"||String(f.answer).trim()==="1"||String(f.answer).toLowerCase().trim()===d.toLowerCase()||String(f.answer).trim()==="Benar"||String(f.answer).trim()==="BENAR"?g:m);return u.length>0?u.join(", "):"-"}return o==="MATCHING"?(t.matchingPairs||t.matching_pairs||[]).map(p=>{const g=(p.left||"").replace(/<[^>]*>/g,"").trim(),m=(p.right||"").replace(/<[^>]*>/g,"").trim();return`${g} ➔ ${m}`}).join(", ")||"-":r.replace(/<[^>]*>/g,"").trim()||"-"},ce=({selectedExams:t,bookTitle:o,bookSubtitle:s,fontSize:r,lineSpacing:c,paperMargin:d,keepTogether:p,styleTags:g})=>{let m=0,u="";const f=(i,h)=>{var k;let l=h||"";if(/\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]/i.test(l)&&(l=l.replace(/(?:<p>)?\s*\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]\s*(?:<\/p>)?/gi,'<span class="chart-placeholder" data-chart="true"></span>')),i){m++;const a="pdf-chart-"+m,w=i;if(w.type==="venn"||w.type==="relation"||w.type==="cartesian"){const N="<div class='chart-wrapper font-sans text-xs bg-slate-50 p-4 border rounded' style='text-align: center; margin: 15px 0;'>[Diagram Matematika/Fisika: "+(w.title||w.type.toUpperCase())+"]</div>";l=l.includes("chart-placeholder")?l.replace(/<span[^>]*class="[^"]*chart-placeholder[^"]*"[^>]*>.*?<\/span>/g,N):l+N}else{const N="<div class='chart-wrapper' style='height: 280px; width: 100%; max-width: 550px; margin: 15px auto;'><canvas id='"+a+"'></canvas></div>";l.includes("chart-placeholder")?l=l.replace(/<span[^>]*class="[^"]*chart-placeholder[^"]*"[^>]*>.*?<\/span>/g,N):l.includes('data-chart="true"')||l.includes("data-chart='true'")?l=l.replace(/<[^>]+data-chart=['"]true['"][^>]*>.*?<\/[a-zA-Z0-9]+>/g,N):l=l+N;const n=JSON.stringify(w.labels||[]),_=JSON.stringify(((k=w.datasets)==null?void 0:k.map(R=>({label:R.label,data:R.data,backgroundColor:R.backgroundColor||"#0088FE",borderColor:R.borderColor||"#0088FE",borderWidth:1})))||[]);u+="try { new Chart(document.getElementById('"+a+"'), { type: '"+w.type+"', data: { labels: "+n+", datasets: "+_+` }, options: { responsive: true, maintainAspectRatio: false, animation: false } }); } catch(e) { console.error(e); }
-`}}return l.replace(/<span[^>]*class="[^"]*chart-placeholder[^"]*"[^>]*>.*?<\/span>/g,"")},E=i=>!i||i.length<=1?!1:i.every(h=>h?h.replace(/<[^>]*>/g,"").trim().length<=32:!0),T=i=>{if(!i)return!1;const h=(i.questionType||i.type||"").toString().trim().toUpperCase();return h==="INFO"||h==="KETERANGAN"||h==="INFORMASI"},I=i=>{if(!i)return"";const h=re(i);return ne(h)};let x="";t.forEach((i,h)=>{var k,a,w,N;const l=i.questions.filter(n=>!T(n)).length;x+='<div class="page-container-flow">',x+=`
+var ae=Object.defineProperty,ie=Object.defineProperties;var re=Object.getOwnPropertyDescriptors;var Q=Object.getOwnPropertySymbols;var ne=Object.prototype.hasOwnProperty,se=Object.prototype.propertyIsEnumerable;var Y=(e,a,o)=>a in e?ae(e,a,{enumerable:!0,configurable:!0,writable:!0,value:o}):e[a]=o,O=(e,a)=>{for(var o in a||(a={}))ne.call(a,o)&&Y(e,o,a[o]);if(Q)for(var o of Q(a))se.call(a,o)&&Y(e,o,a[o]);return e},F=(e,a)=>ie(e,re(a));var V=(e,a,o)=>new Promise((i,g)=>{var c=x=>{try{m(o.next(x))}catch(f){g(f)}},p=x=>{try{m(o.throw(x))}catch(f){g(f)}},m=x=>x.done?i(x.value):Promise.resolve(x.value).then(c,p);m((o=o.apply(e,a)).next())});import{x as j,C as t,aT as oe}from"./vendor-react-core-BlQEEEVO.js";import{w as le,g as de,v as ee,b as pe,aW as ce,s as ge,y as me,o as xe,aX as Z,aD as be,$ as q,a6 as he}from"./index-B4An_tAi.js";import"./vendor-state-BkdiDyJR.js";import"./vendor-jspdf-zUqum057.js";import"./vendor-supabase-CE-RBHCd.js";import"./vendor-math-markdown-CT-J93qt.js";import"./vendor-charts-DTL7dYA9.js";import"./vendor-xlsx-DBOTn8CS.js";const ue=e=>{var U;if(!e)return{id:String(Math.random()),questionText:"",questionType:"MULTIPLE_CHOICE"};const a=e.questionText||e.question_text||"",o=e.questionType||e.question_type||"MULTIPLE_CHOICE";let i=String(o).toUpperCase().trim();i==="MULTIPLE-CHOICE"&&(i="MULTIPLE_CHOICE"),i==="COMPLEX-MULTIPLE-CHOICE"&&(i="COMPLEX_MULTIPLE_CHOICE"),i==="TRUE-FALSE"&&(i="TRUE_FALSE"),i==="FILL-IN-THE-BLANK"&&(i="FILL_IN_THE_BLANK");const g=e.correctAnswer||e.correct_answer||"",c=e.options||e.choices||[],p=e.optionImages||e.option_images||[],m=e.optionCharts||e.option_charts||[],x=le(e.imageUrl||e.image_url)||"",f=de(e.audioUrl||e.audio_url)||"",k=e.category||"",L=e.level||"",E=typeof e.scoreWeight=="number"?e.scoreWeight:typeof e.score_weight=="number"?e.score_weight:1,T=e.kisiKisi||e.kisi_kisi||"";let b=e.matchingPairs||e.matching_pairs||[];b=b.map(d=>({left:d.left||"",right:d.right||"",leftChart:d.leftChart||d.left_chart,rightChart:d.rightChart||d.right_chart}));let C=e.trueFalseRows||e.true_false_rows||[];C=C.map(d=>({text:d.text||"",answer:d.answer===!0||d.answer==="true"||d.answer==="Benar"||d.answer==="BENAR",chartData:d.chartData||d.chart_data}));const I=(U=e.maxMediaPlays)!=null?U:e.max_media_plays,$=typeof I=="number"&&Number.isFinite(I)&&I>0?Math.floor(I):void 0;return{id:String(e.id||Math.random()),questionText:a,questionType:i,options:c,correctAnswer:g,imageUrl:x,audioUrl:f,listeningScript:e.listeningScript||e.listening_script,videoUrl:pe(e.videoUrl||e.video_url),maxMediaPlays:$,optionImages:p,chartData:e.chartData||e.chart_data,optionCharts:m,correctAnswerChart:e.correctAnswerChart||e.correct_answer_chart,scene3d:ee(e.scene3d||e.scene_3d),visualStimulusType:e.visualStimulusType||e.visual_stimulus_type,category:k,level:L,scoreWeight:E,kisiKisi:T,matchingPairs:b,trueFalseRows:C}},fe=e=>{if(!e)return!1;let a=0;const o=e.questionText||e.question_text||"";if(o.length>250&&(a+=3),(e.imageUrl||e.image_url)&&(a+=3),(e.scene3d||e.scene_3d)&&(a+=3),(e.chartData||e.chart_data)&&(a+=3),/<svg\b/i.test(o)&&(a+=3),e.options&&(a+=e.options.length*.5,e.optionImages&&e.optionImages.some(i=>!!i)&&(a+=e.options.length*2)),e.questionType==="TRUE_FALSE"||e.questionType==="TRUE-FALSE"){const i=e.trueFalseRows||e.true_false_rows||[];a+=i.length*2.5}if(e.questionType==="MATCHING"){const i=e.matchingPairs||e.matching_pairs||[];a+=i.length*2.5}return a>7},ye=e=>{const a=String(e.questionType||e.question_type||"").toUpperCase().trim(),o=e.options||e.choices||[],i=(e.correctAnswer||e.correct_answer||"").trim();if(a==="MULTIPLE_CHOICE"){const g=parseInt(i,10);if(!isNaN(g)&&o&&g>=0&&g<o.length)return String.fromCharCode(65+g);if(o&&o.length>0){const p=o.findIndex(m=>m&&m.trim()===i);if(p!==-1)return String.fromCharCode(65+p)}const c=i.toUpperCase();return c.length===1&&c>="A"&&c<="Z"?c:i.replace(/<[^>]*>/g,"").trim()||"-"}if(a==="COMPLEX_MULTIPLE_CHOICE"||a==="COMPLEX-MULTIPLE-CHOICE"){let g=[];if(i.startsWith("[")&&i.endsWith("]"))try{const p=JSON.parse(i);Array.isArray(p)?g=p.map(m=>String(m).trim()):g=[i]}catch(p){g=[i]}else g=i?i.split(/,\s*/):[];const c=[];return g.forEach(p=>{const m=p.trim(),x=parseInt(m,10);if(!isNaN(x)&&o&&x>=0&&x<o.length){c.push(String.fromCharCode(65+x));return}if(o&&o.length>0){const k=o.findIndex(L=>L&&L.trim()===m);if(k!==-1){c.push(String.fromCharCode(65+k));return}}const f=m.toUpperCase();if(f.length===1&&f>="A"&&f<="Z"){c.push(f);return}m&&c.push(m.replace(/<[^>]*>/g,"").trim())}),c.length>0?Array.from(new Set(c)).sort().join(", "):i.replace(/<[^>]*>/g,"").trim()||"-"}if(a==="TRUE_FALSE"||a==="TRUE-FALSE"){const g=e.trueFalseRows||e.true_false_rows||[],c=e.categoryLabels&&e.categoryLabels[0]||"Benar",p=e.categoryLabels&&e.categoryLabels[1]||"Salah",m=c.charAt(0).toUpperCase(),x=p.charAt(0).toUpperCase(),f=g.map(k=>k.answer===!0||String(k.answer).toLowerCase().trim()==="true"||String(k.answer).trim()==="1"||String(k.answer).toLowerCase().trim()===c.toLowerCase()||String(k.answer).trim()==="Benar"||String(k.answer).trim()==="BENAR"?m:x);return f.length>0?f.join(", "):"-"}return a==="MATCHING"?(e.matchingPairs||e.matching_pairs||[]).map(p=>{const m=(p.left||"").replace(/<[^>]*>/g,"").trim(),x=(p.right||"").replace(/<[^>]*>/g,"").trim();return`${m} ➔ ${x}`}).join(", ")||"-":i.replace(/<[^>]*>/g,"").trim()||"-"},ke=({selectedExams:e,bookTitle:a,bookSubtitle:o,fontSize:i,lineSpacing:g,paperMargin:c,keepTogether:p,styleTags:m})=>{let x=0,f="";const k=(s,u)=>{var y;let l=u||"";if(/\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]/i.test(l)&&(l=l.replace(/(?:<p>)?\s*\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]\s*(?:<\/p>)?/gi,'<span class="chart-placeholder" data-chart="true"></span>')),s){x++;const r="pdf-chart-"+x,w=s;if(w.type==="venn"||w.type==="relation"||w.type==="cartesian"){const N="<div class='chart-wrapper font-sans text-xs bg-slate-50 p-4 border rounded' style='text-align: center; margin: 15px 0;'>[Diagram Matematika/Fisika: "+(w.title||w.type.toUpperCase())+"]</div>";l=l.includes("chart-placeholder")?l.replace(/<span[^>]*class="[^"]*chart-placeholder[^"]*"[^>]*>.*?<\/span>/g,N):l+N}else{const N="<div class='chart-wrapper' style='height: 280px; width: 100%; max-width: 550px; margin: 15px auto;'><canvas id='"+r+"'></canvas></div>";l.includes("chart-placeholder")?l=l.replace(/<span[^>]*class="[^"]*chart-placeholder[^"]*"[^>]*>.*?<\/span>/g,N):l.includes('data-chart="true"')||l.includes("data-chart='true'")?l=l.replace(/<[^>]+data-chart=['"]true['"][^>]*>.*?<\/[a-zA-Z0-9]+>/g,N):l=l+N;const n=JSON.stringify(w.labels||[]),K=JSON.stringify(((y=w.datasets)==null?void 0:y.map(_=>({label:_.label,data:_.data,backgroundColor:_.backgroundColor||"#0088FE",borderColor:_.borderColor||"#0088FE",borderWidth:1})))||[]);f+="try { new Chart(document.getElementById('"+r+"'), { type: '"+w.type+"', data: { labels: "+n+", datasets: "+K+` }, options: { responsive: true, maintainAspectRatio: false, animation: false } }); } catch(e) { console.error(e); }
+`}}return l.replace(/<span[^>]*class="[^"]*chart-placeholder[^"]*"[^>]*>.*?<\/span>/g,"")},L=s=>!s||s.length<=1?!1:s.every(u=>u?u.replace(/<[^>]*>/g,"").trim().length<=32:!0),E=s=>{if(!s)return!1;const u=(s.questionType||s.type||"").toString().trim().toUpperCase();return u==="INFO"||u==="KETERANGAN"||u==="INFORMASI"},T=s=>{if(!s)return"";const u=ge(s,{forPrint:!0});return me(u)};let b="";e.forEach((s,u)=>{var y,r,w,N;const l=s.questions.filter(n=>!E(n)).length;b+='<div class="page-container-flow">',b+=`
             <div class="printable-item exam-header" style="page-break-after: avoid; break-after: avoid; margin-top: 6px; margin-bottom: 14px;">
                 <div style="display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 12px;">
                     <div>
                         <p style="font-size: 8.5pt; font-weight: bold; text-transform: uppercase; color: #475569; letter-spacing: 0.1em; margin: 0 0 2px 0;">
-                            MODUL ${h+1} &bull; ${i.authorSchool||"UJIAN SEKOLAH / ASESMEN"}
+                            MODUL ${u+1} &bull; ${s.authorSchool||"UJIAN SEKOLAH / ASESMEN"}
                         </p>
                         <h2 style="margin: 0; font-size: 13pt; font-weight: 900; text-transform: uppercase; color: #000;">
-                            ${(k=i.config)!=null&&k.examType?`${i.config.examType} - `:""}${((a=i.config)==null?void 0:a.subject)||"Mata Pelajaran"}
+                            ${(y=s.config)!=null&&y.examType?`${s.config.examType} - `:""}${((r=s.config)==null?void 0:r.subject)||"Mata Pelajaran"}
                         </h2>
                     </div>
                     <div style="text-align: right; font-size: 8.5pt; color: #334155; line-height: 1.35;">
-                        <div><span style="font-weight: bold;">Kelas:</span> ${((w=i.config)==null?void 0:w.classLevel)||"-"} &bull; <span style="font-weight: bold;">Waktu:</span> ${(N=i.config)!=null&&N.timeLimit?`${i.config.timeLimit} Menit`:"-"}</div>
-                        <div><span style="font-weight: bold;">Jumlah Soal:</span> ${l} Butir (${i.code})</div>
+                        <div><span style="font-weight: bold;">Kelas:</span> ${((w=s.config)==null?void 0:w.classLevel)||"-"} &bull; <span style="font-weight: bold;">Waktu:</span> ${(N=s.config)!=null&&N.timeLimit?`${s.config.timeLimit} Menit`:"-"}</div>
+                        <div><span style="font-weight: bold;">Jumlah Soal:</span> ${l} Butir (${s.code})</div>
                     </div>
                 </div>
             </div>
-        `,i.questions.forEach((n,_)=>{var $,H,W;const R=T(n),G=i.questions.slice(0,_).filter(L=>!T(L)).length+1;let b=I(n.questionText||"");b=f(n.chartData,b);const v=r==="small"?"10pt":r==="large"?"12pt":"11pt",S=c==="tight"?"1.35":c==="relaxed"?"1.75":"1.5",C=r==="small"?"9.5pt":r==="large"?"11.5pt":"10.5pt";if(R){x+=`
+        `,s.questions.forEach((n,K)=>{var H,W,X;const _=E(n),G=s.questions.slice(0,K).filter(A=>!E(A)).length+1;let h=T(n.questionText||"");if(h=k(n.chartData,h),n.scene3d){const A=ee(n.scene3d);A&&(h+=`<div style="margin: 8px auto; text-align: center;">${ce(A)}</div>`)}const v=i==="small"?"10pt":i==="large"?"12pt":"11pt",S=g==="tight"?"1.35":g==="relaxed"?"1.75":"1.5",z=i==="small"?"9.5pt":i==="large"?"11.5pt":"10.5pt";if(_){b+=`
             <div class="printable-item info-part avoid-break" style="background-color: #eff6ff; border: 1px solid #bfdbfe; border-left: 4px solid #2563eb; border-radius: 6px; padding: 10px 14px; margin-bottom: 14px;">
                 <div class="html-content" style="font-size: ${v}; line-height: ${S}; color: #0f172a; text-align: justify;">
-                    ${b}
+                    ${h}
                 </div>
                 ${n.imageUrl?`
                     <div style="margin-top: 8px; margin-bottom: 8px; max-width: 80%;">
@@ -32,13 +32,13 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                     </div>
                 `:""}
             </div>
-        `;return}if(x+=`
-            <div class="printable-item question-part avoid-break" style="margin-bottom: 14px;">
+        `;return}const M=p==="always"||p==="auto"&&!fe(n);if(b+=`
+            <div class="printable-item question-part${M?" avoid-break":""}" style="margin-bottom: 14px;">
                 <div class="question-container bg-white text-black">
                     <div style="display: flex; gap: 8px; align-items: flex-start;">
                         <span style="font-weight: bold; font-size: ${v}; min-width: 22px; text-align: right; flex-shrink: 0; color: #000; margin-top: 1px; line-height: ${S}; select-none;">${G}.</span>
                         <div style="flex: 1; font-size: ${v}; line-height: ${S}; color: #0f172a;">
-                            <div class="html-content" style="text-align: justify; margin-bottom: 4px;">${b}</div>
+                            <div class="html-content" style="text-align: justify; margin-bottom: 4px;">${h}</div>
                             
                             ${n.imageUrl?`
                                 <div style="margin-top: 8px; margin-bottom: 8px; max-width: 80%;">
@@ -54,9 +54,9 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                         </div>
                     </div>
                 </div>
-      `,n.questionType==="MULTIPLE_CHOICE"||n.questionType==="COMPLEX_MULTIPLE_CHOICE"){const L=n.questionType==="COMPLEX_MULTIPLE_CHOICE",M=E(n.options)?"display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; row-gap: 5px; margin-top: 6px; padding-left: 30px; margin-bottom: 12px;":"display: flex; flex-direction: column; gap: 5px; margin-top: 6px; padding-left: 30px; margin-bottom: 12px;";x+=`<div class="printable-item options-wrapper" style="${M}">`,($=n.options)==null||$.forEach((P,B)=>{let J=I(P||"");n.optionCharts&&n.optionCharts[B]&&(J=f(n.optionCharts[B],J));const Z=L?`<span style="font-weight: bold; border: 1.5px solid #000; border-radius: 3px; min-width: 20px; height: 18px; display: inline-flex; align-items: center; justify-content: center; font-size: 8.5pt; background: #fff; margin-top: 1px; flex-shrink: 0; box-sizing: border-box;">${String.fromCharCode(65+B)}</span>`:`<span style="font-weight: bold; color: #000; flex-shrink: 0; min-width: 16px;">${String.fromCharCode(65+B)}.</span>`;x+=`
-                <div class="printable-item option-item avoid-break" style="display: flex; gap: 8px; align-items: baseline; font-size: ${C}; line-height: 1.45;">
-                    ${Z}
+      `,n.questionType==="MULTIPLE_CHOICE"||n.questionType==="COMPLEX_MULTIPLE_CHOICE"){const A=n.questionType==="COMPLEX_MULTIPLE_CHOICE",P=L(n.options)?"display: grid; grid-template-columns: 1fr 1fr; column-gap: 20px; row-gap: 5px; margin-top: 6px; padding-left: 30px; margin-bottom: 12px;":"display: flex; flex-direction: column; gap: 5px; margin-top: 6px; padding-left: 30px; margin-bottom: 12px;";b+=`<div class="printable-item options-wrapper" style="${P}">`,(H=n.options)==null||H.forEach((R,B)=>{let J=T(R||"");n.optionCharts&&n.optionCharts[B]&&(J=k(n.optionCharts[B],J));const te=A?`<span style="font-weight: bold; border: 1.5px solid #000; border-radius: 3px; min-width: 20px; height: 18px; display: inline-flex; align-items: center; justify-content: center; font-size: 8.5pt; background: #fff; margin-top: 1px; flex-shrink: 0; box-sizing: border-box;">${String.fromCharCode(65+B)}</span>`:`<span style="font-weight: bold; color: #000; flex-shrink: 0; min-width: 16px;">${String.fromCharCode(65+B)}.</span>`;b+=`
+                <div class="printable-item option-item avoid-break" style="display: flex; gap: 8px; align-items: baseline; font-size: ${z}; line-height: 1.45;">
+                    ${te}
                     <div class="html-content option-content" style="flex: 1; word-wrap: break-word; overflow-wrap: break-word; color: #000;">
                         ${J}
                         ${n.optionImages&&n.optionImages[B]?`
@@ -66,20 +66,20 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                         `:""}
                     </div>
                 </div>
-          `}),x+="</div>"}else if(n.questionType==="TRUE_FALSE"){const L=n.categoryLabels&&n.categoryLabels[0]||"Benar",O=n.categoryLabels&&n.categoryLabels[1]||"Salah";x+=`
+          `}),b+="</div>"}else if(n.questionType==="TRUE_FALSE"){const A=n.categoryLabels&&n.categoryLabels[0]||"Benar",D=n.categoryLabels&&n.categoryLabels[1]||"Salah";b+=`
             <div class="printable-item tf-part avoid-break" style="margin-top: 6px; margin-left: 30px; margin-bottom: 14px; width: calc(100% - 30px);">
                 <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #000; font-size: 9.5pt;">
                     <thead>
                         <tr style="background-color: #f1f5f9;">
                             <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Pernyataan</th>
-                            <th style="border: 1px solid #000; padding: 6px 8px; width: 80px; text-align: center; font-weight: bold;">${L}</th>
-                            <th style="border: 1px solid #000; padding: 6px 8px; width: 80px; text-align: center; font-weight: bold;">${O}</th>
+                            <th style="border: 1px solid #000; padding: 6px 8px; width: 80px; text-align: center; font-weight: bold;">${A}</th>
+                            <th style="border: 1px solid #000; padding: 6px 8px; width: 80px; text-align: center; font-weight: bold;">${D}</th>
                         </tr>
                     </thead>
                     <tbody>
-        `,(H=n.trueFalseRows)==null||H.forEach(M=>{let P=I(M.text||"");M.chartData&&(P=f(M.chartData,P)),x+=`
+        `,(W=n.trueFalseRows)==null||W.forEach(P=>{let R=T(P.text||"");P.chartData&&(R=k(P.chartData,R)),b+=`
             <tr style="border-bottom: 1px solid #000;">
-                <td class="html-content" style="border: 1px solid #000; padding: 6px 10px; font-weight: 500;">${P}</td>
+                <td class="html-content" style="border: 1px solid #000; padding: 6px 10px; font-weight: 500;">${R}</td>
                 <td style="border: 1px solid #000; padding: 6px; text-align: center;">
                     <div style="width: 15px; height: 15px; border: 1.5px solid #000; border-radius: 50%; margin: 0 auto;"></div>
                 </td>
@@ -87,11 +87,11 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                     <div style="width: 15px; height: 15px; border: 1.5px solid #000; border-radius: 50%; margin: 0 auto;"></div>
                 </td>
             </tr>
-          `}),x+=`
+          `}),b+=`
                     </tbody>
                 </table>
             </div>
-        `}else n.questionType==="MATCHING"?(x+=`
+        `}else n.questionType==="MATCHING"?(b+=`
             <div class="printable-item match-part avoid-break" style="margin-top: 6px; margin-left: 30px; margin-bottom: 14px; width: calc(100% - 30px);">
                 <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #000; font-size: 9.5pt;">
                     <thead>
@@ -101,26 +101,26 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                         </tr>
                     </thead>
                     <tbody>
-        `,(W=n.matchingPairs)==null||W.forEach((L,O)=>{let M=I(L.left||"");L.leftChart&&(M=f(L.leftChart,M));let P=I(L.right||"");L.rightChart&&(P=f(L.rightChart,P)),x+=`
+        `,(X=n.matchingPairs)==null||X.forEach((A,D)=>{let P=T(A.left||"");A.leftChart&&(P=k(A.leftChart,P));let R=T(A.right||"");A.rightChart&&(R=k(A.rightChart,R)),b+=`
             <tr style="border-bottom: 1px solid #000;">
                 <td class="html-content" style="border: 1px solid #000; padding: 6px 10px;">
-                    <span style="font-weight: bold; margin-right: 4px;">(${O+1})</span>
-                    ${M}
-                </td>
-                <td class="html-content" style="border: 1px solid #000; padding: 6px 10px;">
-                    <span style="font-weight: bold; margin-right: 4px;">(${String.fromCharCode(65+O)})</span>
+                    <span style="font-weight: bold; margin-right: 4px;">(${D+1})</span>
                     ${P}
                 </td>
+                <td class="html-content" style="border: 1px solid #000; padding: 6px 10px;">
+                    <span style="font-weight: bold; margin-right: 4px;">(${String.fromCharCode(65+D)})</span>
+                    ${R}
+                </td>
             </tr>
-          `}),x+=`
+          `}),b+=`
                     </tbody>
                 </table>
             </div>
-        `):n.questionType==="FILL_IN_THE_BLANK"?x+=`
+        `):n.questionType==="FILL_IN_THE_BLANK"?b+=`
             <div style="margin-top: 6px; margin-left: 30px; margin-bottom: 12px; font-size: 10pt; font-style: italic; color: #334155;">
                 Jawaban: ..........................................................................................................................................
             </div>
-        `:n.questionType==="ESSAY"&&(x+=`
+        `:n.questionType==="ESSAY"&&(b+=`
             <div class="printable-item essay-part avoid-break" style="margin-top: 6px; margin-left: 30px; margin-bottom: 14px; border: 1.5px solid #cbd5e1; border-radius: 6px; padding: 10px 14px; background-color: #fafafa; width: calc(100% - 30px);">
                 <p style="font-size: 8.5pt; font-weight: bold; color: #475569; text-transform: uppercase; letter-spacing: 0.08em; margin: 0 0 8px 0;">Lembar Jawaban / Uraian:</p>
                 <div style="border-bottom: 1px dashed #94a3b8; height: 20px; margin-bottom: 8px;"></div>
@@ -128,15 +128,15 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                 <div style="border-bottom: 1px dashed #94a3b8; height: 20px; margin-bottom: 8px;"></div>
                 <div style="border-bottom: 1px dashed #94a3b8; height: 20px;"></div>
             </div>
-        `);x+="</div>"}),x+="</div>"});const A=[],y=2;for(let i=0;i<t.length;i+=y)A.push(t.slice(i,i+y));let U="";A.forEach((i,h)=>{let l="";i.forEach(k=>{const a=t.findIndex(w=>w.code===k.code);l+=`
+        `);b+="</div>"}),b+="</div>"});const C=[],I=2;for(let s=0;s<e.length;s+=I)C.push(e.slice(s,s+I));let $="";C.forEach((s,u)=>{let l="";s.forEach(y=>{const r=e.findIndex(w=>w.code===y.code);l+=`
                 <div style="margin-bottom: 20px; break-inside: avoid; page-break-inside: avoid;">
                     <div style="display: flex; align-items: center; gap: 12px; border-bottom: 2px solid #0f172a; padding-bottom: 6px; margin-bottom: 12px;">
-                        <div style="width: 24px; height: 24px; border-radius: 50%; background-color: #000; color: #fff; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; font-weight: 900; font-size: 12px;">${a+1}</div>
-                        <h2 style="font-size: 14px; font-weight: 900; text-transform: uppercase; margin: 0;">${k.config.subject||"Kisi-Kisi"}</h2>
+                        <div style="width: 24px; height: 24px; border-radius: 50%; background-color: #000; color: #fff; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; font-weight: 900; font-size: 12px;">${r+1}</div>
+                        <h2 style="font-size: 14px; font-weight: 900; text-transform: uppercase; margin: 0;">${y.config.subject||"Kisi-Kisi"}</h2>
                     </div>
                     
                     <div class="keys-grid" style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; background-color: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #cbd5e1; box-sizing: border-box; width: 100%;">
-            `,k.questions.forEach((w,N)=>{const n=pe(w);l+=`
+            `,y.questions.forEach((w,N)=>{const n=ye(w);l+=`
                     <div style="font-size: 11px; display: flex; align-items: flex-start; gap: 6px; box-sizing: border-box;">
                         <span style="font-weight: 800; color: #64748b; min-width: 18px; text-align: right;">${N+1}.</span>
                         <span style="font-weight: 950; color: #0f172a; text-transform: uppercase; background-color: white; border: 1px solid #e2e8f0; border-radius: 4px; padding: 2px 4px; flex: 1; text-align: center; display: inline-block; word-break: break-all; min-height: 18px;">${n}</span>
@@ -144,13 +144,13 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                 `}),l+=`
                     </div>
                 </div>
-            `}),U+=`
+            `}),$+=`
             <div class="page-container">
                 <div style="flex: 1; display: flex; flex-direction: column; justify-content: flex-start; width: 100%; box-sizing: border-box;">
                     <div style="text-align: center; padding-bottom: 8px; margin-bottom: 16px; border-bottom: 4px solid black;">
                         <p style="font-weight: 900; letter-spacing: 0.2em; font-size: 10px; color: #dc2626; text-transform: uppercase; margin: 0 0 4px 0;">DOKUMEN SANGAT RAHASIA</p>
                         <h1 style="font-family: serif; font-size: 20px; font-weight: 900; text-transform: uppercase; margin: 0;">KUNCI JAWABAN RESMI</h1>
-                        <p style="font-size: 10px; text-transform: uppercase; font-weight: bold; margin: 4px 0 0 0; color: #64748b;">Halaman ${h+1} dari ${A.length}</p>
+                        <p style="font-size: 10px; text-transform: uppercase; font-weight: bold; margin: 4px 0 0 0; color: #64748b;">Halaman ${u+1} dari ${C.length}</p>
                     </div>
                     ${l}
                 </div>
@@ -159,22 +159,22 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                     <div style="font-weight: 900; letter-spacing: 0.1em;">DOKUMEN NEGARA - RAHASIA</div>
                 </div>
             </div>
-        `});let K="";t.forEach((i,h)=>{let l="";i.questions.forEach((k,a)=>{l+=`
+        `});let U="";e.forEach((s,u)=>{let l="";s.questions.forEach((y,r)=>{l+=`
         <tr>
-          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${a+1}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px;">${k.kisiKisi||"-"}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px;">${k.category||"-"}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${k.level||"-"}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; text-transform: capitalize;">${k.questionType.replace(/_/g," ").toLowerCase()}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${k.scoreWeight||1}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${r+1}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px;">${y.kisiKisi?T(y.kisiKisi):"-"}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px;">${y.category||"-"}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${y.level||"-"}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; text-transform: capitalize;">${y.questionType.replace(/_/g," ").toLowerCase()}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${y.scoreWeight||1}</td>
         </tr>
-      `}),K+=`
-      <div class="page-container-flow" style="page-break-after: always; break-after: page; display: flex; flex-direction: column; min-height: calc(296.5mm - (${d==="thin"?"15mm":d==="thick"?"25mm":"20mm"} * 2));">
+      `}),U+=`
+      <div class="page-container-flow" style="page-break-after: always; break-after: page; display: flex; flex-direction: column; min-height: calc(296.5mm - (${c==="thin"?"15mm":c==="thick"?"25mm":"20mm"} * 2));">
         <div style="flex: 1; display: flex; flex-direction: column; justify-content: flex-start; width: 100%; box-sizing: border-box;">
             <div style="text-align: center; padding-bottom: 8px; margin-bottom: 16px; border-bottom: 4px solid black;">
                 <p style="font-weight: 900; letter-spacing: 0.2em; font-size: 10px; color: #475569; text-transform: uppercase; margin: 0 0 4px 0;">LAMPIRAN DOKUMEN</p>
                 <h1 style="font-family: serif; font-size: 20px; font-weight: 900; text-transform: uppercase; margin: 0;">KISI-KISI MATERI SOAL</h1>
-                <p style="font-size: 10px; text-transform: uppercase; font-weight: bold; margin: 4px 0 0 0; color: #64748b;">MODUL ${h+1}: ${i.config.subject||"UMUM"}</p>
+                <p style="font-size: 10px; text-transform: uppercase; font-weight: bold; margin: 4px 0 0 0; color: #64748b;">MODUL ${u+1}: ${s.config.subject||"UMUM"}</p>
             </div>
             
             <table style="width: 100%; border-collapse: collapse; font-size: 10px; font-family: 'Inter', sans-serif; margin-bottom: 24px;">
@@ -198,19 +198,19 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
             <div style="font-weight: 900; letter-spacing: 0.1em;">PLATFORM UJIAN CERDAS</div>
         </div>
       </div>
-    `});const z=d==="thin"?"15mm":d==="thick"?"25mm":"20mm";return`
+    `});const d=c==="thin"?"15mm":c==="thick"?"25mm":"20mm";return`
     <!DOCTYPE html>
     <html lang="id">
     <head>
         <meta charset="UTF-8">
-        <title>${o} - Platform Ujian Cerdas</title>
+        <title>${a} - Platform Ujian Cerdas</title>
         <script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.18.7/dist/katex.min.css">
-        ${g}
+        ${m}
         <style>
             @page {
                 size: A4 portrait !important;
-                margin: ${z} !important;
+                margin: ${d} !important;
             }
             @media print {
                 body {
@@ -243,9 +243,9 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                 }
                 .page-container {
                     width: 100% !important;
-                    height: calc(297mm - (${z} * 2)) !important;
-                    min-height: calc(297mm - (${z} * 2)) !important;
-                    max-height: calc(297mm - (${z} * 2)) !important;
+                    height: calc(297mm - (${d} * 2)) !important;
+                    min-height: calc(297mm - (${d} * 2)) !important;
+                    max-height: calc(297mm - (${d} * 2)) !important;
                     padding: 0 !important;
                     margin: 0 !important;
                     border: none !important;
@@ -260,9 +260,9 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                 }
                 .page-cover {
                     width: 100% !important;
-                    height: calc(297mm - (${z} * 2)) !important;
-                    min-height: calc(297mm - (${z} * 2)) !important;
-                    max-height: calc(297mm - (${z} * 2)) !important;
+                    height: calc(297mm - (${d} * 2)) !important;
+                    min-height: calc(297mm - (${d} * 2)) !important;
+                    max-height: calc(297mm - (${d} * 2)) !important;
                     padding: 0 !important;
                     margin: 0 !important;
                     box-sizing: border-box !important;
@@ -325,7 +325,7 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                 width: 210mm;
                 height: auto;
                 min-height: 297mm;
-                padding: ${z};
+                padding: ${d};
                 box-sizing: border-box;
                 background: white;
                 display: flex;
@@ -340,7 +340,7 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                 height: 297mm;
                 min-height: 297mm;
                 max-height: 297mm;
-                padding: ${z};
+                padding: ${d};
                 box-sizing: border-box;
                 background: white;
                 display: flex;
@@ -363,7 +363,7 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                 position: relative;
                 width: 210mm;
                 min-height: 297mm;
-                padding: ${z};
+                padding: ${d};
                 box-sizing: border-box;
                 background: white;
                 page-break-after: always;
@@ -465,10 +465,10 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                         </div>
 
                         <h1 style="font-family: serif; font-size: 26px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em; line-height: 1.25; max-width: 580px; margin: 0 0 10px 0; color: black; text-align: center;">
-                            ${o}
+                            ${a}
                         </h1>
                         <p style="font-size: 12.5px; font-weight: bold; color: #475569; letter-spacing: 0.1em; text-transform: uppercase; margin: 0 0 20px 0; text-align: center;">
-                            ${s}
+                            ${o}
                         </p>
 
                         <div style="width: 100%; max-width: 480px; border: 3px double black; padding: 14px 18px; background-color: white; text-align: left; box-sizing: border-box;">
@@ -482,12 +482,12 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                                 <tr style="border: none; border-top: 1px solid #e2e8f0;">
                                     <td style="border: none; padding: 4px 0; text-transform: uppercase; color: #64748b; font-weight: bold;">Total Modul</td>
                                     <td style="border: none; padding: 4px;">:</td>
-                                    <td style="border: none; padding: 4px 0; font-weight: bold;">${t.length} Modul Kisi-Kisi</td>
+                                    <td style="border: none; padding: 4px 0; font-weight: bold;">${e.length} Modul Kisi-Kisi</td>
                                 </tr>
                                 <tr style="border: none; border-top: 1px solid #e2e8f0;">
                                     <td style="border: none; padding: 4px 0; text-transform: uppercase; color: #64748b; font-weight: bold;">Total Soal</td>
                                     <td style="border: none; padding: 4px;">:</td>
-                                    <td style="border: none; padding: 4px 0; font-weight: bold;">${t.reduce((i,h)=>i+h.questions.length,0)} Butir Soal</td>
+                                    <td style="border: none; padding: 4px 0; font-weight: bold;">${e.reduce((s,u)=>s+u.questions.length,0)} Butir Soal</td>
                                 </tr>
                                 <tr style="border: none; border-top: 1px solid #e2e8f0;">
                                     <td style="border: none; padding: 4px 0; text-transform: uppercase; color: #64748b; font-weight: bold;">Tahun Pelajaran</td>
@@ -522,7 +522,7 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
                             <p style="font-weight: bold; color: #0f172a; margin-bottom: 10px;">Sebelum menguji atau membagikan naskah soal di dalam buku ini, mohon perhatikan pedoman penting berikut:</p>
                             <ol style="padding-left: 18px; display: flex; flex-direction: column; gap: 8px; margin: 0;">
                                 <li><strong>Pembacaan Doa:</strong> Awali pelaksanaan kegiatan belajar, evaluasi, ataupun pengujian dengan berdoa bersama demi kelancaran dan kesuksesan bersama.</li>
-                                <li><strong>Verifikasi Modul:</strong> Periksa kesesuaian dan kelengkapan butir soal seluruh modul materi (${t.length} Modul) sebelum didistribusikan kepada peserta didik.</li>
+                                <li><strong>Verifikasi Modul:</strong> Periksa kesesuaian dan kelengkapan butir soal seluruh modul materi (${e.length} Modul) sebelum didistribusikan kepada peserta didik.</li>
                                 <li><strong>Pilihan Ganda:</strong> Pilihlah satu jawaban yang paling tepat dengan menyilang atau menghitamkan huruf A, B, C, D, atau E. Opsi berkarakter pendek telah disusun rapi dalam 2 kolom untuk efisiensi ruang dan keterbacaan optimal.</li>
                                 <li><strong>Pilihan Ganda Kompleks:</strong> Pilihan ganda kompleks mengizinkan siswa memilih lebih dari satu jawaban yang benar dengan memberi tanda centang/silang pada kotak opsi [A], [B], [C], [D] yang sesuai.</li>
                                 <li><strong>Soal Benar-Salah:</strong> Untuk soal berpola Benar atau Salah, berikan tanda silang atau centang pada lingkaran pilihan tabel pernyataan yang tersedia.</li>
@@ -542,18 +542,18 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
             </div>
 
             <!-- Materi Soal Ujian -->
-            ${x}
+            ${b}
 
             <!-- Kunci Jawaban Page -->
-            ${U}
+            ${$}
 
             <!-- Kisi Kisi Page -->
-            ${K}
+            ${U}
         </div>
 
         <script src="https://cdn.jsdelivr.net/npm/katex@0.18.7/dist/katex.min.js"><\/script>
         <script>
-            ${u}
+            ${f}
         <\/script>
         <script>
             const checkAndRun = () => {
@@ -589,5 +589,5 @@ var q=Object.defineProperty,ee=Object.defineProperties;var te=Object.getOwnPrope
         <\/script>
     </body>
     </html>
-    `},ge=({profile:t})=>{const[o,s]=j.useState([]),[r,c]=j.useState([]),[d,p]=j.useState(!0),[g,m]=j.useState(!1),[u,f]=j.useState(""),[E,T]=j.useState("idle"),[I,x]=j.useState(""),[A,y]=j.useState("Buku Kumpulan Soal Resmi"),[U,K]=j.useState("Disusun oleh Super Admin"),[z,i]=j.useState("normal"),[h,l]=j.useState("normal"),[k,a]=j.useState("normal"),[w,N]=j.useState("auto");j.useEffect(()=>{Y(void 0,null,function*(){p(!0);try{const v=yield oe.getExams(t,{includeQuestions:!0}),S=Object.values(v).map(C=>({exam:C,subject:C.config.subject,examType:C.config.examType||"",school:C.authorSchool||"",count:C.questions.length,code:C.code}));s(S)}catch(v){console.error("Gagal memuat ujian:",v)}p(!1)})},[t]);const n=j.useMemo(()=>{const b=u.toLowerCase();return o.filter(v=>{var S,C,$,H;return(((S=v.subject)==null?void 0:S.toLowerCase())||"").includes(b)||(((C=v.examType)==null?void 0:C.toLowerCase())||"").includes(b)||((($=v.school)==null?void 0:$.toLowerCase())||"").includes(b)||(((H=v.code)==null?void 0:H.toLowerCase())||"").includes(b)})},[o,u]),_=j.useCallback(b=>{if(r.find(S=>S.code===b.code))return;const v=D({},b.exam);v.questions&&(v.questions=v.questions.map(S=>de(S))),c(S=>[...S,v])},[r]),R=j.useCallback(b=>{c(v=>v.filter(S=>S.code!==b))},[]),G=j.useCallback(()=>{m(!0),T("generating");try{const b=window.open("","_blank");if(!b)throw new Error("Pop-up blocker mencegah pembukaan tab baru. Mohon izinkan pop-up untuk situs ini.");const v=Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).map(C=>{if(C.tagName==="LINK")return`<link rel="stylesheet" href="${C.href}">`;let $=C.innerHTML||"";return($.includes("visibility: hidden")||$.includes("visibility:hidden"))&&($=$.replace(/body\s*\*\s*\{\s*visibility:\s*hidden\s*(!important)?\s*;?\s*\}/g,"/* stripped hiding rule */")),`<style>${$}</style>`}).join(`
-`),S=ce({selectedExams:r,bookTitle:A,bookSubtitle:U,fontSize:z,lineSpacing:h,paperMargin:k,keepTogether:w,styleTags:v});b.document.open(),b.document.write(S),b.document.close(),T("success")}catch(b){console.error("Gagal memproses dokumen cetak buku:",b),T("error"),x(b instanceof Error?b.message:String(b))}finally{m(!1)}},[r,A,U,z,h,k,w]);return{exams:o,selectedExams:r,isLoading:d,isPrinting:g,searchTerm:u,printStatus:E,printErrorMsg:I,bookTitle:A,bookSubtitle:U,fontSize:z,lineSpacing:h,paperMargin:k,keepTogether:w,setSearchTerm:f,setBookTitle:y,setBookSubtitle:K,setFontSize:i,setLineSpacing:l,setPaperMargin:a,setKeepTogether:N,filteredExams:n,handleSelect:_,handleDeselect:R,handleDownload:G}},me=t=>e.jsx("svg",F(D({},t),{xmlns:"http://www.w3.org/2000/svg",fill:"none",viewBox:"0 0 24 24",strokeWidth:1.5,stroke:"currentColor",children:e.jsx("path",{strokeLinecap:"round",strokeLinejoin:"round",d:"M6.728 9.75h10.544c.905 0 1.637.732 1.637 1.637v4.09c0 .905-.732 1.637-1.637 1.637H6.728a1.637 1.637 0 01-1.637-1.637v-4.09c0-.905-1.637-1.637 1.637-1.637zM6.75 3.75h10.5a.75.75 0 01.75.75v5.25H6v-5.25a.75.75 0 01.75-.75zM16.5 17.25v2.25a.75.75 0 01-.75.75H8.25a.75.75 0 01-.75-.75v-2.25h9z"})})),xe=t=>e.jsx("svg",F(D({},t),{xmlns:"http://www.w3.org/2000/svg",fill:"none",viewBox:"0 0 24 24",strokeWidth:1.5,stroke:"currentColor",children:e.jsx("path",{strokeLinecap:"round",strokeLinejoin:"round",d:"M12 9v6m3-3H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z"})})),be=t=>e.jsx("svg",F(D({},t),{xmlns:"http://www.w3.org/2000/svg",fill:"none",viewBox:"0 0 24 24",strokeWidth:1.5,stroke:"currentColor",children:e.jsx("path",{strokeLinecap:"round",strokeLinejoin:"round",d:"M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z"})})),ze=({profile:t})=>{j.useEffect(()=>{V(document);const a=setTimeout(()=>V(document),200);return()=>clearTimeout(a)},[]);const{selectedExams:o,isLoading:s,isPrinting:r,searchTerm:c,printStatus:d,printErrorMsg:p,bookTitle:g,bookSubtitle:m,fontSize:u,lineSpacing:f,paperMargin:E,keepTogether:T,setSearchTerm:I,setBookTitle:x,setBookSubtitle:A,setFontSize:y,setLineSpacing:U,setPaperMargin:K,setKeepTogether:z,filteredExams:i,handleSelect:h,handleDeselect:l,handleDownload:k}=ge({profile:t});return s?e.jsx("div",{className:"p-8 text-center text-slate-500",children:"Memuat data soal..."}):e.jsx("div",{className:"p-4 sm:p-8",children:e.jsxs("div",{className:"print:hidden",children:[e.jsxs("div",{className:"flex items-center gap-3 mb-6",children:[e.jsx(se,{className:"w-8 h-8 text-indigo-600 dark:text-indigo-400"}),e.jsx("h2",{className:"text-2xl font-bold text-slate-800 dark:text-white",children:"Generator Buku Soal"})]}),e.jsxs("div",{className:"grid grid-cols-1 md:grid-cols-2 gap-8",children:[e.jsxs("div",{className:"bg-white dark:bg-slate-900 rounded-xl shadow-sm p-5 border border-slate-200 dark:border-slate-800",children:[e.jsx("h3",{className:"font-bold text-lg mb-4 text-slate-800 dark:text-white",children:"Pilih Sumber Soal"}),e.jsxs("div",{className:"relative mb-4",children:[e.jsx(le,{className:"w-5 h-5 absolute left-3 top-2.5 text-slate-400"}),e.jsx("input",{type:"text",placeholder:"Cari pelajaran, sekolah, atau tipe...",value:c,onChange:a=>I(a.target.value),className:"w-full pl-10 pr-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"})]}),e.jsxs("div",{className:"overflow-y-auto h-[400px] space-y-2 pr-2 custom-scrollbar relative",children:[i.map(a=>e.jsxs("div",{className:"flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-700/50 rounded-xl transition-all hover:border-indigo-300 dark:hover:border-indigo-500/50",children:[e.jsxs("div",{className:"min-w-0 pr-3",children:[e.jsxs("p",{className:"font-bold text-slate-800 dark:text-slate-200 truncate",children:[a.subject," ",a.examType?`- ${a.examType}`:""]}),e.jsxs("p",{className:"text-xs text-slate-500 dark:text-slate-400 truncate",children:[a.school||"Sekolah Tidak Diketahui"," • ",a.count," ","Soal"]}),e.jsx("p",{className:"text-[10px] font-mono text-slate-400 mt-1",children:a.code})]}),e.jsx("button",{onClick:()=>h(a),disabled:!!o.find(w=>w.code===a.code),className:"p-2 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-800/50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0",children:e.jsx(xe,{className:"w-5 h-5"})})]},a.code)),i.length===0&&e.jsx("div",{className:"text-center p-8 text-slate-500 text-sm",children:"Tidak ada ujian ditemukan."})]})]}),e.jsxs("div",{className:"bg-white dark:bg-slate-900 rounded-xl shadow-sm p-5 border border-slate-200 dark:border-slate-800 flex flex-col min-h-[660px]",children:[e.jsx("h3",{className:"font-bold text-lg mb-4 text-slate-800 dark:text-white",children:"Pengaturan Buku"}),e.jsxs("div",{className:"space-y-4 mb-4 shrink-0",children:[e.jsxs("div",{className:"grid grid-cols-2 gap-3",children:[e.jsxs("div",{children:[e.jsx("label",{className:"block text-[11px] font-bold text-slate-500 uppercase mb-1",children:"Judul Buku"}),e.jsx("input",{type:"text",value:g,onChange:a=>x(a.target.value),className:"w-full px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm"})]}),e.jsxs("div",{children:[e.jsx("label",{className:"block text-[11px] font-bold text-slate-500 uppercase mb-1",children:"Sub Judul / Keterangan"}),e.jsx("input",{type:"text",value:m,onChange:a=>A(a.target.value),className:"w-full px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm"})]})]}),e.jsxs("div",{className:"bg-indigo-50/20 dark:bg-slate-800/20 border border-slate-100 dark:border-slate-800 rounded-xl p-3.5 space-y-3 shrink-0",children:[e.jsxs("p",{className:"text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider flex items-center gap-1.5",children:[e.jsx("span",{children:"⚙️"})," Pengaturan Tata Letak & Toleransi Cetak"]}),e.jsxs("div",{className:"grid grid-cols-2 gap-3 text-xs",children:[e.jsxs("div",{children:[e.jsx("label",{className:"block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1",children:"Ukuran Huruf"}),e.jsxs("select",{value:u,onChange:a=>y(a.target.value),className:"w-full px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none",children:[e.jsx("option",{value:"small",children:"Kecil (10.5pt)"}),e.jsx("option",{value:"normal",children:"Sedang (11.5pt)"}),e.jsx("option",{value:"large",children:"Besar (12.5pt)"})]})]}),e.jsxs("div",{children:[e.jsx("label",{className:"block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1",children:"Jarak Baris"}),e.jsxs("select",{value:f,onChange:a=>U(a.target.value),className:"w-full px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none",children:[e.jsx("option",{value:"tight",children:"Rapat (1.35)"}),e.jsx("option",{value:"normal",children:"Sedang (1.55)"}),e.jsx("option",{value:"relaxed",children:"Longgar (1.80)"})]})]})]}),e.jsxs("div",{className:"grid grid-cols-2 gap-3 text-xs",children:[e.jsxs("div",{children:[e.jsx("label",{className:"block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1",children:"Margin Halaman"}),e.jsxs("select",{value:E,onChange:a=>K(a.target.value),className:"w-full px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none",children:[e.jsx("option",{value:"thin",children:"Tipis (15mm)"}),e.jsx("option",{value:"normal",children:"Sedang (20mm)"}),e.jsx("option",{value:"thick",children:"Tebal (25mm)"})]})]}),e.jsxs("div",{children:[e.jsx("label",{className:"block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1",children:"Pemisahan Halaman"}),e.jsxs("select",{value:T,onChange:a=>z(a.target.value),className:"w-full px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none",children:[e.jsx("option",{value:"auto",children:"Auto Repair (Saran)"}),e.jsx("option",{value:"always",children:"Selalu Utuh"}),e.jsx("option",{value:"never",children:"Bebas Terpotong"})]})]})]}),e.jsxs("p",{className:"text-[9px] text-slate-400 dark:text-slate-500 leading-normal",children:["*Pemisahan ",e.jsx("strong",{children:"Auto Repair"})," mencegah soal pendek terputus, namun mengizinkan soal panjang / tabel terpecah agar bagian bawah kertas tidak kosong atau meluap."]})]})]}),e.jsx("div",{className:"flex items-center justify-between mb-2",children:e.jsxs("h4",{className:"font-bold text-sm text-slate-700 dark:text-slate-300",children:["Soal Terpilih (",o.length,")"]})}),e.jsxs("div",{className:"flex-1 overflow-y-auto space-y-2 pr-2 mb-4 custom-scrollbar min-h-[140px]",children:[o.map(a=>e.jsxs("div",{className:"flex items-center justify-between p-2 bg-indigo-50/50 dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-900/30 rounded-lg group",children:[e.jsxs("div",{className:"min-w-0 pr-2",children:[e.jsx("p",{className:"font-bold text-sm text-slate-800 dark:text-slate-200 truncate",children:a.config.subject}),e.jsxs("p",{className:"text-[11px] text-slate-500 dark:text-slate-400 truncate",children:[a.questions.length," Soal • ",a.code]})]}),e.jsx("button",{onClick:()=>l(a.code),className:"p-1.5 text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/30 rounded-md transition-colors opacity-80 group-hover:opacity-100 shrink-0",title:"Hapus dari buku",children:e.jsx(be,{className:"w-5 h-5"})})]},a.code)),o.length===0&&e.jsxs("div",{className:"text-center p-8 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl text-slate-400 text-sm font-medium",children:["Belum ada soal terpilih.",e.jsx("br",{}),e.jsx("span",{className:"text-xs font-normal",children:"Pilih ujian dari panel sebelah kiri."})]})]}),d==="error"&&e.jsx("div",{className:"mb-3 p-3 bg-rose-50 dark:bg-rose-900/20 border border-rose-100 dark:border-rose-800/40 rounded-lg text-xs text-rose-600 dark:text-rose-400",children:p||"Gagal membuat dokumen."}),e.jsxs("button",{onClick:k,disabled:o.length===0||r,className:"w-full shrink-0 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:hover:bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-[0.98]",children:[r?e.jsx("div",{className:"w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"}):e.jsx(me,{className:"w-5 h-5"}),e.jsx("span",{children:r?"Menyiapkan Unduhan...":"Unduh PDF Buku"})]})]})]})]})})};export{ze as BookGeneratorView,ze as default};
+    `},we=({profile:e})=>{const[a,o]=j.useState([]),[i,g]=j.useState([]),[c,p]=j.useState(!0),[m,x]=j.useState(!1),[f,k]=j.useState(""),[L,E]=j.useState("idle"),[T,b]=j.useState(""),[C,I]=j.useState("Buku Kumpulan Soal Resmi"),[$,U]=j.useState("Disusun oleh Super Admin"),[d,s]=j.useState("normal"),[u,l]=j.useState("normal"),[y,r]=j.useState("normal"),[w,N]=j.useState("auto");j.useEffect(()=>{V(void 0,null,function*(){p(!0);try{const v=yield xe.getExams(e,{includeQuestions:!0}),S=Object.values(v).map(z=>({exam:z,subject:z.config.subject,examType:z.config.examType||"",school:z.authorSchool||"",count:z.questions.length,code:z.code}));o(S)}catch(v){console.error("Gagal memuat ujian:",v)}p(!1)})},[e]);const n=j.useMemo(()=>{const h=f.toLowerCase();return a.filter(v=>{var S,z,M,H;return(((S=v.subject)==null?void 0:S.toLowerCase())||"").includes(h)||(((z=v.examType)==null?void 0:z.toLowerCase())||"").includes(h)||(((M=v.school)==null?void 0:M.toLowerCase())||"").includes(h)||(((H=v.code)==null?void 0:H.toLowerCase())||"").includes(h)})},[a,f]),K=j.useCallback(h=>{if(i.find(S=>S.code===h.code))return;const v=O({},h.exam);v.questions&&(v.questions=v.questions.map(S=>ue(S))),g(S=>[...S,v])},[i]),_=j.useCallback(h=>{g(v=>v.filter(S=>S.code!==h))},[]),G=j.useCallback(()=>{x(!0),E("generating");try{const h=window.open("","_blank");if(!h)throw new Error("Pop-up blocker mencegah pembukaan tab baru. Mohon izinkan pop-up untuk situs ini.");const v=Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).map(z=>{if(z.tagName==="LINK")return`<link rel="stylesheet" href="${z.href}">`;let M=z.innerHTML||"";return(M.includes("visibility: hidden")||M.includes("visibility:hidden"))&&(M=M.replace(/body\s*\*\s*\{\s*visibility:\s*hidden\s*(!important)?\s*;?\s*\}/g,"/* stripped hiding rule */")),`<style>${M}</style>`}).join(`
+`),S=ke({selectedExams:i,bookTitle:C,bookSubtitle:$,fontSize:d,lineSpacing:u,paperMargin:y,keepTogether:w,styleTags:v});h.document.open(),h.document.write(S),h.document.close(),E("success")}catch(h){console.error("Gagal memproses dokumen cetak buku:",h),E("error"),b(h instanceof Error?h.message:String(h))}finally{x(!1)}},[i,C,$,d,u,y,w]);return{exams:a,selectedExams:i,isLoading:c,isPrinting:m,searchTerm:f,printStatus:L,printErrorMsg:T,bookTitle:C,bookSubtitle:$,fontSize:d,lineSpacing:u,paperMargin:y,keepTogether:w,setSearchTerm:k,setBookTitle:I,setBookSubtitle:U,setFontSize:s,setLineSpacing:l,setPaperMargin:r,setKeepTogether:N,filteredExams:n,handleSelect:K,handleDeselect:_,handleDownload:G}},ve=e=>t.jsx("svg",F(O({},e),{xmlns:"http://www.w3.org/2000/svg",fill:"none",viewBox:"0 0 24 24",strokeWidth:1.5,stroke:"currentColor",children:t.jsx("path",{strokeLinecap:"round",strokeLinejoin:"round",d:"M6.728 9.75h10.544c.905 0 1.637.732 1.637 1.637v4.09c0 .905-.732 1.637-1.637 1.637H6.728a1.637 1.637 0 01-1.637-1.637v-4.09c0-.905-1.637-1.637 1.637-1.637zM6.75 3.75h10.5a.75.75 0 01.75.75v5.25H6v-5.25a.75.75 0 01.75-.75zM16.5 17.25v2.25a.75.75 0 01-.75.75H8.25a.75.75 0 01-.75-.75v-2.25h9z"})})),je=e=>t.jsx("svg",F(O({},e),{xmlns:"http://www.w3.org/2000/svg",fill:"none",viewBox:"0 0 24 24",strokeWidth:1.5,stroke:"currentColor",children:t.jsx("path",{strokeLinecap:"round",strokeLinejoin:"round",d:"M12 9v6m3-3H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z"})})),Se=e=>t.jsx("svg",F(O({},e),{xmlns:"http://www.w3.org/2000/svg",fill:"none",viewBox:"0 0 24 24",strokeWidth:1.5,stroke:"currentColor",children:t.jsx("path",{strokeLinecap:"round",strokeLinejoin:"round",d:"M15 12H9m12 0a9 9 0 11-18 0 9 9 0 0118 0z"})})),Me=({profile:e})=>{j.useEffect(()=>{Z(document);const r=setTimeout(()=>Z(document),200);return()=>clearTimeout(r)},[]);const{selectedExams:a,isLoading:o,isPrinting:i,searchTerm:g,printStatus:c,printErrorMsg:p,bookTitle:m,bookSubtitle:x,fontSize:f,lineSpacing:k,paperMargin:L,keepTogether:E,setSearchTerm:T,setBookTitle:b,setBookSubtitle:C,setFontSize:I,setLineSpacing:$,setPaperMargin:U,setKeepTogether:d,filteredExams:s,handleSelect:u,handleDeselect:l,handleDownload:y}=we({profile:e});return o?t.jsx("div",{className:"p-8 text-center text-slate-500",children:"Memuat data soal..."}):t.jsx("div",{className:"p-3 sm:p-8",children:t.jsxs("div",{className:"print:hidden",children:[t.jsxs("div",{className:"flex items-center justify-between gap-3 mb-4 sm:mb-6",children:[t.jsxs("div",{className:"flex items-center gap-2.5 sm:gap-3 min-w-0",children:[t.jsx(be,{className:"w-7 h-7 sm:w-8 sm:h-8 text-indigo-600 dark:text-indigo-400 shrink-0"}),t.jsx("h2",{className:"text-xl sm:text-2xl font-bold text-slate-800 dark:text-white truncate",children:"Generator Buku Soal"})]}),t.jsx(q,{title:"Generator Buku Soal",description:"Gabungkan beberapa paket ujian menjadi buku soal siap cetak PDF dengan pengaturan ukuran huruf, jarak baris, margin kertas, serta pemisahan halaman otomatis."})]}),t.jsxs("div",{className:"grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-8",children:[t.jsxs("div",{className:"bg-white dark:bg-slate-900 rounded-xl shadow-sm p-4 sm:p-5 border border-slate-200 dark:border-slate-800",children:[t.jsx("h3",{className:"font-bold text-base sm:text-lg mb-3 sm:mb-4 text-slate-800 dark:text-white",children:"Pilih Sumber Soal"}),t.jsxs("div",{className:"relative mb-3 sm:mb-4",children:[t.jsx(he,{className:"w-5 h-5 absolute left-3 top-2.5 text-slate-400"}),t.jsx("input",{type:"text",placeholder:"Cari pelajaran, sekolah, atau tipe...",value:g,onChange:r=>T(r.target.value),className:"w-full pl-10 pr-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none text-sm"})]}),t.jsxs("div",{className:"overflow-y-auto h-[320px] sm:h-[400px] space-y-2 pr-1 sm:pr-2 custom-scrollbar relative",children:[s.map(r=>t.jsxs("div",{className:"flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-700/50 rounded-xl transition-all hover:border-indigo-300 dark:hover:border-indigo-500/50",children:[t.jsxs("div",{className:"min-w-0 pr-3",children:[t.jsxs("p",{className:"font-bold text-slate-800 dark:text-slate-200 truncate text-sm",children:[r.subject," ",r.examType?`- ${r.examType}`:""]}),t.jsxs("p",{className:"text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums",children:[r.school||"Sekolah Tidak Diketahui"," • ",r.count," ","Soal"]}),t.jsx("p",{className:"text-[10px] font-mono text-slate-400 mt-1",children:r.code})]}),t.jsx("button",{type:"button",onClick:()=>u(r),disabled:!!a.find(w=>w.code===r.code),"aria-label":`Tambahkan ${r.subject} ke buku`,className:"min-w-[40px] min-h-[40px] p-2 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-800/50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors shrink-0 flex items-center justify-center",children:t.jsx(je,{className:"w-5 h-5"})})]},r.code)),s.length===0&&t.jsx("div",{className:"text-center p-8 text-slate-500 text-sm",children:"Tidak ada ujian ditemukan."})]})]}),t.jsxs("div",{className:"bg-white dark:bg-slate-900 rounded-xl shadow-sm p-4 sm:p-5 border border-slate-200 dark:border-slate-800 flex flex-col md:min-h-[660px]",children:[t.jsx("h3",{className:"font-bold text-base sm:text-lg mb-3 sm:mb-4 text-slate-800 dark:text-white",children:"Pengaturan Buku"}),t.jsxs("div",{className:"space-y-4 mb-4 shrink-0",children:[t.jsxs("div",{className:"grid grid-cols-1 sm:grid-cols-2 gap-3",children:[t.jsxs("div",{children:[t.jsx("label",{className:"block text-[11px] font-bold text-slate-500 uppercase mb-1",children:"Judul Buku"}),t.jsx("input",{type:"text",value:m,onChange:r=>b(r.target.value),className:"w-full px-3 py-2 sm:py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm"})]}),t.jsxs("div",{children:[t.jsx("label",{className:"block text-[11px] font-bold text-slate-500 uppercase mb-1",children:"Sub Judul / Keterangan"}),t.jsx("input",{type:"text",value:x,onChange:r=>C(r.target.value),className:"w-full px-3 py-2 sm:py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none transition-all text-sm"})]})]}),t.jsxs("div",{className:"bg-indigo-50/20 dark:bg-slate-800/20 border border-slate-100 dark:border-slate-800 rounded-xl p-3.5 space-y-3 shrink-0",children:[t.jsxs("div",{className:"flex items-center justify-between gap-2",children:[t.jsxs("p",{className:"text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider flex items-center gap-1.5",children:[t.jsx(oe,{className:"w-3.5 h-3.5 shrink-0"}),t.jsx("span",{children:"Tata Letak & Toleransi Cetak"})]}),t.jsx(q,{title:"Pemisahan Halaman Auto Repair",description:"Pemisahan Auto Repair mencegah soal pendek terputus di akhir halaman, namun mengizinkan soal panjang atau tabel terpecah agar bagian bawah kertas tidak kosong atau meluap."})]}),t.jsxs("div",{className:"grid grid-cols-2 gap-3 text-xs",children:[t.jsxs("div",{children:[t.jsx("label",{className:"block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1",children:"Ukuran Huruf"}),t.jsxs("select",{value:f,onChange:r=>I(r.target.value),className:"w-full px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none",children:[t.jsx("option",{value:"small",children:"Kecil (10.5pt)"}),t.jsx("option",{value:"normal",children:"Sedang (11.5pt)"}),t.jsx("option",{value:"large",children:"Besar (12.5pt)"})]})]}),t.jsxs("div",{children:[t.jsx("label",{className:"block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1",children:"Jarak Baris"}),t.jsxs("select",{value:k,onChange:r=>$(r.target.value),className:"w-full px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none",children:[t.jsx("option",{value:"tight",children:"Rapat (1.35)"}),t.jsx("option",{value:"normal",children:"Sedang (1.55)"}),t.jsx("option",{value:"relaxed",children:"Longgar (1.80)"})]})]})]}),t.jsxs("div",{className:"grid grid-cols-2 gap-3 text-xs",children:[t.jsxs("div",{children:[t.jsx("label",{className:"block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1",children:"Margin Halaman"}),t.jsxs("select",{value:L,onChange:r=>U(r.target.value),className:"w-full px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none",children:[t.jsx("option",{value:"thin",children:"Tipis (15mm)"}),t.jsx("option",{value:"normal",children:"Sedang (20mm)"}),t.jsx("option",{value:"thick",children:"Tebal (25mm)"})]})]}),t.jsxs("div",{children:[t.jsx("label",{className:"block text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase mb-1",children:"Pemisahan Halaman"}),t.jsxs("select",{value:E,onChange:r=>d(r.target.value),className:"w-full px-2 py-1.5 border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 outline-none",children:[t.jsx("option",{value:"auto",children:"Auto Repair (Saran)"}),t.jsx("option",{value:"always",children:"Selalu Utuh"}),t.jsx("option",{value:"never",children:"Bebas Terpotong"})]})]})]}),t.jsxs("p",{className:"hidden sm:block text-[9px] text-slate-400 dark:text-slate-500 leading-normal",children:["*Pemisahan ",t.jsx("strong",{children:"Auto Repair"})," mencegah soal pendek terputus, namun mengizinkan soal panjang / tabel terpecah agar bagian bawah kertas tidak kosong atau meluap."]})]})]}),t.jsx("div",{className:"flex items-center justify-between mb-2",children:t.jsxs("h4",{className:"font-bold text-sm text-slate-700 dark:text-slate-300 tabular-nums",children:["Soal Terpilih (",a.length,")"]})}),t.jsxs("div",{className:"flex-1 overflow-y-auto space-y-2 pr-1 sm:pr-2 mb-4 custom-scrollbar min-h-[140px]",children:[a.map(r=>t.jsxs("div",{className:"flex items-center justify-between p-2.5 bg-indigo-50/50 dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-900/30 rounded-lg group",children:[t.jsxs("div",{className:"min-w-0 pr-2",children:[t.jsx("p",{className:"font-bold text-sm text-slate-800 dark:text-slate-200 truncate",children:r.config.subject}),t.jsxs("p",{className:"text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums",children:[r.questions.length," Soal • ",r.code]})]}),t.jsx("button",{type:"button",onClick:()=>l(r.code),"aria-label":`Hapus ${r.config.subject} dari buku`,className:"min-w-[40px] min-h-[40px] p-2 text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/30 rounded-md transition-colors opacity-80 group-hover:opacity-100 shrink-0 flex items-center justify-center",title:"Hapus dari buku",children:t.jsx(Se,{className:"w-5 h-5"})})]},r.code)),a.length===0&&t.jsxs("div",{className:"text-center p-6 sm:p-8 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-xl text-slate-400 text-sm font-medium",children:["Belum ada soal terpilih.",t.jsx("br",{}),t.jsx("span",{className:"text-xs font-normal",children:"Pilih ujian dari daftar sumber soal."})]})]}),c==="error"&&t.jsx("div",{className:"mb-3 p-3 bg-rose-50 dark:bg-rose-900/20 border border-rose-100 dark:border-rose-800/40 rounded-lg text-xs text-rose-600 dark:text-rose-400",children:p||"Gagal membuat dokumen."}),t.jsxs("button",{type:"button",onClick:y,disabled:a.length===0||i,className:"w-full min-h-[44px] shrink-0 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:hover:bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-[0.98]",children:[i?t.jsx("div",{className:"w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"}):t.jsx(ve,{className:"w-5 h-5"}),t.jsx("span",{children:i?"Menyiapkan Unduhan...":"Unduh PDF Buku"})]})]})]})]})})};export{Me as BookGeneratorView,Me as default};
