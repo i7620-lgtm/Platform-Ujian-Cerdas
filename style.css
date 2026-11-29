@@ -37,6 +37,10 @@
     vertical-align: baseline;
   }
 
+  .stimulus-2d-isolated {
+    contain: layout paint;
+  }
+
   /* --- Unified Table Styles for Editor, Viewers, Questions & Options --- */
   
   /* Table container wrapper */
@@ -465,10 +469,8 @@
   .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape),
   .option-content canvas,
   .wysiwyg-content img,
-  .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape),
   .wysiwyg-content canvas,
   .prose img,
-  .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape),
   .prose canvas {
     max-width: min(100%, 280px);
     width: auto;
@@ -483,17 +485,54 @@
     transition: transform 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
   }
 
+  /* High-precision AI SVGs in question stems: readable light card surface & generous detail scale */
+  .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
+  .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
+  .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide) {
+    max-width: min(100%, 480px);
+    width: auto;
+    max-height: 360px;
+    height: auto;
+    object-fit: contain;
+    display: block;
+    margin: 0.5rem auto;
+    padding: 0.25rem;
+    background-color: #ffffff;
+    border-radius: 0.75rem;
+    border: 1px solid #e2e8f0;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+    cursor: zoom-in;
+    transition: transform 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+  }
+
+  .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide) {
+    max-width: min(100%, 220px);
+    max-height: 170px;
+    background-color: #ffffff;
+    padding: 0.2rem;
+  }
+
   .dark .option-content img,
   .dark .wysiwyg-content img,
-  .dark .prose img {
+  .dark .prose img,
+  .dark .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
+  .dark .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
+  .dark .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
+  .dark .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide) {
     border-color: #334155;
+  }
+
+  .dark .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide) {
+    background-color: #ffffff;
+    color: #0f172a;
   }
 
   .wysiwyg-content img:hover,
   .prose img:hover,
   .option-content img:hover,
-  .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):hover,
-  .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):hover {
+  .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):hover,
+  .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):hover,
+  .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):hover {
     transform: scale(1.015);
   }
 
@@ -615,9 +654,9 @@
 
   /* --- Aggressive Dark Mode Text Visibility Fixes --- */
   
-  /* 1. For Options: Force ALL content to inherit color. This is safe as options are usually simple text. */
-  .dark .option-content, 
-  .dark .option-content * {
+  /* 1. For Options: Force text content to inherit color without overriding SVG strokes/fills. */
+  .dark .option-content,
+  .dark .option-content :not(svg):not(svg *) {
       color: inherit !important;
       background-color: transparent !important;
   }
@@ -1136,6 +1175,15 @@
 
 .exam-secure-shield img {
   pointer-events: none !important;
+  -webkit-user-drag: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.exam-secure-media,
+.exam-secure-media video,
+.exam-secure-media audio {
+  -webkit-touch-callout: none !important;
   -webkit-user-drag: none !important;
   user-select: none !important;
   -webkit-user-select: none !important;
