@@ -4,12 +4,12 @@ import {
   getUserScopedSupabase,
   storeWarmBundleInMemory,
   type ExamContentHttpResult,
-} from './examContentCore';
+} from './examContentCore.ts';
 import {
   buildTursoSafeBundle,
   deriveTursoExamKeyBase64Url,
   encryptTursoBundlePayload,
-} from './tursoCryptoCore';
+} from './tursoCryptoCore.ts';
 
 export interface TursoSqlArg {
   type: 'null' | 'integer' | 'float' | 'text';
