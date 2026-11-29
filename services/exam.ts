@@ -7,6 +7,15 @@ import { offlineService } from './offline';
 import { clearExamLocalCache } from '../utils/cacheHygiene';
 import { ContentModerator, ModerationError } from './contentModeration';
 import {
+    getSafeAudioUrl,
+    getSafeImageUrl,
+    getSafeVideoUrl,
+    isWhitelistedAudioUrl,
+    isWhitelistedImageUrl,
+    isWhitelistedVideoUrl,
+} from '../utils/mediaWhitelist';
+import { rehostQuestionExternalMedia } from '../utils/mediaRehost';
+import {
     deleteExamFromTursoFromClient,
     ensureTursoClientReady,
     fetchAndDecryptTursoExamBundle,
@@ -304,7 +313,7 @@ export class ExamService {
                     }
                 }
 
-                // Strip dangerous URI schemes while keeping image/audio data URIs for storage upload
+                // Strip dangerous URI schemes while keeping safe raster image/audio data URIs
                 uriAttrs.forEach((attrName) => {
                     const val = el.getAttribute(attrName);
                     if (val) {
@@ -316,14 +325,49 @@ export class ExamService {
                             normalized.startsWith('javascript:') ||
                             normalized.startsWith('vbscript:') ||
                             normalized.startsWith('data:text/html') ||
+                            normalized.startsWith('data:image/svg+xml') ||
                             (normalized.startsWith('data:') &&
                              !normalized.startsWith('data:image/') &&
-                             !normalized.startsWith('data:audio/'));
+                             !normalized.startsWith('data:audio/') &&
+                             !normalized.startsWith('data:video/'));
                         if (isDangerousProtocol) {
                             el.removeAttribute(attrName);
                         }
                     }
                 });
+
+                const tagLower = el.tagName.toLowerCase();
+                if (tagLower === 'img') {
+                    const src = el.getAttribute('src') || '';
+                    if (!isWhitelistedImageUrl(src)) {
+                        el.parentNode?.removeChild(el);
+                        continue;
+                    }
+                } else if (tagLower === 'audio') {
+                    const src = el.getAttribute('src');
+                    if (src !== null && !isWhitelistedAudioUrl(src)) {
+                        el.parentNode?.removeChild(el);
+                        continue;
+                    }
+                } else if (tagLower === 'video') {
+                    const src = el.getAttribute('src');
+                    if (src !== null && !isWhitelistedVideoUrl(src)) {
+                        el.parentNode?.removeChild(el);
+                        continue;
+                    }
+                    const poster = el.getAttribute('poster');
+                    if (poster && !isWhitelistedImageUrl(poster)) {
+                        el.removeAttribute('poster');
+                    }
+                } else if (tagLower === 'source') {
+                    const src = el.getAttribute('src') || '';
+                    const parentTag = el.parentElement?.tagName.toLowerCase();
+                    const allowed = parentTag === 'video' ? isWhitelistedVideoUrl(src) : isWhitelistedAudioUrl(src);
+                    if (!allowed) {
+                        el.parentNode?.removeChild(el);
+                        continue;
+                    }
+                }
 
                 const styleAttr = el.getAttribute('style');
                 if (styleAttr && styleAttr.includes('--tw-')) {
@@ -1723,6 +1767,18 @@ export class ExamService {
 
         await runWithConcurrency(
             processedQuestions.map((q) => async () => {
+                // Step 0: Auto-rehost any external third-party images to official CDN or reject safely
+                const rehostSummary = await rehostQuestionExternalMedia(q, {
+                    examCode,
+                    allowDataUrlFallback: true,
+                });
+                Object.assign(q, rehostSummary.question);
+                if (rehostSummary.rejectedUrls.length > 0) {
+                    console.warn(
+                        `[MediaWhitelist] ${rehostSummary.rejectedUrls.length} gambar di luar whitelist pada soal ${q.id} ditolak aman.`
+                    );
+                }
+
                 if (q.questionText) q.questionText = this.sanitizeHtmlString(q.questionText);
                 q.questionText = await processHtmlString(q.questionText, q.id);
 
@@ -1764,6 +1820,7 @@ export class ExamService {
                         if (res) q.imageUrl = res.url;
                     } catch (e) { console.error("Upload image failed", e); }
                 }
+                q.imageUrl = getSafeImageUrl(q.imageUrl);
 
                 if (q.audioUrl && q.audioUrl.startsWith('data:audio')) {
                     try {
@@ -1771,6 +1828,8 @@ export class ExamService {
                         if (res) q.audioUrl = res.url;
                     } catch (e) { console.error("Gagal upload audio", e); }
                 }
+                q.audioUrl = getSafeAudioUrl(q.audioUrl);
+                q.videoUrl = getSafeVideoUrl(q.videoUrl);
             }),
             4
         );

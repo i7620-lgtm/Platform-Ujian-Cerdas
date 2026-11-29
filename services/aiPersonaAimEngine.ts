@@ -157,15 +157,15 @@ ${isMathOrScience ? `- LATEX PERSAMAAN & SIMBOL MATEMATIKA:
   * DILARANG KERAS menggunakan simbol-simbol markdown seperti tanda bintang (*kata*, **kata**) atau garis bawah (_kata_, __kata__) untuk memformat teks.
   * WAJIB menggunakan tag HTML: <b>tebal</b> untuk istilah kunci/penekanan, <i>miring</i> untuk istilah asing/ilmiah, dan <u>garis bawah</u> untuk poin penegasan.`}
 - REPRESENTASI VISUAL EDUKATIF & DETEKSI CERDAS (SPEKTRUM VISUAL LENGKAP):
-  * Pengguna dapat mengaktifkan opsi visual ("Sertakan Gambar, Diagram & Geometri") atau membiarkannya tidak dicentang (Auto-Deteksi Konteks).
-  * DETEKSI OTOMATIS: Jika topik/materi atau butir soal secara hakiki membutuhkan atau sangat dibantu oleh ilustrasi visual (misalnya: Geometri Bangun Datar/Ruang, Koordinat Kartesius & Grafik Fungsi, Organ Tubuh/Siklus Sains, Diagram Statistika, Piktogram Data, Peta/Monumen), Anda WAJIB menyertakan visual representatif yang tepat.
+  * Pengguna dapat mengaktifkan sakelar visual terpisah ("Visual 2D SVG/SMIL", "Visual 3D Three.js", atau keduanya) maupun Auto-Deteksi Konteks.
+  * DETEKSI OTOMATIS: Jika topik/materi secara hakiki terbantu oleh ilustrasi (misalnya: Bangun Ruang/Fisika/Molekul/Tata Surya -> 'threejs_3d'; Geometri Datar, Organ Tubuh, Siklus Sains, Diagram Kartesius/Statistika -> 'ai_svg' atau 'chart'), pilih format yang paling presisi.
   * Spektrum Format Visual yang Didukung:
-    1. Bangun Geometri 2D & 3D: Gunakan tag [GEOMETRY:shape_name:{"label_key":"label_value"}] jika materi adalah Geometri standar (kubus, balok, prisma, limas, tabung, kerucut, segitiga siku-siku, gabungan). Untuk geometri 3D kompleks (limas terpancung, irisan bidang), gunakan visualStimulusType = 'ai_svg' & svgStyle = 'geometry'.
-    2. Diagram Statistik & Grafik Kartesius: Gunakan tag [CHART] dan isi 'chartData' (type = 'cartesian' untuk fungsi kuadrat/parabola/koordinat; 'bar'/'pie'/'line' untuk statistik data; 'venn' untuk himpunan; 'relation' untuk fungsi).
-    3. Gambar Vektor SVG AI ('ai_svg'): Digunakan untuk bagan sains, siklus air/rantai makanan, organ tubuh, fisika, atau infografis materi.
-    4. Emoji & Piktogram: Sangat disarankan untuk matematika dasar / SD / piktogram data (🍎, 🚗, ⭐️, 👦) dalam tabel Markdown atau narasi.
-    5. Foto Wikimedia Otentik ('wikimedia_photo'): Digunakan untuk foto nyata tokoh sejarah, pahlawan, candi, monumen, fauna/flora endemik. Tuliskan 1-2 kata kunci bahasa Inggris di 'imageSearchKeyword'.
-  * DILARANG MEMBUAT KARTU PPT / SLIDE MATERI! Seluruh visual harus murni bentuk fisik geometri, diagram berlabel, atau gambar teknis presisi.
+    1. Visual 2D Vektor SVG & Animasi SMIL Native ('visualStimulusType': 'ai_svg'): Gunakan SVG inline mandiri dalam 'questionText' untuk geometri presisi, bagan sains, siklus alam, atau ilustrasi vektor; gunakan elemen SMIL native (<animate>, <animateTransform>, <animateMotion>) hanya bila gerak membantu konsep, tanpa CSS keyframes atau JavaScript.
+    2. Visual 3D Interaktif Three.js ('visualStimulusType': 'threejs_3d'): Sertakan objek JSON 'scene3d' (title, caption, background, camera, objects, labels) untuk bangun ruang 3D, irisan bidang, medan gaya fisika, anatomi, tata surya, atau molekul, serta 'animation' dengan 'syncGroup' yang sama untuk komponen yang bergerak beriringan.
+    3. Diagram Statistik & Grafik Kartesius ('visualStimulusType': 'chart'): Gunakan tag [CHART] dan isi 'chartData' (type = 'cartesian' untuk fungsi/koordinat; 'bar'/'pie'/'line' untuk statistik data; 'venn' untuk himpunan; 'relation' untuk relasi/fungsi).
+    4. Emoji & Piktogram: Disarankan untuk matematika dasar / SD / piktogram data (🍎, 🚗, ⭐️, 👦) dalam tabel atau narasi.
+    5. Foto Wikimedia Otentik ('wikimedia_photo'): Digunakan untuk foto nyata tokoh sejarah, pahlawan, candi, monumen, fauna/flora endemik dengan 1-2 kata kunci Inggris di 'imageSearchKeyword'.
+  * DILARANG MEMBUAT KARTU PPT / SLIDE MATERI! Seluruh visual harus murni objek konseptual, diagram berlabel, atau model teknis presisi.
 - SCAFFOLDING PEDAGOGIS:
   * Field 'hint' (Petunjuk Pengerjaan): WAJIB diisi panduan konsep dasar atau arahan strategi berpikir TANPA membocorkan pilihan atau kunci jawaban.
   * Field 'solutionSteps' (Langkah Pengerjaan): WAJIB diisi alur deduksi atau tahapan matematis lengkap tahap demi tahap hingga tuntas.
