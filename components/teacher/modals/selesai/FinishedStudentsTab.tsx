@@ -13,6 +13,11 @@ import {
 import { QuestionResultDetailPopover } from "../../../QuestionResultDetailPopover";
 import { showAlertModal } from "../../../../stores/feedbackStore";
 import { sanitizeHtml } from "../../examUtils";
+import {
+  createAbsentDigitResolver,
+  extractCleanClassLabel,
+  resolveAbsentInfo,
+} from "../../../../utils/studentIdentity";
 
 interface FinishedStudentsTabProps {
   displayExam: Exam;
@@ -76,6 +81,12 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
     setCurrentPage(1);
   }, [selectedClass, searchQuery]);
 
+  const absentDigitResolver = useMemo(
+    () =>
+      createAbsentDigitResolver(results, displayExam?.config?.targetClasses),
+    [results, displayExam?.config?.targetClasses],
+  );
+
   const searchFilteredResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return filteredResults;
@@ -83,17 +94,22 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
       const name = (r.student.fullName || "").toLowerCase();
       const sid = (r.student.studentId || "").toLowerCase();
       const abs = (r.student.absentNumber || "").toLowerCase();
+      const absDisplay = resolveAbsentInfo(
+        r.student.absentNumber,
+        absentDigitResolver(r.student.class, r.student.schoolName),
+      ).display.toLowerCase();
       const cls = (r.student.class || "").toLowerCase();
       const sch = (r.student.schoolName || "").toLowerCase();
       return (
         name.includes(q) ||
         sid.includes(q) ||
         abs.includes(q) ||
+        absDisplay.includes(q) ||
         cls.includes(q) ||
         sch.includes(q)
       );
     });
-  }, [filteredResults, searchQuery]);
+  }, [filteredResults, searchQuery, absentDigitResolver]);
 
   const totalFilteredCount = searchFilteredResults.length;
   const totalPages = Math.max(1, Math.ceil(totalFilteredCount / PAGE_SIZE));
@@ -242,7 +258,18 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
             ) : (
             paginatedResults.map((r) => {
               const stats = getCalculatedStats(r);
-              const { correct, wrong, empty, score } = stats;
+              const correct = Math.round(Number(stats.correct ?? 0)) || 0;
+              const wrong = Math.max(0, Math.round(Number(stats.wrong ?? 0)) || 0);
+              const empty = Math.max(0, Math.round(Number(stats.empty ?? 0)) || 0);
+              const score = Math.round(Number(stats.score ?? 0)) || 0;
+              const absentInfo = resolveAbsentInfo(
+                r.student.absentNumber,
+                absentDigitResolver(r.student.class, r.student.schoolName),
+              );
+              const cleanClass =
+                extractCleanClassLabel(r.student.class, r.student.schoolName) ||
+                r.student.class ||
+                "-";
               return (
                 <React.Fragment key={r.student.studentId}>
                   <tr
@@ -260,8 +287,11 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
                           <div className="font-bold text-slate-800 dark:text-slate-200 text-sm group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
                             {r.student.fullName}
                           </div>
-                          <div className="text-[10px] text-slate-400 dark:text-slate-500 font-mono mt-0.5">
-                            #{r.student.absentNumber}
+                          <div
+                            title={absentInfo.isTruncated ? `Absen asli: ${r.student.absentNumber}` : undefined}
+                            className="text-[10px] text-slate-400 dark:text-slate-500 font-mono mt-0.5 tabular-nums"
+                          >
+                            #{absentInfo.display}
                           </div>
                           {r.student.schoolName && (
                             <div className="text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-wider mt-0.5">
@@ -272,7 +302,7 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
                       </div>
                     </td>
                     <td className="px-6 py-4 text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">
-                      {r.student.class}
+                      {cleanClass}
                     </td>
                     <td className="px-6 py-4 text-center">
                       {displayExam?.config?.isOlympiadMode ? (
@@ -475,9 +505,25 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
                                       className="text-sm border-b border-slate-100 dark:border-slate-700 pb-3 last:border-0"
                                     >
                                       <div className="flex justify-between items-start mb-1">
-                                        <span className="text-[10px] font-black bg-slate-100 dark:bg-slate-700 text-slate-500 rounded px-1.5 py-0.5">
-                                          #{idx + 1}
-                                        </span>
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span className="text-[10px] font-black bg-slate-100 dark:bg-slate-700 text-slate-500 rounded px-1.5 py-0.5">
+                                            #{idx + 1}
+                                          </span>
+                                          {(Boolean(q.imageUrl) ||
+                                            Boolean(q.chartData) ||
+                                            /<svg\b|<img\b|\[CHART|\[DIAGRAM|\[GRAFIK/i.test(
+                                              q.questionText || "",
+                                            )) && (
+                                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70">
+                                              Visual 2D
+                                            </span>
+                                          )}
+                                          {Boolean(q.scene3d) && (
+                                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-50 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 border border-cyan-200/70 dark:border-cyan-800/70">
+                                              Visual 3D
+                                            </span>
+                                          )}
+                                        </div>
                                         <span
                                           className={`text-[10px] font-black px-2 py-0.5 rounded uppercase ${systemStatus === "CORRECT" ? "bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400" : systemStatus === "WRONG" ? "bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-400" : "bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400"}`}
                                         >
@@ -489,7 +535,7 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
                                         </span>
                                       </div>
                                       <div
-                                        className="font-bold text-slate-700 dark:text-slate-200 mb-1 line-clamp-2 prose prose-sm dark:prose-invert max-w-none"
+                                        className="font-bold text-slate-700 dark:text-slate-200 mb-1 line-clamp-2 prose prose-sm dark:prose-invert max-w-none [&_svg]:hidden [&_img]:hidden"
                                         dangerouslySetInnerHTML={{
                                           __html: sanitizeHtml(q.questionText || ""),
                                         }}

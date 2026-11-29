@@ -10,6 +10,14 @@ import {
   normalize,
 } from "../../examUtils";
 import { showAlertModal, showConfirmModal, showToast } from "../../../../stores/feedbackStore";
+import {
+  compareAbsentByDigits,
+  compareClassNames,
+  createAbsentDigitResolver,
+  extractCleanClassLabel,
+  normalizeClassToken,
+  normalizeTextToken,
+} from "../../../../utils/studentIdentity";
 
 interface UseFinishedExamModalProps {
   exam: Exam;
@@ -104,26 +112,46 @@ export const useFinishedExamModal = ({
         setDisplayExam(hydratedExam);
       }
 
-      // SORTING LOGIC: Sort by School, then Class, then by Absent Number (from ID)
-      const sortedData = data.sort((a, b) => {
-        const schoolA = a.student.schoolName || "";
-        const schoolB = b.student.schoolName || "";
+      const effectiveExam =
+        hydratedExam && hydratedExam.code === targetCode
+          ? hydratedExam
+          : currentExamSnapshot;
+      const getDigits = createAbsentDigitResolver(
+        data,
+        effectiveExam?.config?.targetClasses,
+      );
+
+      // SORTING LOGIC: Sort by School, then Class, then by Absent Number (leftmost N digits)
+      const sortedData = [...data].sort((a, b) => {
+        const schoolA = normalizeTextToken(a.student.schoolName);
+        const schoolB = normalizeTextToken(b.student.schoolName);
         const schoolCompare = schoolA.localeCompare(schoolB, undefined, {
+          numeric: true,
           sensitivity: "base",
         });
         if (schoolCompare !== 0) return schoolCompare;
 
-        const classA = a.student.class || "";
-        const classB = b.student.class || "";
-        const c = classA.localeCompare(classB, undefined, {
-          numeric: true,
-          sensitivity: "base",
-        });
+        const c = compareClassNames(
+          a.student.class,
+          b.student.class,
+          a.student.schoolName,
+          b.student.schoolName,
+        );
         if (c !== 0) return c;
 
-        const absA = parseInt(a.student.absentNumber) || 0;
-        const absB = parseInt(b.student.absentNumber) || 0;
-        return absA - absB;
+        const absCompare = compareAbsentByDigits(
+          a.student.absentNumber,
+          b.student.absentNumber,
+          getDigits(a.student.class, a.student.schoolName),
+          getDigits(b.student.class, b.student.schoolName),
+        );
+        if (absCompare !== 0) return absCompare;
+
+        return (a.student.fullName || "").localeCompare(
+          b.student.fullName || "",
+          undefined,
+          { sensitivity: "base" },
+        );
       });
 
       setResults(sortedData);
@@ -277,18 +305,26 @@ export const useFinishedExamModal = ({
     (r: Result) => {
       const grading = calculateExamScore(activeDisplayExam, r.answers || {});
       const duration = r.completionTime || 0;
+      const correct = Math.round(Number(grading.correctAnswers ?? 0)) || 0;
+      const empty = Math.round(Number(grading.unansweredQuestions ?? 0)) || 0;
+      const wrong = Math.max(
+        0,
+        Math.round(
+          Number(grading.wrongAnswers ?? (grading.totalQuestions - correct - empty)),
+        ) || 0,
+      );
       return {
-        correct: grading.correctAnswers,
-        wrong: grading.wrongAnswers ?? (grading.totalQuestions - grading.correctAnswers - (grading.unansweredQuestions || 0)),
-        empty: grading.unansweredQuestions ?? 0,
-        score: grading.score,
+        correct,
+        wrong,
+        empty,
+        score: Math.round(Number(grading.score ?? 0)) || 0,
         duration,
         olympiadTier: grading.olympiadTier,
-        maxScore: grading.maxScore,
-        minScore: grading.minScore,
-        correctScore: grading.correctScore,
-        wrongPenalty: grading.wrongPenalty,
-        emptyScore: grading.emptyScore,
+        maxScore: Math.round(Number(grading.maxScore ?? 100)) || 0,
+        minScore: Math.round(Number(grading.minScore ?? 0)) || 0,
+        correctScore: Math.round(Number(grading.correctScore ?? 0)) || 0,
+        wrongPenalty: Math.round(Number(grading.wrongPenalty ?? 0)) || 0,
+        emptyScore: Math.round(Number(grading.emptyScore ?? 0)) || 0,
       };
     },
     [activeDisplayExam],
@@ -354,15 +390,30 @@ export const useFinishedExamModal = ({
   }, []);
 
   const uniqueClasses = useMemo(() => {
-    const classes = new Set(results.map((r) => r.student.class));
-    return Array.from(classes).sort((a, b) =>
-      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
+    const classMap = new Map<string, string>();
+    for (const r of results) {
+      const cleanCls =
+        extractCleanClassLabel(r.student.class, r.student.schoolName) || "Lainnya";
+      const tok = normalizeClassToken(cleanCls) || cleanCls.toLowerCase();
+      if (!classMap.has(tok)) {
+        classMap.set(tok, cleanCls);
+      }
+    }
+    return Array.from(classMap.values()).sort((a, b) =>
+      compareClassNames(a, b),
     );
   }, [results]);
 
   const filteredResults = useMemo(() => {
     if (selectedClass === "ALL") return results;
-    return results.filter((r) => r.student.class === selectedClass);
+    const selectedTok =
+      normalizeClassToken(selectedClass) || selectedClass.toLowerCase();
+    return results.filter((r) => {
+      const cleanCls =
+        extractCleanClassLabel(r.student.class, r.student.schoolName) || "Lainnya";
+      const rowTok = normalizeClassToken(cleanCls) || cleanCls.toLowerCase();
+      return cleanCls === selectedClass || rowTok === selectedTok;
+    });
   }, [results, selectedClass]);
 
   const { categoryStats, levelStats } = useMemo(() => {
@@ -586,8 +637,8 @@ export const useFinishedExamModal = ({
       silver: { count: silver, pct: Math.round((silver / total) * 100) },
       bronze: { count: bronze, pct: Math.round((bronze / total) * 100) },
       participant: { count: participant, pct: Math.round((participant / total) * 100) },
-      maxPossibleScore: statsList[0]?.maxScore || 100,
-      minPossibleScore: statsList[0]?.minScore || 0,
+      maxPossibleScore: Math.round(Number(statsList[0]?.maxScore ?? 100)) || 0,
+      minPossibleScore: Math.round(Number(statsList[0]?.minScore ?? 0)) || 0,
     };
   }, [isOlympiad, results, getCalculatedStats]);
 
