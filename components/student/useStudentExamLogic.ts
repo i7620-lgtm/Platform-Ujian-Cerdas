@@ -104,7 +104,28 @@ export const useStudentExamLogic = ({
 
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
-  const [showConfigIntro, setShowConfigIntro] = useState(true);
+  const [showConfigIntro, setShowConfigIntro] = useState<boolean>(() => {
+    // Mode Pratinjau Guru: selalu tampilkan layar persiapan agar guru dapat menguji alurnya
+    if (student.class === "PREVIEW" || student.studentId.includes("PREVIEW")) {
+      return true;
+    }
+    // Jika siswa sedang melanjutkan ujian yang sudah dijawab sebelumnya (resume mid-exam), langsung buka lembar soal
+    if (initialData?.answers && Object.keys(initialData.answers).some((k) => !k.startsWith("_"))) {
+      return false;
+    }
+    try {
+      const localRaw = localStorage.getItem(`exam_local_${exam.code}_${student.studentId}`);
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw);
+        if (parsed?.answers && Object.keys(parsed.answers).some((k: string) => !k.startsWith("_"))) {
+          return false;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return true;
+  });
   const [liveAnnouncement, setLiveAnnouncement] = useState<{
     id: number;
     message: string;
@@ -494,6 +515,15 @@ export const useStudentExamLogic = ({
     });
     return unsubscribe;
   }, [subscribeTimeLeft, showConfigIntro, announce]);
+
+  const handleStartExam = useCallback(() => {
+    if (!answersRef.current["_startTime"]) {
+      const nowStr = Date.now().toString();
+      answersRef.current["_startTime"] = nowStr;
+      setAnswers((prev) => ({ ...prev, _startTime: nowStr }));
+    }
+    setShowConfigIntro(false);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -1314,6 +1344,7 @@ export const useStudentExamLogic = ({
     hasAttemptedSubmit,
     showConfigIntro,
     setShowConfigIntro,
+    handleStartExam,
     activeExam,
     matchingOptionsMap,
     isMonitoring,

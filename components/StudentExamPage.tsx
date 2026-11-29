@@ -65,7 +65,7 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
     setIsNavOpen,
     hasAttemptedSubmit,
     showConfigIntro,
-    setShowConfigIntro,
+    handleStartExam,
     activeExam,
     matchingOptionsMap,
     isMonitoring,
@@ -147,7 +147,7 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
   }, [handleSubmit]);
 
   const handleStartIntro = useCallback(() => {
-    setShowConfigIntro(false);
+    handleStartExam();
     void activateKioskSession();
     setTimeout(() => {
       try {
@@ -156,7 +156,7 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
         // ignore
       }
     }, 60);
-  }, [setShowConfigIntro, activateKioskSession]);
+  }, [handleStartExam, activateKioskSession]);
 
   const [fontStep, setFontStep] = useState<number>(() => {
     try {
@@ -255,6 +255,8 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
 
   // Mobile Protection: Trap history back / edge-swipe, prevent pull-to-refresh, and confirm beforeunload
   useEffect(() => {
+    if (showConfigIntro) return;
+
     window.history.pushState(null, "", window.location.href);
     const handlePopState = () => {
       window.history.pushState(null, "", window.location.href);
@@ -326,7 +328,7 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
       window.removeEventListener("touchstart", handleTouchStart, true);
       window.removeEventListener("touchmove", handleTouchMove, true);
     };
-  }, [flushLocalProgress]);
+  }, [flushLocalProgress, showConfigIntro]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });
@@ -334,6 +336,8 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
 
   // Proteksi keamanan ujian: Cegah tekan lama, seleksi teks, klik kanan, drag, dan copy-paste
   useEffect(() => {
+    if (showConfigIntro) return;
+
     const handleContextMenu = (e: MouseEvent) => {
       e.preventDefault();
     };
@@ -434,7 +438,20 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
       document.removeEventListener("paste", handlePaste, { capture: true });
       document.removeEventListener("keydown", handleKeyDown, { capture: true });
     };
-  }, [isMonitoring]);
+  }, [isMonitoring, showConfigIntro]);
+
+  if (showConfigIntro) {
+    return (
+      <StudentExamIntroModal
+        exam={activeExam}
+        student={student}
+        onStart={handleStartIntro}
+        onBack={onBack}
+        isDarkMode={isDarkMode}
+        toggleTheme={toggleTheme}
+      />
+    );
+  }
 
   return (
     <div
@@ -462,13 +479,6 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
             : `${liveAnnouncement.message}\u00A0`
           : ""}
       </div>
-
-      {showConfigIntro && (
-        <StudentExamIntroModal
-          exam={activeExam}
-          onStart={handleStartIntro}
-        />
-      )}
 
       <StudentExamHeader
         headerRef={headerRef}
