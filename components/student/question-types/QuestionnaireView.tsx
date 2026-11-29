@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { Question } from "../../../types";
+import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
 
 interface QuestionnaireViewProps {
   question: Question;
@@ -12,6 +13,7 @@ export const QuestionnaireView: React.FC<QuestionnaireViewProps> = React.memo(({
   question,
   answerValue,
   onAnswerChange,
+  optimizeHtml,
 }) => {
   const currentAnswer = answerValue || "";
   const format = question.questionnaireFormat || "scale";
@@ -35,7 +37,7 @@ export const QuestionnaireView: React.FC<QuestionnaireViewProps> = React.memo(({
       {/* Badge Penjelasan Non-Skor untuk Siswa */}
       <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-indigo-100/70 dark:border-indigo-900/40 text-xs">
         <div className="flex items-center gap-2 text-indigo-900 dark:text-indigo-200 font-bold">
-          <span className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">
+          <span aria-hidden="true" className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px]">
             ✓
           </span>
           <span>Angket / Refleksi (Tidak Ada Jawaban Salah)</span>
@@ -53,21 +55,30 @@ export const QuestionnaireView: React.FC<QuestionnaireViewProps> = React.memo(({
             <span className="text-right max-w-[45%]">{scaleLabels[1] || `Nilai ${scaleMax}`}</span>
           </div>
 
-          <div className="flex gap-2 sm:gap-3 justify-between items-center">
+          <div role="radiogroup" aria-label="Skala penilaian" className="flex gap-2 sm:gap-3 justify-between items-center">
             {scaleValues.map((val) => {
               const isSelected = currentAnswer === String(val);
+              const endpointLabel =
+                val === scaleMin && scaleLabels[0]
+                  ? `, ${scaleLabels[0]}`
+                  : val === scaleMax && scaleLabels[1]
+                    ? `, ${scaleLabels[1]}`
+                    : "";
               return (
                 <button
                   key={val}
                   type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  aria-label={`Nilai ${val}${endpointLabel}`}
                   onClick={() => onAnswerChange(question.id, String(val))}
-                  className={`flex-1 py-3 sm:py-3.5 rounded-xl font-bold text-sm sm:text-base transition-all transform active:scale-95 cursor-pointer shadow-xs flex flex-col items-center justify-center ${
+                  className={`flex-1 min-h-[44px] py-3 sm:py-3.5 rounded-xl font-bold text-sm sm:text-base transition-all transform active:scale-95 cursor-pointer shadow-xs flex flex-col items-center justify-center ${
                     isSelected
                       ? "bg-indigo-600 text-white ring-2 ring-indigo-400 dark:ring-indigo-500 shadow-md shadow-indigo-600/30 scale-105"
                       : "bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 hover:bg-indigo-50/50 dark:hover:bg-slate-700"
                   }`}
                 >
-                  <span>{val}</span>
+                  <span aria-hidden="true">{val}</span>
                 </button>
               );
             })}
@@ -84,15 +95,19 @@ export const QuestionnaireView: React.FC<QuestionnaireViewProps> = React.memo(({
       {/* 2. Format Rating Bintang */}
       {format === "rating" && (
         <div className="py-2 text-center space-y-3">
-          <div className="flex items-center justify-center gap-2 sm:gap-3">
+          <div role="radiogroup" aria-label="Rating bintang 1 sampai 5" className="flex items-center justify-center gap-2 sm:gap-3">
             {[1, 2, 3, 4, 5].map((star) => {
               const currentVal = parseInt(currentAnswer, 10) || 0;
               const isFilled = hoveredStar !== null ? star <= hoveredStar : star <= currentVal;
+              const isChecked = currentVal === star;
 
               return (
                 <button
                   key={star}
                   type="button"
+                  role="radio"
+                  aria-checked={isChecked}
+                  aria-label={`Beri ${star} dari 5 bintang`}
                   onPointerEnter={(e) => {
                     if (e.pointerType === "mouse") setHoveredStar(star);
                   }}
@@ -103,10 +118,11 @@ export const QuestionnaireView: React.FC<QuestionnaireViewProps> = React.memo(({
                     setHoveredStar(null);
                     onAnswerChange(question.id, String(star));
                   }}
-                  className="p-2 sm:p-2.5 transition-transform hover:scale-115 active:scale-95 cursor-pointer focus:outline-hidden"
+                  className="p-2 sm:p-2.5 min-w-[44px] min-h-[44px] transition-transform hover:scale-115 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-xl"
                   title={`Beri rating ${star} bintang`}
                 >
                   <svg
+                    aria-hidden="true"
                     className={`w-9 h-9 sm:w-11 sm:h-11 transition-colors ${
                       isFilled
                         ? "text-amber-400 fill-amber-400 drop-shadow-sm"
@@ -138,20 +154,24 @@ export const QuestionnaireView: React.FC<QuestionnaireViewProps> = React.memo(({
 
       {/* 3. Format Pilihan Opini (Radio) */}
       {format === "choice" && (
-        <div className="space-y-2.5">
+        <div role="radiogroup" aria-label="Pilihan opini" className="space-y-2.5">
           {options.map((opt, i) => {
             const isSelected = currentAnswer === opt;
             return (
-              <label
+              <button
                 key={i}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
                 onClick={() => onAnswerChange(question.id, opt)}
-                className={`flex items-center gap-2.5 sm:gap-3.5 min-h-[44px] p-3 sm:p-3.5 rounded-xl border transition-all cursor-pointer ${
+                className={`w-full text-left flex items-center gap-2.5 sm:gap-3.5 min-h-[44px] p-3 sm:p-3.5 rounded-xl border transition-all cursor-pointer ${
                   isSelected
                     ? "bg-indigo-50 dark:bg-indigo-900/30 border-indigo-500 ring-1 ring-indigo-500 text-indigo-950 dark:text-indigo-100 shadow-xs"
                     : "bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-indigo-300 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200"
                 }`}
               >
                 <div
+                  aria-hidden="true"
                   className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
                     isSelected
                       ? "border-indigo-600 bg-indigo-600"
@@ -160,11 +180,14 @@ export const QuestionnaireView: React.FC<QuestionnaireViewProps> = React.memo(({
                 >
                   {isSelected && <div className="w-2 h-2 rounded-full bg-white"></div>}
                 </div>
-                <div
-                  className="flex-1 text-xs sm:text-sm font-medium leading-relaxed"
-                  dangerouslySetInnerHTML={{ __html: opt }}
-                ></div>
-              </label>
+                <span className="flex-1 text-xs sm:text-sm font-medium leading-relaxed option-content">
+                  <SafeHtmlStimulus
+                    html={optimizeHtml ? optimizeHtml(opt) : opt}
+                    inline
+                    hideControls
+                  />
+                </span>
+              </button>
             );
           })}
         </div>
@@ -173,7 +196,11 @@ export const QuestionnaireView: React.FC<QuestionnaireViewProps> = React.memo(({
       {/* 4. Format Respon Teks Bebas */}
       {format === "text" && (
         <div>
+          <label htmlFor={`q-text-${question.id}`} className="sr-only">
+            Tulis opini atau refleksi Anda
+          </label>
           <textarea
+            id={`q-text-${question.id}`}
             value={currentAnswer}
             onChange={(e) => onAnswerChange(question.id, e.target.value)}
             rows={4}
