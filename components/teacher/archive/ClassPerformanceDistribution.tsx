@@ -205,7 +205,7 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
   }, [validResults]);
 
   const scores = useMemo(
-    () => sortedResults.map((r) => Number(r.score)),
+    () => sortedResults.map((r) => Math.round(Number(r.score)) || 0),
     [sortedResults]
   );
 
@@ -214,15 +214,16 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
     const n = scores.length;
     if (n === 0) return null;
 
-    const min = scores[0];
-    const max = scores[n - 1];
+    const min = Math.round(scores[0]) || 0;
+    const max = Math.round(scores[n - 1]) || 0;
     const sum = scores.reduce((acc, curr) => acc + curr, 0);
-    const mean = Math.round((sum / n) * 10) / 10;
+    const rawMean = sum / n;
+    const mean = Math.round(rawMean) || 0;
 
     const variance =
-      scores.reduce((acc, curr) => acc + Math.pow(curr - mean, 2), 0) /
+      scores.reduce((acc, curr) => acc + Math.pow(curr - rawMean, 2), 0) /
       (n > 1 ? n - 1 : 1);
-    const stdDev = Math.round(Math.sqrt(variance) * 10) / 10;
+    const stdDev = Math.round(Math.sqrt(variance)) || 0;
 
     // Percentile function
     const getPercentile = (p: number) => {
@@ -234,31 +235,31 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
       return scores[lower] * (1 - weight) + scores[upper] * weight;
     };
 
-    const q1 = Math.round(getPercentile(0.25) * 10) / 10;
-    const median = Math.round(getPercentile(0.5) * 10) / 10;
-    const q3 = Math.round(getPercentile(0.75) * 10) / 10;
-    const iqr = Math.round((q3 - q1) * 10) / 10;
+    const q1 = Math.round(getPercentile(0.25)) || 0;
+    const median = Math.round(getPercentile(0.5)) || 0;
+    const q3 = Math.round(getPercentile(0.75)) || 0;
+    const iqr = Math.round(q3 - q1) || 0;
 
     // Outlier bounds based on standard 1.5 * IQR rule (Tukey's Fences)
-    const lowerFence = Math.round((q1 - 1.5 * iqr) * 10) / 10;
-    const upperFence = Math.round((q3 + 1.5 * iqr) * 10) / 10;
+    const lowerFence = Math.round(q1 - 1.5 * iqr) || 0;
+    const upperFence = Math.round(q3 + 1.5 * iqr) || 0;
 
     // Detect outliers
     const lowOutliers = sortedResults
-      .filter((r) => Number(r.score) < lowerFence)
+      .filter((r) => (Math.round(Number(r.score)) || 0) < lowerFence)
       .map((r) => ({
         name: r.student.fullName || "Siswa",
-        score: Number(r.score),
+        score: Math.round(Number(r.score)) || 0,
         type: "LOW" as const,
         class: r.student.class,
         absentNumber: r.student.absentNumber,
       }));
 
     const highOutliers = sortedResults
-      .filter((r) => Number(r.score) > upperFence)
+      .filter((r) => (Math.round(Number(r.score)) || 0) > upperFence)
       .map((r) => ({
         name: r.student.fullName || "Siswa",
-        score: Number(r.score),
+        score: Math.round(Number(r.score)) || 0,
         type: "HIGH" as const,
         class: r.student.class,
         absentNumber: r.student.absentNumber,
@@ -279,7 +280,7 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
 
     const kkmVal = kkm ?? 75;
     const passedCount = scores.filter((s) => s >= kkmVal).length;
-    const passRate = Math.round((passedCount / n) * 1000) / 10;
+    const passRate = Math.round((passedCount / n) * 100) || 0;
 
     return {
       count: n,
@@ -325,12 +326,12 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
 
     return bins.map((b) => {
       const matched = sortedResults.filter((r) => {
-        const sc = Number(r.score);
+        const sc = Math.round(Number(r.score)) || 0;
         return sc >= b.min && sc <= b.max;
       });
 
       const count = matched.length;
-      const percentage = Number(((count / stats.count) * 100).toFixed(1));
+      const percentage = Math.round((count / stats.count) * 100) || 0;
 
       // Bar classification relative to KKM
       let status: "BELOW" | "MIXED" | "PASSED";
@@ -350,7 +351,7 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
         status,
         students: matched.map((r) => ({
           name: r.student.fullName || "Siswa",
-          score: Number(r.score),
+          score: Math.round(Number(r.score)) || 0,
           class: r.student.class,
           absentNumber: r.student.absentNumber,
         })),

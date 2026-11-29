@@ -33,8 +33,10 @@ export function stripHtmlToPlainText(raw: unknown): string {
     }
   }
 
-  // Konversi pemisah baris HTML & hapus tag spesifik (Aman terhadap simbol matematika < 60%)
+  // Konversi SVG/gambar menjadi penanda teks yang rapi agar XML SVG tidak bocor ke prompt
   str = str
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual 2D] ")
+    .replace(/<img\b[^>]*>/gi, " [Gambar] ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
     .replace(/<\/?(p|br|div|span|h[1-6]|li|ol|ul|table|tbody|thead|tr|td|th|strong|em|b|i|a|font|style|script|iframe)[^>]*>/gi, "");
@@ -121,10 +123,10 @@ export function extractTargetStats(
 
   const totalStudents = filtered.length;
   const questions = exam.questions || [];
-  const scores = filtered.map((r) => Number(r.score) || 0);
-  const avgScore = totalStudents > 0 ? (scores.reduce((a, b) => a + b, 0) / totalStudents).toFixed(1) : "0";
-  const maxScore = totalStudents > 0 ? Math.max(...scores) : 0;
-  const minScore = totalStudents > 0 ? Math.min(...scores) : 0;
+  const scores = filtered.map((r) => Math.round(Number(r.score) || 0));
+  const avgScore = totalStudents > 0 ? String(Math.round(scores.reduce((a, b) => a + b, 0) / totalStudents) || 0) : "0";
+  const maxScore = totalStudents > 0 ? Math.round(Math.max(...scores)) : 0;
+  const minScore = totalStudents > 0 ? Math.round(Math.min(...scores)) : 0;
   const passCount = scores.filter((s) => s >= 70).length;
   const passRate = totalStudents > 0 ? Math.round((passCount / totalStudents) * 100) : 0;
 
@@ -134,7 +136,7 @@ export function extractTargetStats(
   const tierMahir: string[] = [];
 
   filtered.forEach((r) => {
-    const s = Number(r.score) || 0;
+    const s = Math.round(Number(r.score) || 0);
     const name = stripHtmlToPlainText(r.student?.fullName) || "Siswa";
     if (s < 55) tierPerluBimbingan.push(name);
     else if (s < 70) tierDasar.push(name);
@@ -165,10 +167,15 @@ export function extractTargetStats(
     const accuracy = totalStudents > 0 ? Math.round((correctCount / totalStudents) * 100) : 0;
     const topWrong = Object.entries(wrongDist).sort((a, b) => b[1] - a[1])[0];
 
+    const baseText = stripHtmlToPlainText(q.questionText).substring(0, 100);
+    const visual3dNote = q.scene3d
+      ? ` [Visual 3D: ${stripHtmlToPlainText(q.scene3d.title) || "Model 3D"}]`
+      : "";
+
     return {
       num: idx + 1,
       id: q.id,
-      text: stripHtmlToPlainText(q.questionText).substring(0, 100),
+      text: `${baseText}${visual3dNote}`.trim(),
       type: q.questionType,
       level: stripHtmlToPlainText(q.level) || "Standar",
       category: stripHtmlToPlainText(q.category) || "Umum",

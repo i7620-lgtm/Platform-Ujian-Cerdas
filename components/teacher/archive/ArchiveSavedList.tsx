@@ -56,7 +56,7 @@ export const ArchiveSavedList: React.FC<ArchiveSavedListProps> = ({
   };
 
   return (
-    <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-sm">
+    <div className="bg-white dark:bg-slate-800 p-4 sm:p-6 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-sm">
       {/* Header section */}
       <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
         <h3 className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
@@ -103,11 +103,12 @@ export const ArchiveSavedList: React.FC<ArchiveSavedListProps> = ({
           </div>
           <button
             type="submit"
-            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-xs shrink-0 cursor-pointer"
+            aria-label="Cari arsip"
+            className="min-h-[40px] min-w-[40px] px-3 sm:px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-xs shrink-0 cursor-pointer"
             title="Cari arsip sekarang"
           >
-            <MagnifyingGlassIcon className="w-3.5 h-3.5" />
-            <span>Cari</span>
+            <MagnifyingGlassIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            <span className="hidden sm:inline">Cari</span>
           </button>
         </form>
 
@@ -200,7 +201,8 @@ export const ArchiveSavedList: React.FC<ArchiveSavedListProps> = ({
                     e.stopPropagation();
                     onDeleteArchive(file.name, e);
                   }}
-                  className="shrink-0 p-1.5 bg-slate-50 dark:bg-slate-700/80 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/30 transition-all shadow-xs border border-slate-200 dark:border-slate-600 cursor-pointer flex items-center justify-center"
+                  aria-label="Hapus Arsip"
+                  className="shrink-0 min-w-[40px] min-h-[40px] p-2 bg-slate-50 dark:bg-slate-700/80 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/30 transition-all shadow-xs border border-slate-200 dark:border-slate-600 cursor-pointer flex items-center justify-center"
                   title="Hapus Arsip"
                 >
                   <TrashIcon className="w-4 h-4" />
