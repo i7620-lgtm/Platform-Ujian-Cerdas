@@ -40,9 +40,9 @@ class WebglContextCoordinator {
   private entries = new Map<string, RegisteredEntry>();
   private rebalanceScheduled = false;
 
-  private getMaxActiveSlots(hasFullscreen: boolean): number {
-    if (hasFullscreen) return 1;
-    return isLowMemoryOrMobileDevice() ? 1 : 2;
+  private getMaxActiveSlots(): number {
+    // Maksimal 1 konteks WebGL aktif secara global agar RAM/VRAM tetap sangat hemat
+    return 1;
   }
 
   public register(
@@ -77,7 +77,10 @@ class WebglContextCoordinator {
     entry.info = {
       ...entry.info,
       ...patch,
-      lastActiveAt: patch.inViewport || patch.isFullscreen ? Date.now() : entry.info.lastActiveAt,
+      lastActiveAt:
+        patch.inViewport || patch.isFullscreen
+          ? Date.now()
+          : entry.info.lastActiveAt,
     };
     this.scheduleRebalance();
   }
@@ -93,18 +96,14 @@ class WebglContextCoordinator {
 
   private rebalance(): void {
     const visibleEntries: RegisteredEntry[] = [];
-    let hasFullscreen = false;
 
     this.entries.forEach((entry) => {
-      if (entry.info.isFullscreen) {
-        hasFullscreen = true;
-      }
       if (entry.info.inViewport || entry.info.isFullscreen) {
         visibleEntries.push(entry);
       }
     });
 
-    const maxSlots = this.getMaxActiveSlots(hasFullscreen);
+    const maxSlots = this.getMaxActiveSlots();
 
     visibleEntries.sort((a, b) => {
       if (a.info.isFullscreen !== b.info.isFullscreen) {

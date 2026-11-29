@@ -169,6 +169,7 @@ export const sanitizeSvgElementInDom = (
   const hasSmilInSvg =
     !options?.forPrint &&
     svgEl.querySelector("animate, animateTransform, animateMotion, set") !== null;
+  let staticFilterCount = 0;
 
   // Strip dangerous child tags & unsafe attributes
   const allNodes = Array.from(svgEl.querySelectorAll("*"));
@@ -185,6 +186,13 @@ export const sanitizeSvgElementInDom = (
     if (hasSmilInSvg && SMIL_HEAVY_FILTER_TAGS.has(tagLower)) {
       node.remove();
       continue;
+    }
+    if (!hasSmilInSvg && tagLower === "filter") {
+      staticFilterCount++;
+      if (staticFilterCount > 2) {
+        node.remove();
+        continue;
+      }
     }
 
     if (tagLower === "fegaussianblur") {
@@ -207,6 +215,18 @@ export const sanitizeSvgElementInDom = (
       if (hasSmilInSvg && nameLower === "filter") {
         node.removeAttribute(attr.name);
         continue;
+      }
+
+      if (nameLower === "style" && /will-change\s*:/i.test(val)) {
+        const cleanedWillChange = val
+          .replace(/will-change\s*:[^;]+;?/gi, "")
+          .trim();
+        if (cleanedWillChange) {
+          node.setAttribute(attr.name, cleanedWillChange);
+        } else {
+          node.removeAttribute(attr.name);
+          continue;
+        }
       }
 
       // Restrict href / xlink:href inside SVG to internal #id fragments only (for <mpath>, <use>, <textPath>, gradients)

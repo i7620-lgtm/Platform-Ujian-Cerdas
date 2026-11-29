@@ -41,6 +41,11 @@
     contain: layout paint;
   }
 
+  .exam-question-virtual-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 360px;
+  }
+
   /* --- Unified Table Styles for Editor, Viewers, Questions & Options --- */
   
   /* Table container wrapper */
@@ -411,9 +416,9 @@
     .wysiwyg-content img,
     .prose img,
     .option-content img,
-    .wysiwyg-content svg:not(.katex *):not(.lucide),
-    .prose svg:not(.katex *):not(.lucide),
-    .option-content svg:not(.katex *):not(.lucide) {
+    .wysiwyg-content svg:not(.katex *):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+    .prose svg:not(.katex *):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+    .option-content svg:not(.katex *):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
       max-width: 100% !important;
       width: auto !important;
       max-height: 240px !important;
@@ -466,12 +471,12 @@
 
   /* Ensure images, tables, and diagrams inside questions and options are compact and don't overflow */
   .option-content img,
-  .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape),
-  .option-content canvas,
+  .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .option-content canvas:not([data-scene3d-canvas="true"]):not([data-scene3d-viewer] *),
   .wysiwyg-content img,
-  .wysiwyg-content canvas,
+  .wysiwyg-content canvas:not([data-scene3d-canvas="true"]):not([data-scene3d-viewer] *),
   .prose img,
-  .prose canvas {
+  .prose canvas:not([data-scene3d-canvas="true"]):not([data-scene3d-viewer] *) {
     max-width: min(100%, 280px);
     width: auto;
     max-height: 220px;
@@ -486,9 +491,9 @@
   }
 
   /* High-precision AI SVGs in question stems: readable light card surface & generous detail scale */
-  .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
-  .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
-  .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide) {
+  .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
     max-width: min(100%, 480px);
     width: auto;
     max-height: 360px;
@@ -505,7 +510,7 @@
     transition: transform 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
   }
 
-  .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide) {
+  .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
     max-width: min(100%, 220px);
     max-height: 170px;
     background-color: #ffffff;
@@ -515,14 +520,14 @@
   .dark .option-content img,
   .dark .wysiwyg-content img,
   .dark .prose img,
-  .dark .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
-  .dark .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
-  .dark .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide),
-  .dark .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide) {
+  .dark .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .dark .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .dark .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .dark .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
     border-color: #334155;
   }
 
-  .dark .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide) {
+  .dark .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
     background-color: #ffffff;
     color: #0f172a;
   }
@@ -530,9 +535,9 @@
   .wysiwyg-content img:hover,
   .prose img:hover,
   .option-content img:hover,
-  .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):hover,
-  .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):hover,
-  .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):hover {
+  .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *):hover,
+  .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *):hover,
+  .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *):hover {
     transform: scale(1.015);
   }
 
@@ -656,55 +661,55 @@
   
   /* 1. For Options: Force text content to inherit color without overriding SVG strokes/fills. */
   .dark .option-content,
-  .dark .option-content :not(svg):not(svg *) {
+  .dark .option-content :not(svg):not(svg *):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
       color: inherit !important;
       background-color: transparent !important;
   }
 
-  /* 2. For General Content (Prose/Editor): Target text containers to strip black colors, but respect structure */
-  .dark .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre),
-  .dark .prose :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre) {
+  /* 2. For General Content (Prose/Editor): Target text containers to strip black colors, but respect structure & interactive 3D/Chart widgets */
+  .dark .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *),
+  .dark .prose :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
       color: inherit !important;
       background-color: transparent !important;
   }
 
   /* 3. Catch-all for explicit black styles that might be on other elements */
-  .dark .wysiwyg-content *[style*="color: black"], 
-  .dark .wysiwyg-content *[style*="color: rgb(0, 0, 0)"], 
-  .dark .wysiwyg-content *[style*="color: #000000"],
-  .dark .wysiwyg-content *[style*="color:rgb(0,0,0)"],
-  .dark .prose *[style*="color: black"], 
-  .dark .prose *[style*="color: rgb(0, 0, 0)"], 
-  .dark .prose *[style*="color: #000000"],
-  .dark .prose *[style*="color:rgb(0,0,0)"] {
+  .dark .wysiwyg-content *[style*="color: black"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *), 
+  .dark .wysiwyg-content *[style*="color: rgb(0, 0, 0)"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *), 
+  .dark .wysiwyg-content *[style*="color: #000000"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .dark .wysiwyg-content *[style*="color:rgb(0,0,0)"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .dark .prose *[style*="color: black"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *), 
+  .dark .prose *[style*="color: rgb(0, 0, 0)"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *), 
+  .dark .prose *[style*="color: #000000"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .dark .prose *[style*="color:rgb(0,0,0)"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
       color: inherit !important;
   }
 
   /* --- Aggressive Light Mode Text Visibility Fixes --- */
   /* Prevent dark mode artifacts (black background, white text) from breaking light mode */
   
-  /* 1. Force transparent background */
-  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(mark),
-  .prose :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(mark) {
+  /* 1. Force transparent background (kecuali mark, 3D viewer, dan ChartRenderer) */
+  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(mark):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *),
+  .prose :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(mark):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
       background-color: transparent !important;
   }
 
   /* 2. Reset white text to inherit (black/slate) */
-  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em)[style*="color: white"],
-  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em)[style*="color: #ffffff"],
-  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em)[style*="color: rgb(255, 255, 255)"],
-  .prose :is(span, p, div, font, b, i, u, strong, em)[style*="color: white"],
-  .prose :is(span, p, div, font, b, i, u, strong, em)[style*="color: #ffffff"],
-  .prose :is(span, p, div, font, b, i, u, strong, em)[style*="color: rgb(255, 255, 255)"] {
+  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em)[style*="color: white"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em)[style*="color: #ffffff"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em)[style*="color: rgb(255, 255, 255)"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .prose :is(span, p, div, font, b, i, u, strong, em)[style*="color: white"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .prose :is(span, p, div, font, b, i, u, strong, em)[style*="color: #ffffff"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .prose :is(span, p, div, font, b, i, u, strong, em)[style*="color: rgb(255, 255, 255)"]:not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
       color: inherit !important;
   }
 
   /* --- Text Normalization (Smarter Approach) --- */
   
   /* 1. Reset Font Size & Line Height for generic containers to inherit from parent */
-  .prose :is(p, div, li):not([class*="text-"]):not([class*="katex"]):not([class*="math"]):not(.aksara-bali):not([style*="Noto Sans Balinese"]), 
-  .wysiwyg-content :is(p, div, li):not([class*="text-"]):not([class*="katex"]):not([class*="math"]):not(.aksara-bali):not([style*="Noto Sans Balinese"]),
-  .option-content :is(p, div, li):not([class*="text-"]):not([class*="katex"]):not([class*="math"]):not(.aksara-bali):not([style*="Noto Sans Balinese"]) {
+  .prose :is(p, div, li):not([class*="text-"]):not([class*="katex"]):not([class*="math"]):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *), 
+  .wysiwyg-content :is(p, div, li):not([class*="text-"]):not([class*="katex"]):not([class*="math"]):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *),
+  .option-content :is(p, div, li):not([class*="text-"]):not([class*="katex"]):not([class*="math"]):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
       font-size: inherit !important;
       line-height: inherit !important;
       font-family: inherit !important;
@@ -712,9 +717,9 @@
 
   /* 2. Only reset spans/fonts that have NO class (likely copy-paste junk), never inside KaTeX/math-visual */
   /* This avoids hitting KaTeX internal layout spans */
-  .prose :is(span, font):not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]), 
-  .wysiwyg-content :is(span, font):not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]),
-  .option-content :is(span, font):not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]) {
+  .prose :is(span, font):not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *), 
+  .wysiwyg-content :is(span, font):not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .option-content :is(span, font):not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
       font-size: inherit !important;
       line-height: inherit !important;
       font-family: inherit !important;
@@ -722,24 +727,24 @@
   
   /* 3. Also reset elements with inline font-size styles, but ONLY if they are not math related */
   /* We use a specific selector to avoid breaking math */
-  .prose :is(span, font)[style*="font-size"]:not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]),
-  .wysiwyg-content :is(span, font)[style*="font-size"]:not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]),
-  .option-content :is(span, font)[style*="font-size"]:not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]) {
+  .prose :is(span, font)[style*="font-size"]:not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .wysiwyg-content :is(span, font)[style*="font-size"]:not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .option-content :is(span, font)[style*="font-size"]:not([class]):not(.katex *):not(.math-visual *):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
       font-size: inherit !important;
       line-height: inherit !important;
       font-family: inherit !important;
   }
 
   /* 4. Aggressive fallback for modern browsers: target ANY element with inline font-size, line-height, or font-family that is NOT inside a math block or aksara bali */
-  .prose *[style*="font-size"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]),
-  .prose *[style*="line-height"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]),
-  .prose *[style*="font-family"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(code):not(pre):not(.aksara-bali):not([style*="Noto Sans Balinese"]),
-  .wysiwyg-content *[style*="font-size"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]),
-  .wysiwyg-content *[style*="line-height"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]),
-  .wysiwyg-content *[style*="font-family"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(code):not(pre):not(.aksara-bali):not([style*="Noto Sans Balinese"]),
-  .option-content *[style*="font-size"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]),
-  .option-content *[style*="line-height"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]),
-  .option-content *[style*="font-family"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(code):not(pre):not(.aksara-bali):not([style*="Noto Sans Balinese"]) {
+  .prose *[style*="font-size"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .prose *[style*="line-height"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .prose *[style*="font-family"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(code):not(pre):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .wysiwyg-content *[style*="font-size"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .wysiwyg-content *[style*="line-height"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .wysiwyg-content *[style*="font-family"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(code):not(pre):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .option-content *[style*="font-size"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .option-content *[style*="line-height"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .option-content *[style*="font-family"]:not(.katex):not(.katex *):not(.math-visual):not(.math-visual *):not(sup):not(sub):not(code):not(pre):not(.aksara-bali):not([style*="Noto Sans Balinese"]):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
       font-size: inherit !important;
       line-height: inherit !important;
       font-family: inherit !important;
@@ -1015,7 +1020,7 @@
   margin-bottom: 0 !important;
 }
 
-.student-question-text p {
+.student-question-text p:not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
   margin-top: 0.5rem;
   margin-bottom: 0.5rem;
 }
@@ -1029,11 +1034,11 @@
 }
 
 .exam-content-scalable .student-question-text,
-.exam-content-scalable .student-question-text p,
-.exam-content-scalable .student-question-text li,
-.exam-content-scalable .student-question-text td,
-.exam-content-scalable .student-question-text th,
-.exam-content-scalable .student-question-text blockquote {
+.exam-content-scalable .student-question-text p:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+.exam-content-scalable .student-question-text li:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+.exam-content-scalable .student-question-text td:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+.exam-content-scalable .student-question-text th:not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+.exam-content-scalable .student-question-text blockquote:not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
   font-size: var(--exam-prose-size) !important;
   line-height: var(--exam-line-height) !important;
   overflow-wrap: break-word;

@@ -14,10 +14,12 @@ interface SafeHtmlStimulusProps {
   inline?: boolean;
 }
 
+const SMIL_IDLE_AUTO_PAUSE_MS = 25_000;
+
 /**
  * Merender konten HTML soal yang telah disanitasi dengan dukungan:
  * 1. Kontrol Putar/Jeda otomatis bila mengandung animasi SVG SMIL native terverifikasi
- *    (serta menghormati prefers-reduced-motion).
+ *    (serta menghormati prefers-reduced-motion dan jeda otomatis saat idle/di luar layar).
  * 2. Penampil interaktif 3D Three.js (atau blueprint statis saat cetak PDF) bila scene3d tersedia.
  */
 export const SafeHtmlStimulus: React.FC<SafeHtmlStimulusProps> = ({
@@ -40,12 +42,13 @@ export const SafeHtmlStimulus: React.FC<SafeHtmlStimulusProps> = ({
     }
     return false;
   });
+  const [autoIdlePaused, setAutoIdlePaused] = useState<boolean>(false);
   const [isOffscreen, setIsOffscreen] = useState<boolean>(false);
   const [isTabHidden, setIsTabHidden] = useState<boolean>(() =>
     typeof document !== "undefined" ? document.hidden : false,
   );
 
-  // Jeda otomatis animasi SVG SMIL saat di luar area layar (viewport)
+  // Jeda otomatis animasi SVG SMIL segera saat keluar dari viewport
   useEffect(() => {
     if (!hasSmil || typeof IntersectionObserver === "undefined") return;
     const el = containerRef.current;
@@ -57,7 +60,7 @@ export const SafeHtmlStimulus: React.FC<SafeHtmlStimulusProps> = ({
         if (!entry) return;
         setIsOffscreen(!entry.isIntersecting);
       },
-      { rootMargin: "60px 0px", threshold: 0.01 },
+      { rootMargin: "0px", threshold: 0.08 },
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -74,6 +77,16 @@ export const SafeHtmlStimulus: React.FC<SafeHtmlStimulusProps> = ({
   }, [hasSmil]);
 
   const effectivePaused = smilPaused || isOffscreen || isTabHidden;
+
+  // Jeda otomatis setelah 25 detik animasi SMIL berjalan agar cache raster SVG 2D tidak membengkak
+  useEffect(() => {
+    if (!hasSmil || effectivePaused) return;
+    const timer = setTimeout(() => {
+      setAutoIdlePaused(true);
+      setSmilPaused(true);
+    }, SMIL_IDLE_AUTO_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [hasSmil, effectivePaused, html]);
 
   useEffect(() => {
     if (!hasSmil || !containerRef.current) return;
@@ -125,7 +138,17 @@ export const SafeHtmlStimulus: React.FC<SafeHtmlStimulusProps> = ({
         <div className="print:hidden no-lightbox mt-1.5 flex justify-center">
           <button
             type="button"
-            onClick={() => setSmilPaused((p) => !p)}
+            onClick={() => {
+              setAutoIdlePaused(false);
+              setSmilPaused((p) => !p);
+            }}
+            title={
+              smilPaused && autoIdlePaused
+                ? "Animasi dijeda otomatis untuk hemat memori — klik untuk memutar ulang"
+                : smilPaused
+                  ? "Putar animasi diagram"
+                  : "Jeda animasi diagram"
+            }
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:border-indigo-300 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors shadow-2xs cursor-pointer"
           >
             {smilPaused ? (
