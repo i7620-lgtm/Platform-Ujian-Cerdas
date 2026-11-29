@@ -34,14 +34,21 @@ const ExamTimerPill: React.FC<ExamTimerPillProps> = React.memo(
 
     return (
       <div
+        role="timer"
+        aria-live="off"
+        aria-label={
+          secondsLeft === Infinity
+            ? "Tanpa batas waktu"
+            : `Sisa waktu ${formatTime(secondsLeft)}`
+        }
         className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border font-mono font-bold tracking-tight transition-colors shadow-sm ${
           secondsLeft !== Infinity && secondsLeft > 0 && secondsLeft < 300
             ? "bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-800"
             : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
         }`}
       >
-        <ClockIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-        <span className="text-xs sm:text-sm tabular-nums">
+        <ClockIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+        <span aria-hidden="true" className="text-xs sm:text-sm tabular-nums">
           {formatTime(secondsLeft)}
         </span>
       </div>
@@ -107,15 +114,29 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
       }`}
     >
       <div
+        role="progressbar"
+        aria-label="Progres pengerjaan ujian"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(progress)}
         className="absolute top-[env(safe-area-inset-top,0px)] left-0 h-[2px] bg-indigo-600 dark:bg-indigo-500 transition-all duration-300 ease-out z-10"
         style={{ width: `${progress}%` }}
       ></div>
       <div className="w-full max-w-full mx-auto px-3 sm:px-6 flex items-center justify-between">
-        <div
-          className="flex items-center gap-2 sm:gap-3 overflow-hidden cursor-pointer flex-1 min-w-0 mr-2"
+        <button
+          type="button"
           onClick={onToggleNav}
+          aria-expanded={isNavOpen}
+          aria-controls="exam-nav-drawer"
+          aria-label={
+            isNavOpen
+              ? `Tutup daftar nomor soal ${activeExam.config.subject}`
+              : `Buka daftar nomor soal ${activeExam.config.subject}, progres ${Math.round(progress)}%`
+          }
+          className="flex items-center gap-2 sm:gap-3 overflow-hidden cursor-pointer flex-1 min-w-0 min-h-[44px] mr-2 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
         >
           <div
+            aria-hidden="true"
             className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors shrink-0 ${isNavOpen ? "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300" : "bg-transparent text-slate-400 dark:text-slate-500"}`}
           >
             {isNavOpen ? (
@@ -132,13 +153,13 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
               {isNavOpen ? "Ketuk untuk tutup" : "Ketuk untuk navigasi"}
             </p>
           </div>
-        </div>
+        </button>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Compact Monitoring Badge - Visible ONLY when Nav is Closed */}
           {isMonitoring && !isNavOpen && (
             <div className="flex items-center gap-1.5 px-2 py-1.5 bg-indigo-50 dark:bg-indigo-900/30 border border-indigo-100 dark:border-indigo-800 rounded-lg mr-0.5">
-              <span className="inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
+              <span aria-hidden="true" className="inline-flex rounded-full h-2 w-2 bg-indigo-500"></span>
               <span className="hidden sm:inline text-[10px] font-black uppercase tracking-wide text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
                 {monitoringLabel}
               </span>
@@ -148,6 +169,7 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
           {/* Fitur Pilihan Ukuran Font Soal (A- untuk memperkecil, A untuk normal, A+ untuk memperbesar) */}
           <div
             id="exam-font-size-selector"
+            role="group"
             className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 shadow-xs"
             title={`Ukuran Tulisan: ${currentFontConfig.percentage}% (${currentFontConfig.label})`}
             aria-label="Pengatur ukuran tulisan soal"
@@ -158,6 +180,7 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
               type="button"
               onClick={onDecreaseFontSize}
               disabled={fontStep <= minFontStep}
+              aria-pressed={fontStep < 0}
               className={`h-8 min-w-[32px] px-1.5 sm:px-2 flex items-center justify-center rounded-md transition-all select-none ${
                 fontStep <= minFontStep
                   ? "text-slate-300 dark:text-slate-600 cursor-not-allowed opacity-40"
@@ -166,10 +189,10 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
                     : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-700/50 font-bold"
               }`}
               title={`Perkecil Ukuran Tulisan (A-) • Saat ini: ${currentFontConfig.percentage}%`}
-              aria-label="Perkecil ukuran font"
+              aria-label={`Perkecil ukuran tulisan, saat ini ${currentFontConfig.percentage} persen`}
             >
-              <span className="text-[11px] sm:text-xs font-bold leading-none">A</span>
-              <span className="text-[10px] sm:text-[11px] font-black leading-none -ml-0.5">−</span>
+              <span aria-hidden="true" className="text-[11px] sm:text-xs font-bold leading-none">A</span>
+              <span aria-hidden="true" className="text-[10px] sm:text-[11px] font-black leading-none -ml-0.5">−</span>
             </button>
 
             {/* Tombol Normal (A di tengah) */}
@@ -177,6 +200,7 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
               id="font-size-normal-btn"
               type="button"
               onClick={onResetFontSize}
+              aria-pressed={fontStep === 0}
               className={`h-8 min-w-[32px] px-2 sm:px-2.5 flex items-center justify-center rounded-md transition-all select-none ${
                 fontStep === 0
                   ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-400 shadow-xs font-black border border-slate-200/80 dark:border-slate-600"
@@ -187,9 +211,9 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
                   ? "Ukuran Tulisan Normal (100%)"
                   : `Kembalikan ke Ukuran Normal (100%) • Saat ini: ${currentFontConfig.percentage}%`
               }
-              aria-label="Kembalikan ukuran font normal"
+              aria-label={`Kembalikan ukuran tulisan normal 100 persen, saat ini ${currentFontConfig.percentage} persen`}
             >
-              <span className="text-xs sm:text-[13px] leading-none font-bold">A</span>
+              <span aria-hidden="true" className="text-xs sm:text-[13px] leading-none font-bold">A</span>
             </button>
 
             {/* Tombol Perbesar (A+) */}
@@ -198,6 +222,7 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
               type="button"
               onClick={onIncreaseFontSize}
               disabled={fontStep >= maxFontStep}
+              aria-pressed={fontStep > 0}
               className={`h-8 min-w-[32px] px-1.5 sm:px-2 flex items-center justify-center rounded-md transition-all select-none ${
                 fontStep >= maxFontStep
                   ? "text-slate-300 dark:text-slate-600 cursor-not-allowed opacity-40"
@@ -206,10 +231,10 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
                     : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-700/50 font-bold"
               }`}
               title={`Perbesar Ukuran Tulisan (A+) • Saat ini: ${currentFontConfig.percentage}%`}
-              aria-label="Perbesar ukuran font"
+              aria-label={`Perbesar ukuran tulisan, saat ini ${currentFontConfig.percentage} persen`}
             >
-              <span className="text-xs sm:text-[13px] font-bold leading-none">A</span>
-              <span className="text-[10px] sm:text-[11px] font-black leading-none -ml-0.5">+</span>
+              <span aria-hidden="true" className="text-xs sm:text-[13px] font-bold leading-none">A</span>
+              <span aria-hidden="true" className="text-[10px] sm:text-[11px] font-black leading-none -ml-0.5">+</span>
             </button>
           </div>
 
@@ -218,12 +243,13 @@ export const StudentExamHeader: React.FC<StudentExamHeaderProps> = React.memo(({
               type="button"
               onClick={toggleTheme}
               className="w-9 h-9 flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors shadow-sm border border-slate-200 dark:border-slate-700 cursor-pointer"
-              aria-label="Toggle Theme"
+              aria-label={isDarkMode ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
+              aria-pressed={Boolean(isDarkMode)}
             >
               {isDarkMode ? (
-                <SunIcon className="w-4 h-4" />
+                <SunIcon className="w-4 h-4" aria-hidden="true" />
               ) : (
-                <MoonIcon className="w-4 h-4" />
+                <MoonIcon className="w-4 h-4" aria-hidden="true" />
               )}
             </button>
           )}

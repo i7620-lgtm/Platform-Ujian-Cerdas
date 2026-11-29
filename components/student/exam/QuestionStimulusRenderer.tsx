@@ -1,7 +1,9 @@
 import React from "react";
-import type { ChartData } from "../../../types";
+import type { ChartData, Scene3DSpec } from "../../../types";
 import { AudioPlayer } from "../../AudioPlayer";
 import { ChartRenderer } from "../../ChartRenderer";
+import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
+import { Scene3DViewer } from "../../Scene3DViewer";
 
 export const renderQuestionTextWithChart = (
   html: string,
@@ -9,6 +11,9 @@ export const renderQuestionTextWithChart = (
   audioUrl: string | undefined,
   listeningScript: string | undefined,
   optimizeHtml: (h: string) => string,
+  maxMediaPlays?: number,
+  audioUsageKey?: string,
+  scene3d?: Scene3DSpec,
 ) => {
   let optimized = optimizeHtml(html);
   if (/\\?\[\s*ai_svg/i.test(optimized)) {
@@ -38,10 +43,11 @@ export const renderQuestionTextWithChart = (
 
   if (!chartData && !hasInlineAudioMarker) {
     return (
-      <div
+      <SafeHtmlStimulus
+        html={optimized}
+        scene3d={scene3d}
         className="question-content min-w-0"
-        dangerouslySetInnerHTML={{ __html: optimized }}
-      ></div>
+      />
     );
   }
 
@@ -72,10 +78,10 @@ export const renderQuestionTextWithChart = (
           <React.Fragment key={aIdx}>
             {chartParts.map((cPart, cIdx) => (
               <React.Fragment key={cIdx}>
-                <div
+                <SafeHtmlStimulus
+                  html={cPart}
                   className="question-content min-w-0"
-                  dangerouslySetInnerHTML={{ __html: cPart }}
-                ></div>
+                />
                 {cIdx < chartParts.length - 1 && (
                   <div className="my-6 w-full max-w-3xl mx-auto">
                     <ChartRenderer data={chartData} />
@@ -89,12 +95,15 @@ export const renderQuestionTextWithChart = (
                   src={audioUrl}
                   script={listeningScript}
                   isTeacher={false}
+                  maxPlays={maxMediaPlays}
+                  usageKey={audioUsageKey}
                 />
               </div>
             )}
           </React.Fragment>
         );
       })}
+      {scene3d && <Scene3DViewer scene={scene3d} />}
     </>
   );
 };

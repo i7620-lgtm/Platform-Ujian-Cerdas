@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import type { Exam } from "../../../types";
 import {
   ClockIcon,
@@ -49,6 +49,18 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
   scrollToQuestion,
   onRequestSubmit,
 }) => {
+  useEffect(() => {
+    if (!isNavOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCloseNav();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isNavOpen, onCloseNav]);
+
   return (
     <>
       {isNavOpen && (
@@ -62,7 +74,11 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
           />
 
           <div
+            id="exam-nav-drawer"
             ref={navMenuRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="exam-nav-drawer-title"
             data-math-ignore="true"
             className="fixed exam-drawer-safe inset-x-0 bottom-0 z-50 bg-white dark:bg-slate-900 flex flex-col shadow-2xl"
           >
@@ -70,12 +86,18 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
             <div className="shrink-0 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 px-4 sm:px-6 py-2.5 sm:py-3">
               <div className="flex items-center justify-between max-w-5xl mx-auto w-full">
                 <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                  <div
+                    aria-hidden="true"
+                    className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0"
+                  >
                     <ListBulletIcon className="w-4 h-4" />
                   </div>
-                  <span className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200">
+                  <h2
+                    id="exam-nav-drawer-title"
+                    className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200"
+                  >
                     Daftar Nomor Soal
-                  </span>
+                  </h2>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="flex items-center gap-1.5 px-2.5 py-1 bg-white dark:bg-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shadow-2xs">
@@ -87,11 +109,11 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
                   <button
                     type="button"
                     onClick={onCloseNav}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="min-w-[40px] min-h-[40px] p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer flex items-center justify-center"
                     title="Tutup laci soal"
-                    aria-label="Tutup laci soal"
+                    aria-label="Tutup daftar nomor soal"
                   >
-                    <ChevronUpIcon className="w-4 h-4 sm:w-5 sm:h-5" />
+                    <ChevronUpIcon className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -104,15 +126,25 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
             >
               <div className="w-full max-w-5xl mx-auto flex flex-col items-center justify-center gap-3 sm:gap-4 my-auto">
                 {/* Grid Tombol Nomor Soal */}
-                <div className="flex flex-wrap gap-1.5 sm:gap-2 justify-center w-full max-w-4xl mx-auto">
+                <div
+                  role="navigation"
+                  aria-label="Navigasi nomor soal"
+                  className="flex flex-wrap gap-1.5 sm:gap-2 justify-center w-full max-w-4xl mx-auto"
+                >
                   {scorableNumberedQuestions.map(({ id, num }) => {
                     const answered = !!answeredMap[id];
+                    const statusLabel = answered
+                      ? "sudah dijawab"
+                      : hasAttemptedSubmit
+                        ? "belum dijawab, perlu diperiksa"
+                        : "belum dijawab";
                     return (
                       <button
                         key={id}
                         type="button"
                         onClick={() => scrollToQuestion(id)}
-                        className={`w-10 h-10 rounded-lg border flex items-center justify-center text-xs font-bold transition-colors cursor-pointer shrink-0 select-none ${
+                        aria-label={`Soal nomor ${num}, ${statusLabel}`}
+                        className={`w-11 h-11 rounded-lg border flex items-center justify-center text-xs font-bold transition-colors cursor-pointer shrink-0 select-none ${
                           answered
                             ? "bg-indigo-600 border-indigo-600 text-white shadow-xs"
                             : hasAttemptedSubmit
@@ -121,7 +153,7 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
                         }`}
                         title={`Soal nomor ${num} (${answered ? "Sudah dijawab" : "Belum dijawab"})`}
                       >
-                        {num}
+                        <span aria-hidden="true">{num}</span>
                       </button>
                     );
                   })}
@@ -147,7 +179,7 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
                     >
                       {isMonitoring && (
                         <div className="p-2 sm:p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 flex items-center gap-2.5 shadow-2xs text-left">
-                          <span className="inline-flex rounded-full h-2.5 w-2.5 bg-indigo-500 shrink-0 ml-1"></span>
+                          <span aria-hidden="true" className="inline-flex rounded-full h-2.5 w-2.5 bg-indigo-500 shrink-0 ml-1"></span>
                           <div className="min-w-0">
                             <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300 block">
                               {monitoringLabel || "Sistem Pengawasan Aktif"}
@@ -163,7 +195,7 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
 
                       {activeExam.config?.isOlympiadMode && (
                         <div className="p-2 sm:p-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 flex items-center gap-2.5 shadow-2xs text-left">
-                          <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0 ml-1"></span>
+                          <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0 ml-1"></span>
                           <div className="min-w-0">
                             <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-200 block">
                               Mode Olimpiade
@@ -177,7 +209,7 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
 
                       {isSessionGracePeriodActive && (
                         <div className="p-2 sm:p-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 flex items-center gap-2.5 shadow-2xs text-left">
-                          <ClockIcon className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 ml-1" />
+                          <ClockIcon className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 ml-1" aria-hidden="true" />
                           <div className="min-w-0">
                             <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-200 block">
                               Lewat Waktu: {sessionEndTime || "Jadwal Berakhir"}
@@ -205,9 +237,9 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
                   type="button"
                   onClick={onRequestSubmit}
                   disabled={isSubmitting}
-                  className="w-full sm:w-auto px-6 py-2.5 sm:py-3 bg-slate-900 hover:bg-indigo-600 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white rounded-xl font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 shadow-md active:scale-95 disabled:opacity-70 cursor-pointer"
+                  className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 sm:py-3 bg-slate-900 hover:bg-indigo-600 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white rounded-xl font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 shadow-md active:scale-95 disabled:opacity-70 cursor-pointer"
                 >
-                  <CheckCircleIcon className="w-4 h-4" />
+                  <CheckCircleIcon className="w-4 h-4" aria-hidden="true" />
                   <span>{isSubmitting ? "Mengirim..." : "Selesai & Kumpulkan Ujian"}</span>
                 </button>
               </div>
@@ -226,11 +258,13 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
         <button
           type="button"
           onClick={onToggleNav}
-          className="group flex items-center gap-2 px-3.5 py-2 bg-white/95 dark:bg-slate-900/95 rounded-2xl shadow-xl hover:shadow-2xl border border-slate-200/90 dark:border-slate-800 ring-1 ring-slate-100 dark:ring-slate-800/60 hover:border-indigo-200 dark:hover:border-indigo-800 transition-colors duration-200 active:scale-95 cursor-pointer text-left"
+          aria-expanded={isNavOpen}
+          aria-controls="exam-nav-drawer"
+          className="group min-h-[44px] flex items-center gap-2 px-3.5 py-2 bg-white/95 dark:bg-slate-900/95 rounded-2xl shadow-xl hover:shadow-2xl border border-slate-200/90 dark:border-slate-800 ring-1 ring-slate-100 dark:ring-slate-800/60 hover:border-indigo-200 dark:hover:border-indigo-800 transition-colors duration-200 active:scale-95 cursor-pointer text-left"
           title="Ketuk untuk membuka daftar nomor soal"
-          aria-label="Buka atau tutup daftar nomor soal"
+          aria-label={`Buka daftar nomor soal, terjawab ${answeredCount} dari ${totalQuestions} soal`}
         >
-          <div className="flex items-baseline gap-1 font-black leading-tight tabular-nums select-none pl-0.5">
+          <div aria-hidden="true" className="flex items-baseline gap-1 font-black leading-tight tabular-nums select-none pl-0.5">
             <span className="text-sm sm:text-base font-black text-indigo-600 dark:text-indigo-400">
               {answeredCount}
             </span>
@@ -242,7 +276,10 @@ export const StudentExamNavDrawer: React.FC<StudentExamNavDrawerProps> = React.m
             </span>
           </div>
 
-          <div className="w-5 h-5 rounded-md text-slate-400 dark:text-slate-500 flex items-center justify-center group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+          <div
+            aria-hidden="true"
+            className="w-5 h-5 rounded-md text-slate-400 dark:text-slate-500 flex items-center justify-center group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors"
+          >
             {isNavOpen ? (
               <ChevronDownIcon className="w-4 h-4" />
             ) : (
