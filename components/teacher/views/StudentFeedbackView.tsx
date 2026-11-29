@@ -4,8 +4,8 @@ import {
   StarIcon,
   ArrowPathIcon,
   MagnifyingGlassIcon,
-  CheckCircleIcon,
 } from "../../Icons";
+import { MobileInfoModalButton } from "../../ui/MobileInfoModalButton";
 
 export interface AppFeedbackItem {
   id: number | string;
@@ -114,7 +114,7 @@ export const StudentFeedbackView: React.FC = () => {
     });
 
     return {
-      averageRating: Number((sumRating / total).toFixed(1)),
+      averageRating: Math.round(sumRating / total),
       satisfactionPct: Math.round((satisfiedCount / total) * 100),
       starCounts,
       tagCounts,
@@ -155,27 +155,38 @@ export const StudentFeedbackView: React.FC = () => {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header & Action Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-white tracking-tight flex items-center gap-2.5">
-            <span>Rekapan Penilaian & Kritik Saran Siswa</span>
-            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg sm:text-2xl font-black text-slate-800 dark:text-white tracking-tight">
+              Penilaian & Saran Siswa
+            </h2>
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 tabular-nums">
               {`${feedbacks.length} Masukan`}
             </span>
-          </h2>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          </div>
+          <p className="hidden sm:block text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             Hasil evaluasi pengalaman pengguna dan umpan balik langsung dari siswa setelah menyelesaikan ujian.
           </p>
         </div>
 
-        <button
-          onClick={fetchFeedbacks}
-          disabled={isLoading}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 shadow-sm transition-all disabled:opacity-50"
-        >
-          <ArrowPathIcon className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
-          <span>Segarkan Data</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <MobileInfoModalButton
+            title="Penilaian & Kritik Saran"
+            description="Hasil evaluasi pengalaman pengguna dan umpan balik langsung dari siswa setelah menyelesaikan ujian."
+          />
+          <button
+            type="button"
+            onClick={fetchFeedbacks}
+            disabled={isLoading}
+            aria-label="Segarkan Data"
+            title="Segarkan Data"
+            className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center gap-2 px-3 sm:px-4 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/60 shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+          >
+            <ArrowPathIcon className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
+            <span className="hidden sm:inline">Segarkan Data</span>
+          </button>
+        </div>
       </div>
 
       {/* Analytics Summary Cards */}
@@ -337,7 +348,80 @@ export const StudentFeedbackView: React.FC = () => {
 
       {/* Feedbacks Table / List */}
       <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto custom-scrollbar">
+        {/* Mobile Feedback Card List */}
+        <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-700">
+          {isLoading ? (
+            <div className="px-4 py-12 text-center text-slate-400 text-xs">
+              <ArrowPathIcon className="w-6 h-6 animate-spin mx-auto mb-2 text-indigo-500" />
+              Memuat data masukan siswa...
+            </div>
+          ) : filteredFeedbacks.length > 0 ? (
+            filteredFeedbacks.map((item) => {
+              const dateStr = item.created_at
+                ? new Date(item.created_at).toLocaleString("id-ID", {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "-";
+              return (
+                <div key={item.id} className="p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-800 dark:text-slate-200 text-sm truncate">
+                        {item.student_name}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {item.exam_code ? `Kode: ${item.exam_code} · ` : ""}
+                        {dateStr}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <StarIcon className="w-4 h-4 fill-amber-400 text-amber-400" />
+                      <span className="text-xs font-black text-slate-800 dark:text-slate-200 tabular-nums">
+                        {item.rating}/5
+                      </span>
+                    </div>
+                  </div>
+                  {Array.isArray(item.tags) && item.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {item.tags.map((t) => (
+                        <span
+                          key={t}
+                          className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-600"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {item.feedback ? (
+                    <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed break-words">
+                      "{item.feedback}"
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-slate-400 italic">
+                      Tidak ada saran tertulis
+                    </p>
+                  )}
+                </div>
+              );
+            })
+          ) : (
+            <div className="px-4 py-12 text-center text-slate-400">
+              <p className="font-bold text-sm">Tidak ada penilaian / kritik saran ditemukan.</p>
+              <p className="text-xs mt-1">
+                {searchQuery || starFilter !== "ALL" || selectedSchool !== "ALL"
+                  ? "Coba sesuaikan filter atau kata kunci pencarian."
+                  : "Masukan dari siswa akan otomatis tampil di sini setelah dikirim."}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto custom-scrollbar">
           <table className="w-full text-left min-w-[900px]">
             <thead className="bg-slate-50/50 dark:bg-slate-700/50">
               <tr>

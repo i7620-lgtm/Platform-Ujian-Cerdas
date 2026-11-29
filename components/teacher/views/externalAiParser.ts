@@ -1,5 +1,13 @@
 import type { Question, QuestionType } from "../../../types";
 import { sanitizeQuestionFormatting } from "../formattingCleaner";
+import {
+  getSafeAudioUrl,
+  getSafeVideoUrl,
+  isExternalRehostableImageUrl,
+  isWhitelistedImageUrl,
+} from "../../../utils/mediaWhitelist";
+import { repairAndSanitizeAiSvgInHtml } from "../../../utils/svgRepair";
+import { validateAndNormalizeScene3D } from "../../../utils/scene3dValidator";
 
 export interface ParseResult {
   success: boolean;
@@ -449,13 +457,26 @@ export const parseExternalAiOutput = (
       const rawSvg = item.svgContent || item.svg || item.diagramSvg || "";
       if (rawSvg && typeof rawSvg === "string" && !finalQuestionText.includes("<svg")) {
         const cleanedSvg = rawSvg.trim();
-        if (cleanedSvg.startsWith("<svg") || cleanedSvg.includes("</svg>")) {
+        if (cleanedSvg.includes("<svg") || cleanedSvg.includes("</svg>")) {
           finalQuestionText = `${finalQuestionText}\n\n<p style="text-align: center; margin: 12px auto; display: block;">${cleanedSvg}</p>\n\n`;
         }
       }
 
+      // Auto-repair unclosed SVG tags, pad clipped viewBoxes, and sanitize SMIL/SVG markup
+      finalQuestionText = repairAndSanitizeAiSvgInHtml(finalQuestionText);
+
       // Ensure all embedded SVG and image elements are isolated into centered block paragraphs
       finalQuestionText = isolateVisualElementsToCenterBlock(finalQuestionText);
+
+      // Declarative 3D Three.js scene validation (fail-closed)
+      const rawScene3d =
+        item.scene3d || item.scene_3d || item.visual3d || item.model3d;
+      const validatedScene3d = validateAndNormalizeScene3D(rawScene3d);
+      const inferredStimulusType = validatedScene3d
+        ? "scene_3d"
+        : finalQuestionText.includes("<svg")
+          ? "ai_svg"
+          : (item.visualStimulusType as Question["visualStimulusType"]) || undefined;
 
       // Strip redundant options or statements mistakenly included in questionText
       finalQuestionText = stripDuplicateOptionsFromQuestionText(finalQuestionText, opts);
@@ -545,7 +566,8 @@ export const parseExternalAiOutput = (
           rawAudioUrl = audioTagMatch[1];
         }
       }
-      const finalAudioUrl = typeof rawAudioUrl === "string" ? rawAudioUrl.trim() : "";
+      const rawAudioUrlClean = typeof rawAudioUrl === "string" ? rawAudioUrl.trim() : "";
+      const finalAudioUrl = getSafeAudioUrl(rawAudioUrlClean) || "";
       if (typeof finalQuestionText === "string" && (finalAudioUrl || finalListeningScript)) {
         if (/<audio[\s\S]*?<\/audio>|<audio[^>]*>/gi.test(finalQuestionText)) {
           finalQuestionText = finalQuestionText.replace(/<audio[\s\S]*?<\/audio>|<audio[^>]*>/gi, "\n\n[AUDIO_STIMULUS]\n\n").trim();
@@ -564,8 +586,9 @@ export const parseExternalAiOutput = (
           rawVideoUrl = videoTagMatch[1];
         }
       }
-      const finalVideoUrl = typeof rawVideoUrl === "string" ? rawVideoUrl.trim() : "";
-      if (finalVideoUrl && typeof finalQuestionText === "string") {
+      const rawVideoUrlClean = typeof rawVideoUrl === "string" ? rawVideoUrl.trim() : "";
+      const finalVideoUrl = getSafeVideoUrl(rawVideoUrlClean) || "";
+      if (rawVideoUrlClean && typeof finalQuestionText === "string") {
         finalQuestionText = finalQuestionText.replace(/<(?:video|iframe)[\s\S]*?<\/(?:video|iframe)>|<(?:video|iframe)[^>]*>/gi, "").trim();
       }
       // Extract dialog from questionText if AI accidentally placed it there, and purge it so students don't see it
@@ -574,7 +597,11 @@ export const parseExternalAiOutput = (
       const safeListeningScript = listeningPurge.listeningScript || finalListeningScript || undefined;
 
       const rawImgUrl = item.imageUrl || item.image_url || item.gambar || "";
-      const finalImageUrl = typeof rawImgUrl === "string" ? rawImgUrl.trim() : "";
+      const candidateImageUrl = typeof rawImgUrl === "string" ? rawImgUrl.trim() : "";
+      const finalImageUrl =
+        isWhitelistedImageUrl(candidateImageUrl) || isExternalRehostableImageUrl(candidateImageUrl)
+          ? candidateImageUrl
+          : "";
 
       return sanitizeQuestionFormatting({
         id: uniqueId,
@@ -588,6 +615,8 @@ export const parseExternalAiOutput = (
         audioUrl: finalAudioUrl || undefined,
         listeningScript: safeListeningScript,
         videoUrl: finalVideoUrl || undefined,
+        scene3d: validatedScene3d,
+        visualStimulusType: inferredStimulusType,
         categoryLabels: item.categoryLabels || ["Benar", "Salah"],
         category: item.category || item.elemen || item.topik || "",
         level: item.level || item.levelKognitif || "",
