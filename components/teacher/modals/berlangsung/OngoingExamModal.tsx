@@ -33,6 +33,7 @@ import { AddTimeModal } from "./AddTimeModal";
 import { PrintSoalModal } from "./PrintSoalModal";
 import { PrintKisiKisiModal } from "./PrintKisiKisiModal";
 import { useOngoingExamModal } from "./useOngoingExamModal";
+import { extractCleanClassLabel } from "../../../../utils/studentIdentity";
 
 interface OngoingExamModalProps {
   exam: Exam | null;
@@ -57,6 +58,7 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
     selectedClass,
     selectedSchool,
     statusFilter,
+    sortMode,
     searchQuery,
     currentPage,
     pageSize,
@@ -86,6 +88,7 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
     setSelectedClass,
     setSelectedSchool,
     setStatusFilter,
+    setSortMode,
     setSearchQuery,
     setCurrentPage,
     setIsAddTimeOpen,
@@ -115,6 +118,7 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
     completedCount,
     uniqueClassesInResults,
     uniqueSchoolsInResults,
+    getAbsentDisplayInfo,
   } = useOngoingExamModal({ exam, teacherProfile, onClose, onExamFinished, proctorToken, isPremium });
 
   // Mode Terang / Gelap State & Sinkronisasi
@@ -535,16 +539,33 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
                     </button>
                   )}
                 </div>
-                <div className="text-[11px] font-bold text-slate-400 dark:text-slate-500">
-                  {totalFilteredCount > 0 ? (
-                    <>
-                      Menampilkan {(currentPage - 1) * pageSize + 1}–
-                      {Math.min(currentPage * pageSize, totalFilteredCount)} dari{" "}
-                      {totalFilteredCount} siswa
-                    </>
-                  ) : (
-                    "0 siswa"
+                <div className="flex items-center gap-2 flex-wrap">
+                  {uniqueClassesInResults.length > 1 && selectedClass === "ALL" && (
+                    <select
+                      value={sortMode}
+                      onChange={(e) =>
+                        setSortMode(
+                          e.target.value as "CLASS_ABSENT" | "ABSENT_ONLY",
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300 outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer"
+                      title="Urutan Tampilan Daftar Siswa"
+                    >
+                      <option value="CLASS_ABSENT">Urut: Kelas &amp; Absen</option>
+                      <option value="ABSENT_ONLY">Urut: Absen (01–{totalScopedCount})</option>
+                    </select>
                   )}
+                  <div className="text-[11px] font-bold text-slate-400 dark:text-slate-500">
+                    {totalFilteredCount > 0 ? (
+                      <>
+                        Menampilkan {(currentPage - 1) * pageSize + 1}–
+                        {Math.min(currentPage * pageSize, totalFilteredCount)} dari{" "}
+                        {totalFilteredCount} siswa
+                      </>
+                    ) : (
+                      "0 siswa"
+                    )}
+                  </div>
                 </div>
               </div>
               <div
@@ -611,15 +632,9 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
                     ) : paginatedResults.length > 0 ? (
                       paginatedResults.map((r) => {
                         const isPlaceholder = !!r.isPlaceholder || !r.student.fullName;
-                        const cleanClass = r.student.class
-                          ? r.student.class.includes("-")
-                            ? r.student.class
-                                .split("-")
-                                .pop()
-                                ?.replace(/\(\d+\)$/, "")
-                                .trim() || r.student.class
-                            : r.student.class.replace(/\(\d+\)$/, "").trim()
-                          : "-";
+                        const cleanClass =
+                          extractCleanClassLabel(r.student.class, r.student.schoolName) || "-";
+                        const absentInfo = getAbsentDisplayInfo(r);
 
                         if (isPlaceholder) {
                           return (
@@ -629,15 +644,23 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
                             >
                               <td className="px-6 py-4 whitespace-nowrap">
                                 <div className="flex items-center gap-3">
-                                  <div className="w-8 h-8 rounded-full bg-slate-50 dark:bg-slate-800 border border-dashed border-slate-200 dark:border-slate-700 flex items-center justify-center font-bold text-slate-400 dark:text-slate-500 text-xs">
-                                    {r.student.absentNumber}
+                                  <div
+                                    title={absentInfo.isTruncated ? `Absen asli: ${r.student.absentNumber}` : undefined}
+                                    className="w-8 h-8 rounded-full bg-slate-50 dark:bg-slate-800 border border-dashed border-slate-200 dark:border-slate-700 flex items-center justify-center font-bold text-slate-400 dark:text-slate-500 text-xs shrink-0 tabular-nums"
+                                  >
+                                    {absentInfo.display}
                                   </div>
                                   <div>
                                     <div className={`text-xs font-semibold ${r.student.fullName ? "text-slate-600 dark:text-slate-300" : "text-slate-400 dark:text-slate-500 italic"}`}>
                                       {r.student.fullName || "- Belum Ada Data Siswa -"}
                                     </div>
-                                    <div className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold tracking-wider mt-0.5">
-                                      {r.student.schoolName || "-"}
+                                    <div className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold tracking-wider mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                      <span>{r.student.schoolName || "-"}</span>
+                                      {cleanClass !== "-" && (
+                                        <span className="sm:hidden text-indigo-500 dark:text-indigo-400">
+                                          • {cleanClass}
+                                        </span>
+                                      )}
                                     </div>
                                   </div>
                                 </div>
@@ -689,15 +712,23 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
                           >
                             <td className="px-6 py-4 whitespace-nowrap">
                               <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center font-bold text-slate-600 dark:text-slate-300 text-xs">
-                                  {r.student.absentNumber}
+                                <div
+                                  title={absentInfo.isTruncated ? `Absen asli: ${r.student.absentNumber}` : undefined}
+                                  className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center font-bold text-slate-600 dark:text-slate-300 text-xs shrink-0 tabular-nums"
+                                >
+                                  {absentInfo.display}
                                 </div>
                                 <div>
                                   <div className="text-sm font-bold text-slate-800 dark:text-white">
                                     {r.student.fullName}
                                   </div>
-                                  <div className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold tracking-wider mt-0.5">
-                                    {r.student.schoolName || "-"}
+                                  <div className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold tracking-wider mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                    <span>{r.student.schoolName || "-"}</span>
+                                    {cleanClass !== "-" && (
+                                      <span className="sm:hidden text-indigo-500 dark:text-indigo-400">
+                                        • {cleanClass}
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -753,7 +784,7 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
                                 const isOlympiad = !!displayExam?.config?.isOlympiadMode;
                                 const liveScore =
                                   typeof r.score === "number" && !isNaN(r.score)
-                                    ? r.score
+                                    ? Math.round(r.score) || 0
                                     : 0;
                                 return (
                                   <span className={`text-sm font-black font-mono px-2 py-1 rounded ${
