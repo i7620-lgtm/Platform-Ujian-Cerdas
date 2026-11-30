@@ -169,6 +169,7 @@ export const sanitizeSvgElementInDom = (
   const hasSmilInSvg =
     !options?.forPrint &&
     svgEl.querySelector("animate, animateTransform, animateMotion, set") !== null;
+  let staticFilterCount = 0;
 
   // Strip dangerous child tags & unsafe attributes
   const allNodes = Array.from(svgEl.querySelectorAll("*"));
@@ -185,6 +186,13 @@ export const sanitizeSvgElementInDom = (
     if (hasSmilInSvg && SMIL_HEAVY_FILTER_TAGS.has(tagLower)) {
       node.remove();
       continue;
+    }
+    if (!hasSmilInSvg && tagLower === "filter") {
+      staticFilterCount++;
+      if (staticFilterCount > 2) {
+        node.remove();
+        continue;
+      }
     }
 
     if (tagLower === "fegaussianblur") {
@@ -207,6 +215,18 @@ export const sanitizeSvgElementInDom = (
       if (hasSmilInSvg && nameLower === "filter") {
         node.removeAttribute(attr.name);
         continue;
+      }
+
+      if (nameLower === "style" && /will-change\s*:/i.test(val)) {
+        const cleanedWillChange = val
+          .replace(/will-change\s*:[^;]+;?/gi, "")
+          .trim();
+        if (cleanedWillChange) {
+          node.setAttribute(attr.name, cleanedWillChange);
+        } else {
+          node.removeAttribute(attr.name);
+          continue;
+        }
       }
 
       // Restrict href / xlink:href inside SVG to internal #id fragments only (for <mpath>, <use>, <textPath>, gradients)
@@ -263,6 +283,38 @@ export const sanitizeSvgElementInDom = (
   // Expand viewBox slightly if labels or vertices touch/exceed boundaries
   if (!svgEl.closest(".geometry-shape")) {
     expandViewBoxIfClipped(svgEl);
+  }
+
+  ensureSvgIntrinsicDimensions(svgEl);
+};
+
+/**
+ * Ensures standalone AI SVGs always carry numeric intrinsic width/height attributes derived
+ * from their viewBox when omitted or percentage-based so shrink-to-fit wrappers cannot collapse them to 0x0.
+ */
+export const ensureSvgIntrinsicDimensions = (svgEl: SVGSVGElement): void => {
+  if (
+    svgEl.closest(".geometry-shape, .katex, .math-visual") ||
+    svgEl.classList.contains("lucide")
+  ) {
+    return;
+  }
+
+  const vb = parseViewBox(svgEl.getAttribute("viewBox"));
+  if (!vb) return;
+  const [, , vw, vh] = vb;
+  if (!(vw > 0 && vh > 0)) return;
+
+  const rawW = (svgEl.getAttribute("width") || "").trim();
+  const rawH = (svgEl.getAttribute("height") || "").trim();
+  const hasFixedW = /^\d+(?:\.\d+)?(?:px)?$/i.test(rawW) && parseFloat(rawW) > 0;
+  const hasFixedH = /^\d+(?:\.\d+)?(?:px)?$/i.test(rawH) && parseFloat(rawH) > 0;
+
+  if (!hasFixedW) {
+    svgEl.setAttribute("width", String(Math.round(vw)));
+  }
+  if (!hasFixedH) {
+    svgEl.setAttribute("height", String(Math.round(vh)));
   }
 };
 

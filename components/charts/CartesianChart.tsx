@@ -1,5 +1,4 @@
-import React, { useRef } from "react";
-import { Maximize2 } from "lucide-react";
+import React, { useId, useRef } from "react";
 import { openVisualLightbox } from "../../utils/lightboxUtils";
 import { ChartData, ChartPoint } from "../../types";
 
@@ -20,6 +19,10 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
   isLightbox = false,
 }) => {
   const { datasets } = data;
+  const uid = useId().replace(/:/g, "");
+  const arrowXId = `cartesian-arrow-x-${uid}`;
+  const arrowYId = `cartesian-arrow-y-${uid}`;
+  const arrowLineId = `cartesian-arrow-line-${uid}`;
 
   const config = {
     xMin: -10,
@@ -122,7 +125,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
         >
         <defs>
           <marker
-            id="cartesian-arrow-x"
+            id={arrowXId}
             markerWidth="8"
             markerHeight="6"
             refX="7"
@@ -132,7 +135,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
             <polygon points="0 0, 8 3, 0 6" fill="#334155" className="dark:fill-slate-400" />
           </marker>
           <marker
-            id="cartesian-arrow-y"
+            id={arrowYId}
             markerWidth="8"
             markerHeight="6"
             refX="7"
@@ -142,7 +145,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
             <polygon points="0 0, 8 3, 0 6" fill="#334155" className="dark:fill-slate-400" />
           </marker>
           <marker
-            id="cartesian-arrow-line"
+            id={arrowLineId}
             markerWidth="8"
             markerHeight="6"
             refX="6"
@@ -192,7 +195,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
           stroke="#334155"
           className="dark:stroke-slate-300"
           strokeWidth="2"
-          markerEnd="url(#cartesian-arrow-x)"
+          markerEnd={`url(#${arrowXId})`}
         />
         <line
           x1={originX}
@@ -202,7 +205,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
           stroke="#334155"
           className="dark:stroke-slate-300"
           strokeWidth="2"
-          markerEnd="url(#cartesian-arrow-y)"
+          markerEnd={`url(#${arrowYId})`}
         />
 
         {/* Axis Labels (X & Y) */}
@@ -597,7 +600,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                   strokeDasharray={strokeDash}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  markerEnd={ds.showArrows ? "url(#cartesian-arrow-line)" : undefined}
+                  markerEnd={ds.showArrows ? `url(#${arrowLineId})` : undefined}
                 />
               )}
 

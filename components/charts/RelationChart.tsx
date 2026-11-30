@@ -1,8 +1,9 @@
-import React from "react";
+import React, { useId } from "react";
 import { ChartData } from "../../types";
 
 export const RelationChart: React.FC<{ data: ChartData }> = ({ data }) => {
   const { labels, datasets } = data;
+  const markerId = `arrowhead-${useId().replace(/:/g, "")}`;
   const domainName = labels[0] || "A";
   const codomainName = labels[1] || "B";
   const domainItems = (datasets[0]?.data || []) as (string | number)[];
@@ -35,7 +36,7 @@ export const RelationChart: React.FC<{ data: ChartData }> = ({ data }) => {
       >
         <defs>
           <marker
-            id="arrowhead"
+            id={markerId}
             markerWidth="10"
             markerHeight="7"
             refX="9"
@@ -118,7 +119,7 @@ export const RelationChart: React.FC<{ data: ChartData }> = ({ data }) => {
               y2={endY}
               stroke="#6366f1"
               strokeWidth="2"
-              markerEnd="url(#arrowhead)"
+              markerEnd={`url(#${markerId})`}
               opacity="0.6"
             />
           );

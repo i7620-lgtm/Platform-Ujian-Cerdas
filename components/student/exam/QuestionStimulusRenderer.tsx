@@ -16,9 +16,9 @@ export const renderQuestionTextWithChart = (
   scene3d?: Scene3DSpec,
 ) => {
   let optimized = optimizeHtml(html);
-  if (/\\?\[\s*ai_svg/i.test(optimized)) {
+  if (/\\?\[\s*(?:ai_svg|STIMULUS)/i.test(optimized)) {
     optimized = optimized.replace(
-      /(?:<p[^>]*>)?\s*\\?\[\s*ai_svg(?::\s*[^\]]*)?\s*\\?\]\s*(?:<\/p>)?/gi,
+      /(?:<p[^>]*>)?\s*\\?\[\s*(?:ai_svg|STIMULUS)(?::\s*[^\]]*)?\s*\\?\]\s*(?:<\/p>)?/gi,
       "",
     );
   }
@@ -56,6 +56,23 @@ export const renderQuestionTextWithChart = (
 
   const chartNode = doc.querySelector('[data-chart="true"]');
   const audioNode = doc.querySelector('[data-audio-marker="true"]');
+
+  if (!chartNode && !hasInlineAudioMarker) {
+    return (
+      <>
+        <SafeHtmlStimulus
+          html={optimized}
+          className="question-content min-w-0"
+        />
+        {chartData && (
+          <div className="my-6 w-full max-w-3xl mx-auto">
+            <ChartRenderer data={chartData} />
+          </div>
+        )}
+        {scene3d && <Scene3DViewer scene={scene3d} />}
+      </>
+    );
+  }
 
   if (audioNode) {
     audioNode.insertAdjacentText("beforebegin", "___AUDIO_MARKER___");
@@ -103,6 +120,11 @@ export const renderQuestionTextWithChart = (
           </React.Fragment>
         );
       })}
+      {!chartNode && chartData && (
+        <div className="my-6 w-full max-w-3xl mx-auto">
+          <ChartRenderer data={chartData} />
+        </div>
+      )}
       {scene3d && <Scene3DViewer scene={scene3d} />}
     </>
   );

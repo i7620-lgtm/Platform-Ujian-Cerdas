@@ -115,17 +115,31 @@ export const useExamAntiCheat = ({
 
     // Calculate dynamic deadline (respecting allowOvertime, personal timeLimit, daily session end, and global exam end)
     useEffect(() => {
-        const cfg = examConfigRef.current;
-        let calculatedDeadline: number;
-
         const mode = (examMode || 'UJIAN').trim().toUpperCase();
         const isPR = mode === 'PR';
+
+        // Jika aturan ujian masih terbuka dan belum menekan "Mulai Mengerjakan", tahan timer pada durasi penuh
+        if (isIntroOpen) {
+            const fullSec = isPR ? Infinity : (timeLimit || 0) * 60;
+            timeLeftRef.current = fullSec;
+            const timeoutId = setTimeout(() => {
+                setDeadline(0);
+            }, 0);
+            return () => clearTimeout(timeoutId);
+        }
+
+        const cfg = examConfigRef.current;
+        let calculatedDeadline: number;
 
         if (student.class === 'PREVIEW') {
             const timeLimitMs = isPR ? 0 : (timeLimit || 0) * 60 * 1000;
             calculatedDeadline = timeLimitMs > 0 ? Date.now() + timeLimitMs : Infinity;
         } else {
-            const storedStartTime = initialData?.answers?._startTime ? parseInt(initialData.answers._startTime) : null;
+            const storedStartTime = answersRef.current?.['_startTime']
+                ? parseInt(answersRef.current['_startTime'])
+                : initialData?.answers?._startTime
+                    ? parseInt(initialData.answers._startTime)
+                    : null;
             const actualStartTime = storedStartTime || initialData?.timestamp || Date.now();
             calculatedDeadline = computeStudentExamDeadline(cfg, student.class, actualStartTime);
         }
@@ -136,6 +150,7 @@ export const useExamAntiCheat = ({
 
         return () => clearTimeout(timeoutId);
     }, [
+        isIntroOpen,
         examMode,
         timeLimit,
         startDate,

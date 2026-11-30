@@ -26,6 +26,12 @@ import {
   isLowMemoryOrMobileDevice,
   webglContextCoordinator,
 } from "../utils/webglContextCoordinator";
+import {
+  computeAutoFramedCamera,
+  resolveLabelPositions,
+  type LabelLayoutInput,
+} from "../utils/scene3dLayout";
+import { useIsPrinting } from "../utils/viewportStore";
 
 interface Scene3DViewerProps {
   scene: Scene3DSpec;
@@ -41,7 +47,10 @@ interface AnimatedEntry {
   anim: NonNullable<Scene3DObjectSpec["animation"]>;
 }
 
-const TARGET_FRAME_INTERVAL_MS = 1000 / 30; // Kunci maksimal 30 FPS untuk hemat RAM & CPU/GPU
+const TARGET_FRAME_INTERVAL_MS = 1000 / 28; // Hemat RAM & CPU/GPU
+const SOFTWARE_GL_FRAME_INTERVAL_MS = 1000 / 15;
+const IDLE_AUTO_PAUSE_MS = 20_000;
+const DEFAULT_CAMERA_POS: [number, number, number] = [5.5, 4.2, 6.2];
 
 const detectSoftwareWebGL = (
   gl: WebGLRenderingContext | WebGL2RenderingContext | null,
@@ -172,9 +181,14 @@ const buildObjectFromSpec = (spec: Scene3DObjectSpec): THREE.Object3D | null => 
   };
 
   if (spec.type === "grid_floor") {
-    const size = d.width ?? 12;
-    const divisions = Math.max(4, Math.min(16, Math.round(size * 1.2)));
-    const grid = new THREE.GridHelper(size, divisions, 0x94a3b8, 0xe2e8f0);
+    const size = d.width ?? 10;
+    const divisions = Math.max(4, Math.min(14, Math.round(size * 1.1)));
+    const grid = new THREE.GridHelper(size, divisions, 0xcbd5e1, 0xe2e8f0);
+    const mats = Array.isArray(grid.material) ? grid.material : [grid.material];
+    mats.forEach((m) => {
+      m.transparent = true;
+      m.opacity = 0.45;
+    });
     applyTransform(grid);
     return grid;
   }
@@ -421,16 +435,28 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
   const outerWrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const labelElsRef = useRef<(HTMLDivElement | null)[]>([]);
+  const labelSizesRef = useRef<{ w: number; h: number }[]>([]);
+  const labelScratchRef = useRef<LabelLayoutInput[]>([]);
   const requestRenderRef = useRef<() => void>(() => {});
+  const defaultCameraPoseRef = useRef<{
+    pos: [number, number, number];
+    target: [number, number, number];
+  }>({
+    pos: DEFAULT_CAMERA_POS,
+    target: [0, 0, 0],
+  });
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transitionTargetRef = useRef<{
     pos: THREE.Vector3;
     target: THREE.Vector3;
     active: boolean;
   }>({
-    pos: new THREE.Vector3(5.5, 4.2, 6.2),
+    pos: new THREE.Vector3(...DEFAULT_CAMERA_POS),
     target: new THREE.Vector3(0, 0, 0),
     active: false,
   });
+
+  const isPrinting = useIsPrinting();
 
   const [isPaused, setIsPaused] = useState<boolean>(() => {
     if (typeof window !== "undefined" && window.matchMedia) {
@@ -438,6 +464,7 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
     }
     return false;
   });
+  const [autoIdlePaused, setAutoIdlePaused] = useState(false);
   const isPausedRef = useRef(isPaused);
 
   const [showLabels, setShowLabels] = useState(true);
@@ -466,6 +493,22 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
     setPrintSnapshot(undefined);
   }
 
+  useEffect(() => {
+    if (!isFullscreen || typeof window === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isFullscreen]);
+
   const hasMotion = useMemo(() => {
     if (!scene) return false;
     return (
@@ -484,24 +527,37 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
 
     const el = outerWrapperRef.current;
     let observer: IntersectionObserver | null = null;
+    let enterTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (el && typeof IntersectionObserver !== "undefined") {
       observer = new IntersectionObserver(
         (entries) => {
           const entry = entries[entries.length - 1];
           if (!entry) return;
+          if (enterTimer !== null) {
+            clearTimeout(enterTimer);
+            enterTimer = null;
+          }
+          if (!entry.isIntersecting) {
+            webglContextCoordinator.updateCandidate(viewerId, {
+              inViewport: false,
+              centerDistance: Number.POSITIVE_INFINITY,
+            });
+            return;
+          }
           const rect = entry.boundingClientRect;
           const centerDist = Math.abs(
             rect.top + rect.height / 2 - window.innerHeight / 2,
           );
-          webglContextCoordinator.updateCandidate(viewerId, {
-            inViewport: entry.isIntersecting,
-            centerDistance: entry.isIntersecting
-              ? centerDist
-              : Number.POSITIVE_INFINITY,
-          });
+          enterTimer = setTimeout(() => {
+            enterTimer = null;
+            webglContextCoordinator.updateCandidate(viewerId, {
+              inViewport: true,
+              centerDistance: centerDist,
+            });
+          }, 150);
         },
-        { rootMargin: "80px 0px", threshold: [0, 0.05, 0.25] },
+        { rootMargin: "24px 0px", threshold: [0, 0.08, 0.25] },
       );
       observer.observe(el);
     } else {
@@ -512,6 +568,9 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
     }
 
     return () => {
+      if (enterTimer !== null) {
+        clearTimeout(enterTimer);
+      }
       observer?.disconnect();
       unregister();
     };
@@ -542,7 +601,9 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
       renderer = new THREE.WebGLRenderer({
         antialias: !lowMem,
         alpha: false,
-        powerPreference: lowMem ? "low-power" : "high-performance",
+        stencil: false,
+        depth: true,
+        powerPreference: lowMem ? "low-power" : "default",
         preserveDrawingBuffer: false,
       });
     } catch {
@@ -552,6 +613,10 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
 
     const gl = renderer.getContext();
     const isSoftwareGl = detectSoftwareWebGL(gl);
+    const frameIntervalMs =
+      isSoftwareGl || lowMem
+        ? SOFTWARE_GL_FRAME_INTERVAL_MS
+        : TARGET_FRAME_INTERVAL_MS;
 
     renderer.setPixelRatio(
       isSoftwareGl || lowMem ? 1 : Math.min(window.devicePixelRatio || 1, 1.25),
@@ -562,17 +627,19 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
     renderer.shadowMap.enabled = false;
 
     const width = Math.max(220, container.clientWidth || 440);
-    const height = Math.max(160, container.clientHeight || 260);
+    const height = Math.max(180, container.clientHeight || 280);
     renderer.setSize(width, height, false);
 
     while (container.firstChild) {
       container.removeChild(container.firstChild);
     }
-    container.appendChild(renderer.domElement);
+    renderer.domElement.setAttribute("data-scene3d-canvas", "true");
+    renderer.domElement.className = "block w-full h-full outline-none";
     renderer.domElement.style.display = "block";
     renderer.domElement.style.width = "100%";
     renderer.domElement.style.height = "100%";
     renderer.domElement.style.outline = "none";
+    container.appendChild(renderer.domElement);
 
     const threeScene = new THREE.Scene();
     const bgHex =
@@ -586,47 +653,40 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
     // Pencahayaan ringan hemat shader (tanpa PMREM cubemap dan tanpa shadowMap)
     const ambientLight = new THREE.AmbientLight(
       0xffffff,
-      scene.background === "space_dark" ? 0.42 : 0.58,
+      scene.background === "space_dark" ? 0.48 : 0.64,
     );
     threeScene.add(ambientLight);
 
     const hemiLight = new THREE.HemisphereLight(
       scene.background === "space_dark" ? 0x93c5fd : 0xffffff,
       scene.background === "space_dark" ? 0x1e293b : 0xcbd5e1,
-      scene.environment === "solar_space" ? 0.48 : 0.65,
+      scene.environment === "solar_space" ? 0.52 : 0.72,
     );
     threeScene.add(hemiLight);
 
     const keyLight = new THREE.DirectionalLight(
       scene.environment === "solar_space" ? 0xfff3d6 : 0xffffff,
-      scene.environment === "solar_space" ? 1.55 : 1.15,
+      scene.environment === "solar_space" ? 1.55 : 1.2,
     );
     keyLight.position.set(6, 10, 7);
     threeScene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xc7d2fe, 0.45);
+    const rimLight = new THREE.DirectionalLight(0xc7d2fe, 0.5);
     rimLight.position.set(-7, 5, -6);
     threeScene.add(rimLight);
 
-    // Grid lantai ringan tanpa bayangan real-time
-    const hasCustomGrid = scene.objects.some((o) => o.type === "grid_floor");
-    if (
-      scene.background !== "space_dark" &&
-      !hasCustomGrid &&
-      scene.subjectContext !== "astronomy"
-    ) {
-      const helper = new THREE.GridHelper(10, 10, 0xcbd5e1, 0xe2e8f0);
-      helper.position.y = -1.6;
-      threeScene.add(helper);
-    }
-
-    // Bangun objek 3D
+    // Bangun objek 3D ke grup subjek & grup bantu terpisah agar auto-framing presisi
     const animatedEntries: AnimatedEntry[] = [];
-    const contentGroup = new THREE.Group();
+    const subjectGroup = new THREE.Group();
+    const helperGroup = new THREE.Group();
     scene.objects.forEach((spec) => {
       const obj = buildObjectFromSpec(spec);
       if (!obj) return;
-      contentGroup.add(obj);
+      if (spec.type === "grid_floor" || spec.type === "axis_helper") {
+        helperGroup.add(obj);
+      } else {
+        subjectGroup.add(obj);
+      }
       if (spec.animation && spec.animation.type !== "none") {
         animatedEntries.push({
           object3d: obj,
@@ -636,33 +696,116 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
         });
       }
     });
-    threeScene.add(contentGroup);
+    threeScene.add(subjectGroup);
+    threeScene.add(helperGroup);
 
-    const initPos = scene.camera?.position || [5.5, 4.2, 6.2];
+    const boundsBox = new THREE.Box3();
+    if (subjectGroup.children.length > 0) {
+      boundsBox.setFromObject(subjectGroup);
+    } else {
+      boundsBox.setFromObject(helperGroup);
+    }
+
+    const initPos = scene.camera?.position || DEFAULT_CAMERA_POS;
     const initTarget = scene.camera?.target || [0, 0, 0];
+    const framed = computeAutoFramedCamera(
+      boundsBox.min,
+      boundsBox.max,
+      initPos,
+      initTarget,
+      42,
+      width / height,
+    );
+
+    defaultCameraPoseRef.current = {
+      pos: framed.position,
+      target: framed.target,
+    };
+
+    // Grid lantai halus proporsional tepat di bawah model (tanpa garis abu-abu mencolok)
+    const hasCustomGrid = scene.objects.some((o) => o.type === "grid_floor");
+    if (
+      scene.background !== "space_dark" &&
+      !hasCustomGrid &&
+      scene.subjectContext !== "astronomy"
+    ) {
+      const gridDivs = Math.max(6, Math.min(12, Math.round(framed.gridSize)));
+      const helper = new THREE.GridHelper(
+        framed.gridSize,
+        gridDivs,
+        0xcbd5e1,
+        0xe2e8f0,
+      );
+      const gridMats = Array.isArray(helper.material)
+        ? helper.material
+        : [helper.material];
+      gridMats.forEach((m) => {
+        m.transparent = true;
+        m.opacity = 0.4;
+      });
+      helper.position.set(framed.target[0], framed.gridY, framed.target[2]);
+      helperGroup.add(helper);
+    }
+
+    const subjectSize = new THREE.Vector3();
+    boundsBox.getSize(subjectSize);
+    const subjectRadius = Math.max(0.5, subjectSize.length() * 0.5);
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-    camera.position.set(initPos[0], initPos[1], initPos[2]);
+    camera.position.set(
+      framed.position[0],
+      framed.position[1],
+      framed.position[2],
+    );
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(initTarget[0], initTarget[1], initTarget[2]);
+    controls.target.set(
+      framed.target[0],
+      framed.target[1],
+      framed.target[2],
+    );
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.08;
-    controls.minDistance = scene.camera?.minDistance ?? 2.2;
-    controls.maxDistance = scene.camera?.maxDistance ?? 24;
+    controls.minDistance = Math.max(
+      0.8,
+      Math.min(scene.camera?.minDistance ?? 2.2, subjectRadius * 0.8),
+    );
+    controls.maxDistance = Math.max(
+      scene.camera?.maxDistance ?? 24,
+      subjectRadius * 6,
+    );
     controls.autoRotate = Boolean(scene.autoRotate) && !isPausedRef.current;
-    controls.autoRotateSpeed = 1.2;
+    controls.autoRotateSpeed = 1.1;
     controls.update();
 
     const tempVec = new THREE.Vector3();
+    const labelScratch = labelScratchRef.current;
     let currentViewW = width;
     let currentViewH = height;
 
-    // Update posisi pin label langsung pada DOM tanpa memicu re-render React
+    const measureLabelSizes = () => {
+      const labels = scene.labels;
+      if (!labels || labels.length === 0) return;
+      for (let i = 0; i < labels.length; i++) {
+        const el = labelElsRef.current[i];
+        labelSizesRef.current[i] = el
+          ? {
+              w: Math.max(28, el.offsetWidth || 84),
+              h: Math.max(20, el.offsetHeight || 24),
+            }
+          : { w: 84, h: 24 };
+      }
+    };
+    measureLabelSizes();
+
+    // Update posisi pin label langsung pada DOM + anti-tumpang-tindih tanpa memicu re-render React
     const syncLabelsDirect = () => {
       const labels = scene.labels;
       if (!labels || labels.length === 0) return;
       const visibleEnabled = showLabelsRef.current;
+      const scratch = labelScratch;
+      scratch.length = 0;
+
       for (let i = 0; i < labels.length; i++) {
         const el = labelElsRef.current[i];
         if (!el) continue;
@@ -680,9 +823,27 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
         }
         const sx = (tempVec.x * 0.5 + 0.5) * currentViewW;
         const sy = (-tempVec.y * 0.5 + 0.5) * currentViewH;
-        const clampedX = Math.max(28, Math.min(currentViewW - 28, sx));
-        const clampedY = Math.max(20, Math.min(currentViewH - 54, sy));
-        el.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        const dims = labelSizesRef.current[i] || { w: 84, h: 24 };
+        scratch.push({
+          index: i,
+          sx,
+          sy,
+          width: dims.w,
+          height: dims.h,
+        });
+      }
+
+      if (scratch.length === 0) return;
+      const resolved = resolveLabelPositions(
+        scratch,
+        currentViewW,
+        currentViewH,
+      );
+      for (let k = 0; k < resolved.length; k++) {
+        const item = resolved[k];
+        const el = labelElsRef.current[item.index];
+        if (!el) continue;
+        el.style.transform = `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -50%)`;
         el.style.opacity = "1";
       }
     };
@@ -741,6 +902,20 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
       }
     };
 
+    const resetIdleAutoPause = () => {
+      if (idleTimerRef.current !== null) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      if (!hasMotion || isPausedRef.current || isDisposing) return;
+      idleTimerRef.current = setTimeout(() => {
+        idleTimerRef.current = null;
+        if (isDisposing || isPausedRef.current) return;
+        setAutoIdlePaused(true);
+        setIsPaused(true);
+      }, IDLE_AUTO_PAUSE_MS);
+    };
+
     let rafId = 0;
     let lastFrameTimestamp = 0;
     let elapsedTotal = 0;
@@ -752,8 +927,8 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
       const playingMotion = hasMotion && !isPausedRef.current && !document.hidden;
       const activelyTransitioning = transitionTargetRef.current.active;
 
-      // Kunci maksimal 30 FPS saat animasi berjalan
-      if (lastFrameTimestamp > 0 && now - lastFrameTimestamp < TARGET_FRAME_INTERVAL_MS) {
+      // Kunci maksimal 28 FPS (15 FPS di software GL/mobile) saat animasi berjalan
+      if (lastFrameTimestamp > 0 && now - lastFrameTimestamp < frameIntervalMs) {
         if (playingMotion || activelyTransitioning) {
           rafId = requestAnimationFrame(runLoopStep);
         }
@@ -790,6 +965,7 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
 
     const onControlStart = () => {
       transitionTargetRef.current.active = false;
+      resetIdleAutoPause();
       requestRender();
     };
     const onControlChange = () => {
@@ -801,7 +977,11 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
     const onVisibilityChange = () => {
       if (!document.hidden) {
         lastFrameTimestamp = 0;
+        resetIdleAutoPause();
         requestRender();
+      } else if (idleTimerRef.current !== null) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -854,6 +1034,7 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h, false);
+        measureLabelSizes();
         renderer.render(threeScene, camera);
         syncLabelsDirect();
       });
@@ -864,12 +1045,17 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
     renderer.render(threeScene, camera);
     syncLabelsDirect();
     if (hasMotion && !isPausedRef.current) {
+      resetIdleAutoPause();
       requestRender();
     }
 
     return () => {
       isDisposing = true;
       requestRenderRef.current = () => {};
+      if (idleTimerRef.current !== null) {
+        clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
       if (rafId) cancelAnimationFrame(rafId);
       if (resizeRafId) cancelAnimationFrame(resizeRafId);
       resizeObserver.disconnect();
@@ -886,7 +1072,11 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
         handleContextRestored,
       );
       controls.dispose();
+      animatedEntries.length = 0;
+      labelScratch.length = 0;
       disposeObject3D(threeScene);
+      threeScene.clear();
+      renderer.renderLists?.dispose();
       renderer.dispose();
       try {
         gl?.getExtension("WEBGL_lose_context")?.loseContext();
@@ -928,9 +1118,17 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
   };
 
   const resetCamera = () => {
-    const pos = scene.camera?.position || [5.5, 4.2, 6.2];
-    const tgt = scene.camera?.target || [0, 0, 0];
-    applyCameraPreset({ label: "Reset", position: pos, target: tgt });
+    const pose = defaultCameraPoseRef.current;
+    applyCameraPreset({
+      label: "Reset",
+      position: pose.pos,
+      target: pose.target,
+    });
+  };
+
+  const handleTogglePlay = () => {
+    setAutoIdlePaused(false);
+    setIsPaused((prev) => !prev);
   };
 
   const showLiveCanvas = isSlotGranted && !webglError;
@@ -939,17 +1137,19 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
     <div
       data-scene3d-viewer="true"
       className={`no-lightbox relative rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-50 dark:bg-slate-900 select-none ${
-        isFullscreen ? "w-full h-full flex flex-col" : `my-3 ${className}`
+        isFullscreen ? "w-full h-full flex flex-col shadow-2xl" : `my-3 ${className}`
       }`}
     >
-      {/* Fallback cetak PDF tersembunyi di layar, muncul otomatis saat Ctrl+P */}
-      <div className="hidden print:block">
-        <StaticScene3DPrintCard scene={scene} snapshotDataUrl={printSnapshot} />
-      </div>
+      {/* Fallback cetak PDF hanya dirender saat mencetak agar tidak menggandakan SVG DOM di RAM */}
+      {isPrinting && (
+        <div className="hidden print:block">
+          <StaticScene3DPrintCard scene={scene} snapshotDataUrl={printSnapshot} />
+        </div>
+      )}
 
       {/* Panggung Interaktif Layar */}
-      <div className="print:hidden relative flex-1 flex flex-col">
-        <div className="flex items-center justify-between gap-2 px-3 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+      <div className="print:hidden relative flex-1 flex flex-col min-h-0">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <Box className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
             <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
@@ -963,12 +1163,12 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
             <button
               type="button"
               onClick={() => setIsFullscreen((v) => !v)}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
               aria-label={
                 isFullscreen ? "Keluar layar penuh 3D" : "Perbesar tampilan 3D"
               }
               title={
-                isFullscreen ? "Keluar layar penuh" : "Perbesar tampilan 3D"
+                isFullscreen ? "Keluar layar penuh (Esc)" : "Perbesar tampilan 3D"
               }
             >
               {isFullscreen ? (
@@ -982,12 +1182,12 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
 
         {/* Kontainer Kanvas WebGL / Blueprint Ringan saat di luar layar */}
         <div
-          className={`relative w-full ${
+          className={`relative w-full bg-slate-50 dark:bg-slate-950 ${
             isFullscreen
-              ? "flex-1 min-h-[360px]"
+              ? "flex-1 min-h-[340px]"
               : compact
-                ? "h-[230px] sm:h-[260px]"
-                : "h-[280px] sm:h-[340px]"
+                ? "h-[240px] sm:h-[280px]"
+                : "h-[300px] sm:h-[360px]"
           }`}
         >
           {/* Kontainer host kanvas WebGL tetap terpasang stabil agar tidak bentrok dengan DOM React */}
@@ -1011,7 +1211,7 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
                   ref={(el) => {
                     labelElsRef.current[idx] = el;
                   }}
-                  className="pointer-events-none absolute top-0 left-0 px-2 py-0.5 rounded-md bg-white/95 text-slate-900 border border-slate-300 shadow-xs text-[11px] font-bold whitespace-nowrap tabular-nums"
+                  className="pointer-events-none absolute top-0 left-0 px-2 py-0.5 rounded-md bg-white/95 dark:bg-slate-900/95 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 shadow-xs text-[11px] font-bold whitespace-nowrap tabular-nums"
                   style={{
                     opacity: 0,
                     transform: "translate3d(-9999px, -9999px, 0)",
@@ -1028,7 +1228,7 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
           {!showLiveCanvas && (
             <div
               key="static-blueprint-fallback"
-              className="absolute inset-0 w-full h-full flex flex-col items-center justify-center p-2 bg-white overflow-hidden"
+              className="absolute inset-0 w-full h-full flex flex-col items-center justify-center p-2 bg-white dark:bg-slate-900 overflow-hidden"
             >
               <StaticScene3DPrintCard
                 scene={scene}
@@ -1039,7 +1239,7 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
         </div>
 
         {/* Kontrol Kamera Bawah */}
-        <div className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-3 py-1.5">
+        <div className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-3 py-1.5 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -1058,8 +1258,15 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
               {hasMotion && (
                 <button
                   type="button"
-                  onClick={() => setIsPaused((p) => !p)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  onClick={handleTogglePlay}
+                  title={
+                    isPaused && autoIdlePaused
+                      ? "Animasi dijeda otomatis untuk menghemat memori — klik Putar untuk melanjutkan"
+                      : isPaused
+                        ? "Putar animasi 3D"
+                        : "Jeda animasi 3D"
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                 >
                   {isPaused ? (
                     <Play className="w-3 h-3" />
@@ -1076,7 +1283,7 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
                   className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
                     showLabels
                       ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
-                      : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
                   }`}
                 >
                   <Tag className="w-3 h-3" />
@@ -1086,7 +1293,7 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
               <button
                 type="button"
                 onClick={resetCamera}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 cursor-pointer"
                 title="Kembalikan posisi kamera awal"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -1122,7 +1329,12 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
   );
 
   return (
-    <div ref={outerWrapperRef} translate="no" className="notranslate w-full">
+    <div
+      ref={outerWrapperRef}
+      translate="no"
+      data-scene3d-viewer="true"
+      className="notranslate w-full"
+    >
       {isFullscreen && (
         <div
           key="fullscreen-placeholder"
@@ -1132,9 +1344,19 @@ export const Scene3DViewer: React.FC<Scene3DViewerProps> = ({
         </div>
       )}
       <div
+        data-scene3d-viewer="true"
+        onClick={
+          isFullscreen
+            ? (e) => {
+                if (e.target === e.currentTarget) {
+                  setIsFullscreen(false);
+                }
+              }
+            : undefined
+        }
         className={
           isFullscreen
-            ? "fixed inset-0 z-50 bg-slate-950/75 p-3 sm:p-6 flex items-center justify-center"
+            ? "fixed inset-0 z-[200] bg-slate-950/90 p-3 sm:p-6 flex items-center justify-center"
             : "w-full"
         }
         role={isFullscreen ? "dialog" : undefined}

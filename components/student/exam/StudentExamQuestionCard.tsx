@@ -105,7 +105,9 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
     <article
       id={q.id}
       aria-labelledby={`q-heading-${q.id}`}
-      className={`scroll-mt-20 sm:scroll-mt-28 ${isMissing ? "ring-2 ring-rose-400 rounded-2xl sm:rounded-[1.5rem]" : ""}`}
+      className={`scroll-mt-20 sm:scroll-mt-28 ${
+        !q.scene3d ? "exam-question-virtual-card" : ""
+      } ${isMissing ? "ring-2 ring-rose-400 rounded-2xl sm:rounded-[1.5rem]" : ""}`}
     >
       <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-[1.5rem] border border-slate-100 dark:border-slate-800 shadow-sm px-3.5 py-4 sm:p-8">
         <div className="flex flex-col sm:flex-row gap-3 sm:gap-5 items-stretch sm:items-start">

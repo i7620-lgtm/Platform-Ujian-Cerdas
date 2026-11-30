@@ -20,6 +20,7 @@ import {
   LabelList,
 } from "recharts";
 import { ChartData } from "../types";
+import { useIsMobileViewport } from "../utils/viewportStore";
 
 interface ChartRendererProps {
   data: ChartData;
@@ -80,17 +81,7 @@ const BAR_CHART_MARGIN = { top: 30, right: 25, left: -10, bottom: 5 };
 
 export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox = false }) => {
   const { type, title, labels, datasets } = data;
-
-  const [isMobile, setIsMobile] = React.useState(false);
-
-  React.useEffect(() => {
-    const checkMobile = () => {
-      setIsMobile(window.innerWidth < 640);
-    };
-    checkMobile(); // Check initial size
-    window.addEventListener("resize", checkMobile);
-    return () => window.removeEventListener("resize", checkMobile);
-  }, []);
+  const isMobile = useIsMobileViewport();
 
   const legendItems = React.useMemo(() => {
     if (type === "venn" || type === "relation") {
@@ -212,6 +203,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox =
             height="100%"
             minWidth={100}
             minHeight={isLightbox ? 280 : 220}
+            debounce={120}
           >
             <BarChart
               data={chartData}
@@ -283,6 +275,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox =
             height="100%"
             minWidth={100}
             minHeight={isLightbox ? 280 : 220}
+            debounce={120}
           >
             <LineChart data={chartData} margin={BAR_CHART_MARGIN}>
               <CartesianGrid
@@ -358,6 +351,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox =
             height="100%"
             minWidth={100}
             minHeight={isLightbox ? 280 : 220}
+            debounce={120}
           >
             <PieChart margin={pieChartMargin}>
               <Pie
