@@ -18,6 +18,10 @@ import {
   normalizeClassToken,
   normalizeTextToken,
 } from "../../../../utils/studentIdentity";
+import {
+  analyzeExamSubmissionDrainState,
+  type ExamSubmissionDrainState,
+} from "../../../../utils/syncQueueUtils";
 
 interface UseFinishedExamModalProps {
   exam: Exam;
@@ -32,12 +36,14 @@ export const useFinishedExamModal = ({
   const [displayExam, setDisplayExam] = useState<Exam | null>(null);
   const [results, setResults] = useState<Result[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isSilentRefreshing, setIsSilentRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<"ANALYSIS" | "STUDENTS">(
     "ANALYSIS",
   );
   const [selectedClass, setSelectedClass] = useState("ALL");
   const [expandedStudent, setExpandedStudent] = useState<string | null>(null);
   const [gradingStates, setGradingStates] = useState<Record<string, "CORRECT" | "WRONG">>({});
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const resultsRef = useRef<Result[]>(results);
   resultsRef.current = results;
@@ -92,10 +98,15 @@ export const useFinishedExamModal = ({
   const activeDisplayExamCodeRef = useRef<string>(exam?.code || "");
   activeDisplayExamCodeRef.current = activeDisplayExam?.code || "";
 
-  const fetchData = useCallback(async (examCodeOverride?: string) => {
+  const fetchData = useCallback(async (examCodeOverride?: string, options?: { silent?: boolean }) => {
     const targetCode = examCodeOverride || activeDisplayExamCodeRef.current;
     if (!targetCode) return;
-    setIsLoading(true);
+    const isSilent = Boolean(options?.silent);
+    if (isSilent) {
+      setIsSilentRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
     try {
       const currentExamSnapshot = activeDisplayExamRef.current;
       const examHydrationPromise =
@@ -155,10 +166,12 @@ export const useFinishedExamModal = ({
       });
 
       setResults(sortedData);
+      setNowMs(Date.now());
     } catch (error) {
       console.error("Failed to fetch results", error);
     } finally {
       setIsLoading(false);
+      setIsSilentRefreshing(false);
     }
   }, []);
 
@@ -167,6 +180,43 @@ export const useFinishedExamModal = ({
       fetchData(exam.code);
     }
   }, [fetchData, isOpen, exam?.code]);
+
+  const drainState: ExamSubmissionDrainState = useMemo(
+    () => analyzeExamSubmissionDrainState(activeDisplayExam, results, nowMs),
+    [activeDisplayExam, results, nowMs],
+  );
+
+  // Ticker 5 detik & auto-refresh ringan setiap 15 detik khusus 1 akun guru selama masa tunggu pasca-ujian
+  useEffect(() => {
+    if (!isOpen || !activeDisplayExam?.code) return;
+    if (!drainState.shouldShowPostExamWaitingBanner && !drainState.shouldAutoRefreshResults) return;
+
+    const clockInterval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 5000);
+
+    let refreshInterval: number | undefined;
+    if (drainState.shouldAutoRefreshResults) {
+      refreshInterval = window.setInterval(() => {
+        if (!document.hidden) {
+          fetchData(activeDisplayExam.code, { silent: true });
+        }
+      }, 15000);
+    }
+
+    return () => {
+      window.clearInterval(clockInterval);
+      if (refreshInterval !== undefined) {
+        window.clearInterval(refreshInterval);
+      }
+    };
+  }, [
+    isOpen,
+    activeDisplayExam?.code,
+    drainState.shouldShowPostExamWaitingBanner,
+    drainState.shouldAutoRefreshResults,
+    fetchData,
+  ]);
 
   const handleUpdateKey = async (qId: string, newKey: string) => {
     const confirmed = await showConfirmModal({
@@ -646,6 +696,8 @@ export const useFinishedExamModal = ({
     displayExam: activeDisplayExam,
     results,
     isLoading,
+    isSilentRefreshing,
+    drainState,
     activeTab,
     selectedClass,
     expandedStudent,

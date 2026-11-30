@@ -1,6 +1,10 @@
 import { supabase } from '../lib/supabase';
 import type { Result } from '../types';
 import { isSameStudentIdentity, type StudentIdentityCandidate } from '../utils/studentIdentity';
+import {
+    computeInitialQueueJitterMs,
+    computeJitteredBackoffDelay,
+} from '../utils/syncQueueUtils';
 
 // --- INDEXED DB HELPER ---
 const DB_NAME = 'UjianCerdasDB';
@@ -11,8 +15,6 @@ const QUEUE_IDB_KEY = 'offline_sync_queue_backup';
 const FAILED_QUEUE_LOCAL_KEY = 'exam_failed_sync_queue';
 const FAILED_QUEUE_IDB_KEY = 'offline_failed_sync_queue_backup';
 const MAX_RETRY_ATTEMPTS = 20;
-const BASE_BACKOFF_MS = 30_000;
-const MAX_BACKOFF_MS = 5 * 60_000;
 
 export interface QueuedResult extends Result {
     _retryCount?: number;
@@ -97,7 +99,7 @@ export class OfflineService {
             window.addEventListener('online', () => this.processQueue({ forceBypassBackoff: true }));
             setInterval(() => {
                 if (this.syncQueue.length > 0) this.processQueue();
-            }, 30000);
+            }, 5000);
         }
     }
 
@@ -253,7 +255,7 @@ export class OfflineService {
     }
 
     private computeBackoffDelay(step: number): number {
-        return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, Math.max(0, step - 1)));
+        return computeJitteredBackoffDelay(step);
     }
 
     private isLikelyNetworkError(err: unknown): boolean {
@@ -313,6 +315,13 @@ export class OfflineService {
             );
         }
 
+        const isFinalSubmission = payload.status === 'completed' || payload.status === 'force_closed';
+        const isDeviceOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+        const initialNextRetryAt =
+            options?.skipImmediateProcess && isFinalSubmission && isDeviceOnline
+                ? Date.now() + computeInitialQueueJitterMs()
+                : undefined;
+
         // Zero-Trust: never persist client-calculated score/correctAnswers into sync queue
         const rawPayload: QueuedResult = {
             ...payload,
@@ -324,7 +333,7 @@ export class OfflineService {
             timestamp: Date.now(),
             _retryCount: 0,
             _networkFailCount: 0,
-            _nextRetryAt: undefined,
+            _nextRetryAt: initialNextRetryAt,
             _lastError: undefined,
             _failedAt: undefined,
         };

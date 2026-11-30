@@ -22,6 +22,7 @@ import {
   type ResolvedAbsentInfo,
   type StudentIdentityCandidate,
 } from "../../../../utils/studentIdentity";
+import { analyzeExamSubmissionDrainState } from "../../../../utils/syncQueueUtils";
 
 interface UseOngoingExamModalProps {
   exam: Exam | null;
@@ -1282,6 +1283,23 @@ export const useOngoingExamModal = ({
     [scopedResults],
   );
 
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const drainState = useMemo(
+    () => analyzeExamSubmissionDrainState(displayExam, scopedResults, nowMs),
+    [displayExam, scopedResults, nowMs],
+  );
+
+  useEffect(() => {
+    if (!drainState.hasEnded) return;
+    if (!drainState.isWithinCoolingDownWindow && drainState.pendingCount === 0) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [drainState.hasEnded, drainState.isWithinCoolingDownWindow, drainState.pendingCount]);
+
   useEffect(() => {
     setCurrentPage(1);
   }, [selectedClass, selectedSchool, statusFilter, searchQuery, displayExam?.code]);
@@ -1394,6 +1412,7 @@ export const useOngoingExamModal = ({
     lockedCount,
     onlineCount,
     completedCount,
+    drainState,
     sortedResults,
     uniqueClassesInResults,
     uniqueSchoolsInResults,

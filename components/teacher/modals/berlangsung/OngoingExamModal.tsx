@@ -116,6 +116,7 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
     lockedCount,
     onlineCount,
     completedCount,
+    drainState,
     uniqueClassesInResults,
     uniqueSchoolsInResults,
     getAbsentDisplayInfo,
@@ -513,6 +514,36 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
                 >
                   Muat Ulang
                 </button>
+              </div>
+            )}
+            {drainState.shouldShowPostExamWaitingBanner && !isInitialLoading && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="px-4 py-3.5 rounded-2xl bg-indigo-50/90 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start sm:items-center gap-3">
+                  <ClockIcon className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold text-indigo-950 dark:text-indigo-100">
+                      {drainState.isWithinCoolingDownWindow
+                        ? "Waktu Ujian Telah Berakhir — Masa Sinkronisasi Akhir (1–3 Menit)"
+                        : "Sebagian Perangkat Siswa Masih Mengantre Kirim Jawaban"}
+                    </p>
+                    <p className="text-xs text-indigo-900/85 dark:text-indigo-200/85 tabular-nums leading-relaxed">
+                      {onlineCount > 0 || lockedCount > 0
+                        ? `${completedCount} siswa sudah selesai · ${onlineCount + lockedCount} siswa masih berstatus mengerjakan/antre kirim akhir. Mohon tunggu 1–3 menit sebelum menutup laporan agar semua perangkat tuntas dinilai.`
+                        : "Seluruh perangkat siswa yang mengalami antrean jaringan sedang menyelesaikan pengiriman akhir ke server. Mohon tunggu 1–3 menit sebelum menutup laporan."}
+                    </p>
+                  </div>
+                </div>
+                {drainState.coolingDownRemainingSec > 0 && (
+                  <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 whitespace-nowrap shrink-0 tabular-nums">
+                    Sisa tunggu ~{Math.floor(drainState.coolingDownRemainingSec / 60) > 0
+                      ? `${Math.floor(drainState.coolingDownRemainingSec / 60)}m ${drainState.coolingDownRemainingSec % 60}d`
+                      : `${drainState.coolingDownRemainingSec % 60}d`}
+                  </span>
+                )}
               </div>
             )}
             {/* Main Student List Board */}
