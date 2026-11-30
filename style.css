@@ -541,11 +541,20 @@
     transform: scale(1.015);
   }
 
+  .ai-svg-wrapper {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0.5rem auto !important;
+    text-align: center !important;
+  }
+
   /* Compact paragraph margin when paragraph holds an image, SVG diagram, or visual */
   .wysiwyg-content p:has(> img),
   .prose p:has(> img),
   .option-content p:has(> img),
   .wysiwyg-content p:has(> svg),
+  .wysiwyg-content p:has(> .ai-svg-wrapper),
   .prose p:has(> svg),
   .option-content p:has(> svg) {
     margin-top: 0.25rem !important;

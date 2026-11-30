@@ -72,6 +72,79 @@ export const isolateVisualElementsToCenterBlock = (text: string): string => {
 };
 
 /**
+ * Inserts external SVG content into questionText at the optimal pedagogical position:
+ * 1. At any explicit stimulus marker ([STIMULUS], [ai_svg], [GAMBAR], [DIAGRAM], [IMAGE], [VISUAL]).
+ * 2. Between the introductory stimulus lead-in ("Perhatikan pengumuman berikut...", "Amatilah diagram...", etc.)
+ *    and the subsequent question sentence ("Berdasarkan pengumuman tersebut...", "Siapa yang harus...", etc.).
+ * 3. Fallback: appends at the end of the question text.
+ */
+export const insertSvgIntoQuestionText = (
+  text: string,
+  rawSvg: string
+): string => {
+  let pureSvg = (rawSvg || "").trim();
+  pureSvg = pureSvg.replace(/^\s*<p[^>]*>\s*/i, "").replace(/\s*<\/p>\s*$/i, "").trim();
+  if (!pureSvg || (!pureSvg.includes("<svg") && !pureSvg.includes("</svg>"))) {
+    return text;
+  }
+
+  const svgParagraph = `\n\n<p style="text-align: center; margin: 12px auto; display: block;">${pureSvg}</p>\n\n`;
+
+  // 1. Explicit stimulus placeholder token
+  const placeholderRegex = /(?:<p[^>]*>)?\s*\\?\[(?:STIMULUS|ai_svg|GAMBAR|DIAGRAM|IMAGE|VISUAL)(?::\s*[^\]]*)?\\?\]\s*(?:<\/p>)?/i;
+  if (placeholderRegex.test(text)) {
+    return text.replace(placeholderRegex, svgParagraph);
+  }
+
+  // Common introductory stimulus pattern in assessment questions
+  const introLeadInRegex = /^\s*(?:<p[^>]*>)?\s*(?:perhatikan|amatilah|cermatilah|simaklah|pelajarilah|bacalah|analisislah|tinjau|berikut\s+adalah|pada\s+(?:gambar|diagram|tabel|grafik|infografis|poster|komik|bagan)|look\s+at|observe|study\s+the|read\s+the)\b[\s\S]*?(?:!|:|\.(?=\s+[A-Z]))\s*(?:<\/p>)?/i;
+
+  // 2a. Multi-paragraph split with \n\n
+  const doubleNewlineIdx = text.indexOf("\n\n");
+  if (doubleNewlineIdx !== -1) {
+    const firstPart = text.substring(0, doubleNewlineIdx).trim();
+    const secondPart = text.substring(doubleNewlineIdx + 2).trim();
+    if (introLeadInRegex.test(firstPart) && secondPart.length > 0) {
+      return `${firstPart}${svgParagraph}${secondPart}`;
+    }
+  }
+
+  // 2b. HTML paragraph split </p>\s*<p>
+  const htmlPBoundary = text.match(/<\/p>\s*<p[^>]*>/i);
+  if (htmlPBoundary && htmlPBoundary.index !== undefined) {
+    const firstPart = text.substring(0, htmlPBoundary.index + 4).trim();
+    const secondPart = text.substring(htmlPBoundary.index + htmlPBoundary[0].length).trim();
+    if (introLeadInRegex.test(firstPart) && secondPart.length > 0) {
+      return `${firstPart}${svgParagraph}<p>${secondPart}`;
+    }
+  }
+
+  // 2c. Single newline boundary \n
+  const singleNewlineIdx = text.indexOf("\n");
+  if (singleNewlineIdx !== -1) {
+    const firstPart = text.substring(0, singleNewlineIdx).trim();
+    const secondPart = text.substring(singleNewlineIdx + 1).trim();
+    if (introLeadInRegex.test(firstPart) && secondPart.length > 0) {
+      return `${firstPart}${svgParagraph}${secondPart}`;
+    }
+  }
+
+  // 2d. Single sentence lead-in ending in !, :, or . followed by question text
+  const matchLeadIn = text.match(/^\s*(?:<p[^>]*>)?\s*((?:perhatikan|amatilah|cermatilah|simaklah|pelajarilah|bacalah|analisislah|tinjau|berikut\s+adalah)\b[^!?:.]*?(?:[!:]|\.(?=\s+[A-Z])))\s*/i);
+  if (matchLeadIn && matchLeadIn[1]) {
+    const leadInEnd = matchLeadIn[0].length;
+    const firstPart = text.substring(0, leadInEnd).trim();
+    const remainingPart = text.substring(leadInEnd).trim();
+    if (remainingPart.length > 0) {
+      return `${firstPart}${svgParagraph}${remainingPart}`;
+    }
+  }
+
+  // 3. Fallback: append at the end
+  return `${text}${svgParagraph}`;
+};
+
+/**
  * Strips duplicate multiple-choice options (A. ... B. ...) that AI erroneously appended
  * to the end of the questionText when options are already present.
  */
@@ -456,9 +529,15 @@ export const parseExternalAiOutput = (
       let finalQuestionText = String(qText);
       const rawSvg = item.svgContent || item.svg || item.diagramSvg || "";
       if (rawSvg && typeof rawSvg === "string" && !finalQuestionText.includes("<svg")) {
-        const cleanedSvg = rawSvg.trim();
-        if (cleanedSvg.includes("<svg") || cleanedSvg.includes("</svg>")) {
-          finalQuestionText = `${finalQuestionText}\n\n<p style="text-align: center; margin: 12px auto; display: block;">${cleanedSvg}</p>\n\n`;
+        finalQuestionText = insertSvgIntoQuestionText(finalQuestionText, rawSvg);
+      } else if (!rawSvg && finalQuestionText.includes("<svg")) {
+        const trailingSvgMatch = finalQuestionText.match(/^([\s\S]*?)((?:<p[^>]*>)?\s*<svg[\s\S]*?<\/svg>\s*(?:<\/p>)?)\s*$/i);
+        if (trailingSvgMatch) {
+          const textBefore = trailingSvgMatch[1].trim();
+          const matchedSvg = trailingSvgMatch[2].trim();
+          if (textBefore.length > 0) {
+            finalQuestionText = insertSvgIntoQuestionText(textBefore, matchedSvg);
+          }
         }
       }
 

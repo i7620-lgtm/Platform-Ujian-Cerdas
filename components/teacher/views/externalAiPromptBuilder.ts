@@ -72,25 +72,31 @@ export const buildExternalAiPrompt = (config: ExternalAiPromptConfig): string =>
     ? `### 🖼️ ATURAN DESAIN VISUAL 2D PRESISI & ESTETIS (SVG AKTIF):
 Jika butir soal membutuhkan representasi visual 2D (diagram sains, grafik fungsi/Venn, geometri 2D, rangkaian listrik, poster, infografis, komik dialog, peta skematik, garis waktu sejarah, denah lapangan, atau paranada), Anda **WAJIB MENYERTAKAN** kode SVG bermutu editorial buku teks modern:
 
-1. **PENEMPATAN BLOK MANDIRI (WAJIB TERPISAH DARI BARIS KALIMAT):**
-   - Simpan kode SVG di properti \`"svgContent"\` ATAU pada baris baru tersendiri di dalam \`"questionText"\` dengan baris kosong di atas dan bawahnya.
+1. **STRUKTUR BAKU ALUR SOAL DENGAN STIMULUS (STANDAR ASESMEN PUSMENDIK / AKM):**
+   - Alur penulisan butir soal bergambar WAJIB berurutan dari atas ke bawah:
+     1. **Kalimat Pengantar Stimulus** (misal: *"Perhatikan pengumuman/diagram berikut dengan saksama!"*).
+     2. **Stimulus Visual / Penanda \`[STIMULUS]\`** (letakkan kode SVG di properti \`"svgContent"\` dan cantumkan penanda \`[STIMULUS]\` di dalam \`"questionText"\` di antara kalimat pengantar dan kalimat pertanyaan).
+     3. **Kalimat Pertanyaan Inti** (misal: *"Berdasarkan pengumuman tersebut, siapa yang harus dihubungi...?"*).
+   - **DILARANG KERAS** menempatkan gambar di paling bawah setelah kalimat pertanyaan! Siswa harus membaca pengantar, mengamati stimulus visual di posisi tengah, barulah membaca butir pertanyaan yang menanyakan isi stimulus tersebut.
+2. **PENEMPATAN BLOK MANDIRI (WAJIB TERPISAH DARI BARIS KALIMAT):**
+   - Simpan kode SVG di properti \`"svgContent"\` (sangat disarankan) ATAU pada baris baru tersendiri di dalam \`"questionText"\` menggantikan penanda \`[STIMULUS]\` dengan baris kosong pemisah.
    - **DILARANG KERAS** menyelipkan tag \`<svg>\` di tengah kalimat (*inline*) yang memecah paragraf!
-2. **GRID KANVAS, SAFE ZONE & KONTRAS TEMA (ANTI-TERPOTONG & ANTI-HILANG DI DARK MODE):**
+3. **GRID KANVAS, SAFE ZONE & KONTRAS TEMA (ANTI-TERPOTONG & ANTI-HILANG DI DARK MODE):**
    - Gunakan \`viewBox="0 0 480 320"\` (atau \`viewBox="0 0 520 340"\` untuk poster/infografis kaya informasi) dan \`xmlns="http://www.w3.org/2000/svg"\`.
    - **SAFE MARGIN WAJIB >= 28px:** Seluruh titik sudut, panah, dan teks label HARUS berada di dalam area aman \`x: 28..452\` dan \`y: 28..292\` (untuk 480x320) agar tidak pernah terpotong di tepi!
    - **KARTU LATAR TERANG WAJIB:** Awali isi \`<svg>\` dengan bingkai latar terang bersih (\`<rect x="0" y="0" width="480" height="320" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>\` atau \`#F8FAFC\`) agar garis dan teks tetap terbaca kontras di Mode Gelap maupun saat dicetak ke PDF.
-3. **PUSTAKA ESTETIKA \`<defs>\` RINGAN & HEMAT MEMORI:**
+4. **PUSTAKA ESTETIKA \`<defs>\` RINGAN & HEMAT MEMORI:**
    - Sertakan blok \`<defs>\` berisi:
      - Gradien lembut (\`<linearGradient>\` / \`<radialGradient>\`) untuk mengisi bidang bangun, tabung, cairan, atau kartu header poster.
      - Bayangan vektor ringan (\`<rect>\` offset berwarna \`#CBD5E1\`/\`#E2E8F0\` dengan \`opacity="0.45"\`) — **HINDARI** \`<filter>\` / \`<feDropShadow>\` pada SVG yang memiliki animasi gerak SMIL agar tidak memberatkan RAM & CPU HP!
      - Penanda panah tajam (\`<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#1E293B"/></marker>\`).
      - Pola grid halus (\`<pattern>\`) bila menggambar bidang koordinat Kartesius atau kertas grafik sains.
-4. **TIPOGRAFI TERHIERARKI & ANTI-TUMPANG-TINDIH LABEL:**
+5. **TIPOGRAFI TERHIERARKI & ANTI-TUMPANG-TINDIH LABEL:**
    - Gunakan \`font-family="system-ui, -apple-system, sans-serif"\`: Judul diagram \`15px–18px\` bold \`#0F172A\`, label ukuran/konsep \`12px–13px\` bold \`#1E293B\`, keterangan sekunder \`11px\` \`#475569\`.
    - Wajib pasang \`text-anchor="middle"|"start"|"end"\` dan \`dominant-baseline="central"\`.
    - Beri **halo putih** pada teks yang berada di dekat garis atau arsir: \`paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round"\`.
    - Jaga jarak antar teks label minimal \`18px\`. Gunakan garis penunjuk (*leader line*) jika ruang sempit.
-5. **FIDELITAS MATEMATIS & KONTEKSTUAL PER MAPEL:**
+6. **FIDELITAS MATEMATIS & KONTEKSTUAL PER MAPEL:**
    - **Matematika & Fisika:** Besar sudut pada gambar harus sesuai deskripsi soal (sudut tumpul tampak > 90°, sudut siku-siku diberi kotak siku-siku), garis bantu putus-putus (\`stroke-dasharray="5 4"\`), dan angka label 100% identik dengan teks soal.
    - **IPA / Biologi / Kimia:** Gambar organ, sel, rantai makanan, rangkaian listrik, katrol, atau alat lab memakai warna semantik pembeda (misal arteri \`#DC2626\`, vena \`#2563EB\`, daun \`#16A34A\`) dengan keterangan bagian jelas di sisi kiri/kanan.
    - **Bahasa Indonesia & Inggris:** Poster/iklan/pengumuman bergaya kartu editorial modern berbingkai, hierarki judul-subjudul-detail rapi; komik dialog memakai panel jelas & gelembung ucapan (\`<path>\`) dengan teks muat di dalam gelembung.
@@ -227,8 +233,12 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
   const jsonExamples: string[] = [];
 
   if (hasPgTunggal) {
+    const defaultPgText = isVisual2dActive || isVisual3dActive
+      ? `Perhatikan stimulus visual berikut dengan saksama!\\n\\n[STIMULUS]\\n\\nBerdasarkan stimulus tersebut, pernyataan atau jawaban yang paling tepat adalah ....`
+      : `Tuliskan stimulus narasi & pertanyaan penutup di sini (DILARANG menuliskan pilihan A, B, C, D di sini!).`;
+
     jsonExamples.push(`  {
-    "questionText": "Tuliskan stimulus narasi & pertanyaan penutup di sini (DILARANG menuliskan pilihan A, B, C, D di sini!).",
+    "questionText": "${defaultPgText}",
     "questionType": "MULTIPLE_CHOICE",
     "scoreWeight": 1,
     "options": [
@@ -253,8 +263,12 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
   }
 
   if (hasPgKompleks) {
+    const defaultPgkText = isVisual2dActive || isVisual3dActive
+      ? `Cermatilah stimulus visual berikut!\\n\\n[STIMULUS]\\n\\nBerdasarkan stimulus tersebut, berilah tanda centang pada setiap pernyataan yang tepat!`
+      : `Sajikan stimulus narasi & pertanyaan di sini (DILARANG menuliskan pilihan A, B, C, D di sini!).`;
+
     jsonExamples.push(`  {
-    "questionText": "Sajikan stimulus narasi & pertanyaan di sini (DILARANG menuliskan pilihan A, B, C, D di sini!).",
+    "questionText": "${defaultPgkText}",
     "questionType": "COMPLEX_MULTIPLE_CHOICE",
     "scoreWeight": 1,
     "options": [

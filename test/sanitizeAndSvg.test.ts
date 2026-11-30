@@ -13,6 +13,7 @@ import {
   isWhitelistedImageUrl,
   isWhitelistedVideoUrl,
 } from "../utils/mediaWhitelist";
+import { insertSvgIntoQuestionText } from "../components/teacher/views/externalAiParser";
 
 describe("HTML, SMIL 2D SVG & Media Whitelist Security", () => {
   it("strips dangerous XSS payloads while keeping safe formatting", () => {
@@ -107,5 +108,72 @@ describe("HTML, SMIL 2D SVG & Media Whitelist Security", () => {
     svgEl.innerHTML = '<rect width="10" height="10"><animate attributeName="x" dur="1s"/></rect>';
     sanitizeSvgElementInDom(svgEl, { forPrint: true });
     expect(svgEl.querySelector("animate")).toBeNull();
+  });
+
+  describe("insertSvgIntoQuestionText (Pedagogical Stimulus Positioning)", () => {
+    const sampleSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200"><rect width="400" height="200" fill="#fff"/></svg>`;
+
+    it("inserts SVG between introductory lead-in and question sentence with double newline", () => {
+      const text =
+        "Perhatikan pengumuman berikut dengan saksama!\n\nBerdasarkan pengumuman tersebut, siapa yang harus dihubungi untuk mendaftar?";
+      const result = insertSvgIntoQuestionText(text, sampleSvg);
+
+      const introIndex = result.indexOf("Perhatikan pengumuman berikut dengan saksama!");
+      const svgIndex = result.indexOf("<svg");
+      const questionIndex = result.indexOf("Berdasarkan pengumuman tersebut");
+
+      expect(introIndex).toBeGreaterThanOrEqual(0);
+      expect(svgIndex).toBeGreaterThan(introIndex);
+      expect(questionIndex).toBeGreaterThan(svgIndex);
+    });
+
+    it("replaces explicit [STIMULUS] placeholder with the SVG block", () => {
+      const text =
+        "Amatilah bagan berikut!\n\n[STIMULUS]\n\nBerdasarkan bagan di atas, proses X menunjukkan...";
+      const result = insertSvgIntoQuestionText(text, sampleSvg);
+
+      expect(result).not.toContain("[STIMULUS]");
+      expect(result).toContain("<svg");
+      expect(result.indexOf("Amatilah bagan")).toBeLessThan(result.indexOf("<svg"));
+      expect(result.indexOf("<svg")).toBeLessThan(result.indexOf("Berdasarkan bagan"));
+    });
+
+    it("inserts SVG between HTML paragraph tags when lead-in is detected", () => {
+      const text =
+        "<p>Cermatilah poster di bawah ini!</p><p>Apakah pesan moral dari poster tersebut?</p>";
+      const result = insertSvgIntoQuestionText(text, sampleSvg);
+
+      const introIndex = result.indexOf("Cermatilah poster di bawah ini!");
+      const svgIndex = result.indexOf("<svg");
+      const questionIndex = result.indexOf("Apakah pesan moral");
+
+      expect(svgIndex).toBeGreaterThan(introIndex);
+      expect(questionIndex).toBeGreaterThan(svgIndex);
+    });
+
+    it("splits single-line lead-in ending with ! or : into lead-in -> SVG -> question", () => {
+      const text =
+        "Perhatikan pengumuman berikut! Berdasarkan pengumuman tersebut, apa syarat pendaftaran?";
+      const result = insertSvgIntoQuestionText(text, sampleSvg);
+
+      expect(result.indexOf("Perhatikan pengumuman berikut!")).toBeLessThan(result.indexOf("<svg"));
+      expect(result.indexOf("<svg")).toBeLessThan(result.indexOf("Berdasarkan pengumuman tersebut"));
+    });
+
+    it("splits single-line lead-in ending with period followed by Capital letter", () => {
+      const text =
+        "Perhatikan pengumuman berikut ini. Berdasarkan pengumuman tersebut, apa syarat pendaftaran?";
+      const result = insertSvgIntoQuestionText(text, sampleSvg);
+
+      expect(result.indexOf("Perhatikan pengumuman berikut ini.")).toBeLessThan(result.indexOf("<svg"));
+      expect(result.indexOf("<svg")).toBeLessThan(result.indexOf("Berdasarkan pengumuman tersebut"));
+    });
+
+    it("appends SVG at the end as fallback when there is no lead-in sentence", () => {
+      const text = "Berapakah hasil dari $2 + 2$?";
+      const result = insertSvgIntoQuestionText(text, sampleSvg);
+
+      expect(result.indexOf("Berapakah hasil")).toBeLessThan(result.indexOf("<svg"));
+    });
   });
 });

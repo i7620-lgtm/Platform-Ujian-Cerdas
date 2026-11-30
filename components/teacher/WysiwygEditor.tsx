@@ -19,6 +19,7 @@ import { useWysiwygEditor } from "./useWysiwygEditor";
 import { transliterate } from "../../utils/aksaraBali";
 import { generateGeometrySVG, parseGeometryLabels } from "./geometryUtils";
 import { cleanOrphanedSvgMarkup, repairGeometrySvgInHtml, sanitizeHtml } from "./examUtils";
+import { ensureSvgIntrinsicDimensions } from "../../utils/svgRepair";
 import { hydrateMathInContainer, renderMathInHtml } from "../../utils/mathRenderer";
 import {
   isEditorActive,
@@ -656,12 +657,16 @@ export const WysiwygEditor: React.FC<{
             ) {
               return;
             }
+            ensureSvgIntrinsicDimensions(svg as unknown as SVGSVGElement);
             const wrapper = document.createElement("span");
             wrapper.className = "ai-svg-wrapper";
             wrapper.setAttribute("contenteditable", "false");
             wrapper.setAttribute("data-ai-svg", "true");
-            wrapper.style.display = "inline-block";
+            wrapper.style.display = "block";
+            wrapper.style.width = "100%";
             wrapper.style.maxWidth = "100%";
+            wrapper.style.margin = "0.5rem auto";
+            wrapper.style.textAlign = "center";
             wrapper.style.userSelect = "none";
             svg.parentNode?.insertBefore(wrapper, svg);
             wrapper.appendChild(svg);

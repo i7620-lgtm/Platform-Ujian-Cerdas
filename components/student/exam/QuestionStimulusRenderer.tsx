@@ -16,9 +16,9 @@ export const renderQuestionTextWithChart = (
   scene3d?: Scene3DSpec,
 ) => {
   let optimized = optimizeHtml(html);
-  if (/\\?\[\s*ai_svg/i.test(optimized)) {
+  if (/\\?\[\s*(?:ai_svg|STIMULUS)/i.test(optimized)) {
     optimized = optimized.replace(
-      /(?:<p[^>]*>)?\s*\\?\[\s*ai_svg(?::\s*[^\]]*)?\s*\\?\]\s*(?:<\/p>)?/gi,
+      /(?:<p[^>]*>)?\s*\\?\[\s*(?:ai_svg|STIMULUS)(?::\s*[^\]]*)?\s*\\?\]\s*(?:<\/p>)?/gi,
       "",
     );
   }

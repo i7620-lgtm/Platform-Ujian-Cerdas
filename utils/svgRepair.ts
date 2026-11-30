@@ -284,6 +284,38 @@ export const sanitizeSvgElementInDom = (
   if (!svgEl.closest(".geometry-shape")) {
     expandViewBoxIfClipped(svgEl);
   }
+
+  ensureSvgIntrinsicDimensions(svgEl);
+};
+
+/**
+ * Ensures standalone AI SVGs always carry numeric intrinsic width/height attributes derived
+ * from their viewBox when omitted or percentage-based so shrink-to-fit wrappers cannot collapse them to 0x0.
+ */
+export const ensureSvgIntrinsicDimensions = (svgEl: SVGSVGElement): void => {
+  if (
+    svgEl.closest(".geometry-shape, .katex, .math-visual") ||
+    svgEl.classList.contains("lucide")
+  ) {
+    return;
+  }
+
+  const vb = parseViewBox(svgEl.getAttribute("viewBox"));
+  if (!vb) return;
+  const [, , vw, vh] = vb;
+  if (!(vw > 0 && vh > 0)) return;
+
+  const rawW = (svgEl.getAttribute("width") || "").trim();
+  const rawH = (svgEl.getAttribute("height") || "").trim();
+  const hasFixedW = /^\d+(?:\.\d+)?(?:px)?$/i.test(rawW) && parseFloat(rawW) > 0;
+  const hasFixedH = /^\d+(?:\.\d+)?(?:px)?$/i.test(rawH) && parseFloat(rawH) > 0;
+
+  if (!hasFixedW) {
+    svgEl.setAttribute("width", String(Math.round(vw)));
+  }
+  if (!hasFixedH) {
+    svgEl.setAttribute("height", String(Math.round(vh)));
+  }
 };
 
 /**

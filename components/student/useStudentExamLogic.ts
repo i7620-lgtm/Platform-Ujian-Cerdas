@@ -1250,7 +1250,7 @@ export const useStudentExamLogic = ({
 
     let cleaned = sanitizeHtml(html);
     cleaned = cleaned.replace(
-      /(?:<p[^>]*>)?\s*\\?\[\s*ai_svg(?::\s*[^\]]*)?\s*\\?\]\s*(?:<\/p>)?/gi,
+      /(?:<p[^>]*>)?\s*\\?\[\s*(?:ai_svg|STIMULUS)(?::\s*[^\]]*)?\s*\\?\]\s*(?:<\/p>)?/gi,
       "",
     );
     // Remove leading and trailing empty paragraphs, whitespace, or linebreaks
