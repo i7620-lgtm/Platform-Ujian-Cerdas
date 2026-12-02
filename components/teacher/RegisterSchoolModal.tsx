@@ -1,6 +1,6 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { XMarkIcon, ClockIcon } from "../Icons";
+import { ClockIcon } from "../Icons";
 import { Exam } from "../../types";
 import { useInvitationModal } from "./useInvitationModal";
 import { normalizeDateString } from "../../utils/timezoneUtils";
@@ -51,24 +51,18 @@ export const RegisterSchoolModal: React.FC<{
     <div className="fixed inset-0 z-[170] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in font-sans">
       <div className="bg-white dark:bg-slate-900 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
-          <div>
-            <h3 className="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2">
-              <span>Daftarkan Sekolah Saya</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
+        <div className="px-4 py-3.5 sm:p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+          <div className="min-w-0">
+            <h3 className="font-bold text-[14px] sm:text-lg text-slate-800 dark:text-white flex flex-wrap items-center justify-between sm:justify-start gap-x-1.5 sm:gap-x-2.5 gap-y-1 leading-snug">
+              <span className="whitespace-nowrap">Daftarkan Sekolah Saya</span>
+              <span className="text-[10px] sm:text-xs px-2 sm:px-2.5 py-0.5 rounded-full font-semibold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 whitespace-nowrap shrink-0">
                 Pendaftaran Mandiri
               </span>
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Unggah data siswa dan atur sesi pelaksanaan ujian untuk sekolah Anda.
             </p>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
-          >
-            <XMarkIcon className="w-5 h-5" />
-          </button>
         </div>
 
         {/* Body */}
@@ -410,12 +404,7 @@ export const RegisterSchoolModal: React.FC<{
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            Kepemilikan dan butir soal ujian tetap utuh terlindungi di pembuat soal asli.
-          </p>
-
+        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-end gap-3">
           <div className="flex gap-2 w-full sm:w-auto">
             <button
               type="button"
