@@ -1,10 +1,9 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import {
   XMarkIcon,
   PrinterIcon,
   LogoIcon,
-  ClockIcon,
   UserIcon,
   QrCodeIcon,
   DocumentDuplicateIcon,
@@ -12,11 +11,13 @@ import {
   BookOpenIcon,
   CheckCircleIcon,
   BuildingOfficeIcon,
+  ClockIcon,
 } from "../Icons";
 import type { Exam, TeacherProfile } from "../../types";
 import { KisiKisiModal } from "./KisiKisiModal";
 import { RegisterSchoolModal } from "./RegisterSchoolModal";
 import { ParticipatingSchoolsModal } from "./ParticipatingSchoolsModal";
+import { InvitationCountdown } from "./InvitationCountdown";
 import { useInvitationModal } from "./useInvitationModal";
 import { getParticipatingSchoolsWithSessions } from "./schoolSessionUtils";
 import { showAlertModal } from "../../stores/feedbackStore";
@@ -31,7 +32,17 @@ interface InvitationModalProps {
   teacherProfile?: TeacherProfile;
 }
 
-export const InvitationModal: React.FC<InvitationModalProps> = ({
+export const InvitationModal: React.FC<InvitationModalProps> = (props) => {
+  if (!props.isOpen) return null;
+  return (
+    <InvitationModalContent
+      key={props.exam?.code || "__share_app__"}
+      {...props}
+    />
+  );
+};
+
+const InvitationModalContent: React.FC<InvitationModalProps> = ({
   isOpen,
   onClose,
   teacherName,
@@ -42,12 +53,13 @@ export const InvitationModal: React.FC<InvitationModalProps> = ({
 }) => {
   const hook = useInvitationModal({ isOpen, exam, onClose });
   const {
-    timeLeft,
     isStarted,
     showKisiKisi,
     showRegisterModal,
     showSchoolsModal,
     liveExam,
+    isLoadingQuestions,
+    setIsStarted,
     setShowKisiKisi,
     setShowRegisterModal,
     setShowSchoolsModal,
@@ -55,6 +67,9 @@ export const InvitationModal: React.FC<InvitationModalProps> = ({
   } = hook;
 
   const effectiveExam = liveExam || exam;
+  const hasSubModalOpen = showKisiKisi || showRegisterModal || showSchoolsModal;
+  const handleCloseKisiKisi = useCallback(() => setShowKisiKisi(false), [setShowKisiKisi]);
+  const handleStarted = useCallback(() => setIsStarted(true), [setIsStarted]);
 
   const participatingSchools = useMemo(() => {
     return getParticipatingSchoolsWithSessions(effectiveExam, schoolName);
@@ -106,8 +121,6 @@ export const InvitationModal: React.FC<InvitationModalProps> = ({
       });
     }
   };
-
-  if (!isOpen) return null;
 
   // --- MODE 1: BAGIKAN APP (COMPACT CARD) ---
   if (!exam) {
@@ -207,7 +220,7 @@ export const InvitationModal: React.FC<InvitationModalProps> = ({
 
   return createPortal(
     <>
-      <div className="invitation-modal-root fixed inset-0 z-[150] flex items-center justify-center p-3 sm:p-5 md:p-6 bg-slate-900/75 backdrop-blur-md animate-fade-in font-sans select-none">
+      <div className={`invitation-modal-root fixed inset-0 z-[150] flex items-center justify-center p-3 sm:p-5 md:p-6 bg-slate-900/75 ${hasSubModalOpen ? "" : "backdrop-blur-md"} animate-fade-in font-sans select-none`}>
         {!showKisiKisi && (
           <style>{`
             @media print {
@@ -350,47 +363,13 @@ export const InvitationModal: React.FC<InvitationModalProps> = ({
                     </p>
                   </div>
 
-                  <div className="mt-1.5 pt-1.5 border-t border-slate-200/60 dark:border-slate-700/50">
-                    {isStarted ? (
-                      <div className="py-1 flex items-center justify-center gap-1 text-emerald-600 dark:text-emerald-400 text-[10px] font-black uppercase animate-pulse">
-                        <span className="relative flex h-2 w-2">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                        </span>
-                        <span>Ujian Dimulai</span>
-                      </div>
-                    ) : timeLeft ? (
-                      <div>
-                        <span className="text-[7px] font-black uppercase tracking-widest text-slate-400 block mb-1">
-                          Waktu Tersisa
-                        </span>
-                        <div className="grid grid-cols-4 gap-1 text-slate-800 dark:text-white">
-                          {[
-                            { val: timeLeft.d, label: "HARI" },
-                            { val: timeLeft.h, label: "JAM" },
-                            { val: timeLeft.m, label: "MENIT" },
-                            { val: timeLeft.s, label: "DETIK" },
-                          ].map((t, i) => (
-                            <div
-                              key={i}
-                              className="bg-white dark:bg-slate-800 rounded p-1 text-center border border-slate-100 dark:border-slate-700 shadow-2xs"
-                            >
-                              <span className="font-code text-xs font-black block leading-none">
-                                {t.val.toString().padStart(2, "0")}
-                              </span>
-                              <span className="text-[6px] font-black text-slate-400 leading-none">
-                                {t.label}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <span className="text-[9px] font-bold text-slate-400 animate-pulse">
-                        Menyiapkan waktu...
-                      </span>
-                    )}
-                  </div>
+                  <InvitationCountdown
+                    config={effectiveExam?.config}
+                    variant="mobile"
+                    formattedStartDate={getFormattedStartDate()}
+                    paused={hasSubModalOpen}
+                    onStarted={handleStarted}
+                  />
                 </div>
               </div>
 
@@ -621,65 +600,13 @@ export const InvitationModal: React.FC<InvitationModalProps> = ({
                 </div>
 
                 {/* Schedule & Countdown Box */}
-                <div className="bg-slate-50 dark:bg-slate-800/40 rounded-xl p-3.5 border border-slate-100 dark:border-slate-700/60 my-auto shadow-inner">
-                  {isStarted ? (
-                    <div className="animate-pulse flex items-center justify-center gap-2 py-2">
-                      <span className="relative flex h-3 w-3">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
-                      </span>
-                      <span className="text-emerald-600 dark:text-emerald-400 font-black uppercase tracking-wider text-xs">
-                        Ujian Sedang Berlangsung
-                      </span>
-                    </div>
-                  ) : timeLeft ? (
-                    <div>
-                      <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-200/70 dark:border-slate-700/50">
-                        <div>
-                          <p className="text-[8px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest">
-                            Jadwal Pelaksanaan
-                          </p>
-                          <p className="text-xs lg:text-sm font-black text-slate-800 dark:text-slate-200 capitalize mt-0.5">
-                            {getFormattedStartDate()}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="flex items-center gap-1 text-slate-400 dark:text-slate-500 mb-1">
-                          <ClockIcon className="w-3 h-3" />
-                          <span className="text-[8px] font-black uppercase tracking-[0.15em]">
-                            Waktu Tersisa
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-4 gap-2 text-slate-800 dark:text-white">
-                          {[
-                            { val: timeLeft.d, label: "HARI" },
-                            { val: timeLeft.h, label: "JAM" },
-                            { val: timeLeft.m, label: "MENIT" },
-                            { val: timeLeft.s, label: "DETIK" },
-                          ].map((t, i) => (
-                            <div
-                              key={i}
-                              className="flex flex-col items-center bg-white dark:bg-slate-800 rounded-lg p-1.5 border border-slate-100 dark:border-slate-700 shadow-2xs"
-                            >
-                              <span className="font-code text-base lg:text-lg font-black tabular-nums leading-tight">
-                                {t.val.toString().padStart(2, "0")}
-                              </span>
-                              <span className="text-[7px] uppercase font-black text-slate-400">
-                                {t.label}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="py-2 text-center text-xs font-bold text-slate-400 animate-pulse tracking-widest uppercase">
-                      Menyiapkan Waktu...
-                    </div>
-                  )}
-                </div>
+                <InvitationCountdown
+                  config={effectiveExam?.config}
+                  variant="desktop"
+                  formattedStartDate={getFormattedStartDate()}
+                  paused={hasSubModalOpen}
+                  onStarted={handleStarted}
+                />
 
                 {/* Footer Action Buttons */}
                 <div className="pt-3 border-t border-slate-100 dark:border-slate-800 no-print">
@@ -711,8 +638,9 @@ export const InvitationModal: React.FC<InvitationModalProps> = ({
 
       <KisiKisiModal
         isOpen={showKisiKisi}
-        onClose={() => setShowKisiKisi(false)}
+        onClose={handleCloseKisiKisi}
         questions={effectiveExam?.questions || []}
+        isLoading={isLoadingQuestions}
         subject={effectiveExam?.config.subject || ""}
         examType={effectiveExam?.config.examType}
         classLevel={effectiveExam?.config.classLevel}

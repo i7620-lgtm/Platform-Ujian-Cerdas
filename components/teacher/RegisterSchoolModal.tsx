@@ -48,7 +48,7 @@ export const RegisterSchoolModal: React.FC<{
   const availableSessions = exam?.config?.dailySessions || [];
 
   return createPortal(
-    <div className="fixed inset-0 z-[170] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in font-sans">
+    <div className="fixed inset-0 z-[170] flex items-center justify-center p-4 bg-slate-900/65 animate-fade-in font-sans">
       <div className="bg-white dark:bg-slate-900 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="px-4 py-3.5 sm:p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
@@ -211,12 +211,12 @@ export const RegisterSchoolModal: React.FC<{
           {/* PER-CLASS SESSION MANAGEMENT SECTION */}
           {parsedSchoolName && classesToDisplay.length > 0 && (
             <div className="border border-indigo-200 dark:border-indigo-800/60 rounded-2xl p-5 bg-gradient-to-b from-indigo-50/40 to-transparent dark:from-indigo-950/20 dark:to-transparent space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-100 dark:border-indigo-900/50 pb-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+              <div className="flex flex-col gap-2.5 border-b border-indigo-100 dark:border-indigo-900/50 pb-3">
+                <div className="flex items-start sm:items-center gap-2.5">
+                  <div className="w-8 h-8 shrink-0 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-sm">
                     <ClockIcon className="w-4 h-4" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <h4 className="font-bold text-sm text-slate-900 dark:text-white">
                       Pengaturan Sesi Ujian per Kelas
                     </h4>
@@ -226,10 +226,14 @@ export const RegisterSchoolModal: React.FC<{
                   </div>
                 </div>
                 {examStartDate && (
-                  <div className="text-xs bg-indigo-100/70 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-300 px-3 py-1 rounded-full font-medium self-start sm:self-auto">
-                    Rentang Ujian: <span className="font-bold">{examStartDate}</span>
+                  <div className="self-start inline-flex flex-wrap items-center gap-x-1 text-xs bg-indigo-100/70 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-300 px-3 py-1 rounded-full font-medium">
+                    <span>Rentang Ujian:</span>
+                    <span className="font-bold whitespace-nowrap">{examStartDate}</span>
                     {examEndDate && examEndDate !== examStartDate ? (
-                      <> s.d. <span className="font-bold">{examEndDate}</span></>
+                      <>
+                        <span>s.d.</span>
+                        <span className="font-bold whitespace-nowrap">{examEndDate}</span>
+                      </>
                     ) : null}
                   </div>
                 )}

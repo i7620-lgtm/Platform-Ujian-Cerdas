@@ -1,14 +1,17 @@
-import { useEffect, useCallback, useState } from "react";
+import { useEffect, useCallback, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { storageService } from "../../services/storage";
 import type { Exam, DailyExamSession, ExamConfig } from "../../types";
-import { calculateStudentAccess, parseTimeMinutes } from "../../utils/scheduleUtils";
+import { parseTimeMinutes } from "../../utils/scheduleUtils";
 import {
-  toAbsoluteUtcTimestamp,
   normalizeDateString,
   detectUserIndonesianTimezone,
   getStudentTimezoneNotice,
 } from "../../utils/timezoneUtils";
+import {
+  computeInvitationCountdown,
+  type CountdownParts,
+} from "./invitationCountdownUtils";
 import {
   downloadStudentDataTemplate,
   parseStudentDataExcel,
@@ -16,12 +19,7 @@ import {
 } from "./studentDataUtils";
 import { showAlertModal, showToast } from "../../stores/feedbackStore";
 
-export interface TimeLeft {
-  d: number;
-  h: number;
-  m: number;
-  s: number;
-}
+export type TimeLeft = CountdownParts;
 
 export interface ClassSessionAssignment {
   mode: "existing" | "new";
@@ -44,12 +42,17 @@ export const useInvitationModal = ({
   exam,
   onClose,
 }: UseInvitationModalProps) => {
-  const [timeLeft, setTimeLeft] = useState<TimeLeft | null>(null);
-  const [isStarted, setIsStarted] = useState(false);
+  const [isStarted, setIsStarted] = useState(() =>
+    exam ? computeInvitationCountdown(exam.config, Date.now()).isStarted : false,
+  );
   const [showKisiKisi, setShowKisiKisi] = useState(false);
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [showSchoolsModal, setShowSchoolsModal] = useState(false);
-  const [liveExam, setLiveExam] = useState<Exam | null>(exam || null);
+  const [examOverride, setExamOverride] = useState<{
+    source: Exam;
+    value: Exam;
+  } | null>(null);
+  const [hydrationDoneCode, setHydrationDoneCode] = useState<string | null>(null);
   const [students, setStudents] = useState<Student[]>([]);
   const [parsedSchoolName, setParsedSchoolName] = useState("");
   const [parsedClasses, setParsedClasses] = useState<string[]>([]);
@@ -58,24 +61,59 @@ export const useInvitationModal = ({
   const [classSessionAssignments, setClassSessionAssignments] = useState<
     Record<string, ClassSessionAssignment>
   >({});
+  const hydratingCodeRef = useRef<string | null>(null);
 
-  // Sync liveExam when exam prop updates
-  useEffect(() => {
-    setLiveExam(exam || null);
-  }, [exam]);
-
-  // Hydrate questions lazily if teacher opens Baca Kisi-Kisi on a deferred exam
-  useEffect(() => {
-    if (showKisiKisi && liveExam?.questionsDeferred) {
-      storageService.ensureExamQuestions(liveExam).then((hydrated) => {
-        setLiveExam((prev) =>
-          prev && prev.code === hydrated.code
-            ? { ...hydrated, config: prev.config || hydrated.config }
-            : prev,
-        );
-      }).catch(() => {});
+  const liveExam = useMemo(() => {
+    if (!exam) return null;
+    if (examOverride && examOverride.source === exam) {
+      return examOverride.value;
     }
-  }, [showKisiKisi, liveExam]);
+    return exam;
+  }, [exam, examOverride]);
+
+  const isLoadingQuestions = Boolean(
+    isOpen &&
+      showKisiKisi &&
+      liveExam?.questionsDeferred &&
+      hydrationDoneCode !== liveExam.code,
+  );
+
+  // Hydrate questions lazily once if user opens Baca Kisi-Kisi on a deferred exam
+  useEffect(() => {
+    if (!isOpen || !showKisiKisi || !exam || !liveExam?.questionsDeferred) return;
+    if (hydratingCodeRef.current === liveExam.code) return;
+
+    let cancelled = false;
+    const targetCode = liveExam.code;
+    hydratingCodeRef.current = targetCode;
+
+    storageService
+      .ensureExamQuestions(liveExam)
+      .then((hydrated) => {
+        if (cancelled) return;
+        setHydrationDoneCode(targetCode);
+        setExamOverride((prev) => {
+          const base = prev && prev.source === exam ? prev.value : exam;
+          return {
+            source: exam,
+            value: {
+              ...hydrated,
+              config: base.config || hydrated.config,
+            },
+          };
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          hydratingCodeRef.current = null;
+          setHydrationDoneCode(targetCode);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, showKisiKisi, exam, liveExam]);
 
   const updateClassSessionAssignment = useCallback(
     (className: string, update: Partial<ClassSessionAssignment>) => {
@@ -91,11 +129,13 @@ export const useInvitationModal = ({
   );
 
   const resetStore = useCallback(() => {
-    setTimeLeft(null);
     setIsStarted(false);
     setShowKisiKisi(false);
     setShowRegisterModal(false);
     setShowSchoolsModal(false);
+    setExamOverride(null);
+    setHydrationDoneCode(null);
+    hydratingCodeRef.current = null;
     setStudents([]);
     setParsedSchoolName("");
     setParsedClasses([]);
@@ -104,63 +144,20 @@ export const useInvitationModal = ({
     setClassSessionAssignments({});
   }, []);
 
-  // Effect: Countdown logic and reset
+  // Track only transitions to isStarted via interval (per-second ticks stay isolated inside InvitationCountdown)
   useEffect(() => {
-    if (!isOpen) {
-      resetStore();
-      return;
-    }
+    if (!isOpen || !exam || isStarted) return;
 
-    if (!exam) return;
-
-    const tick = () => {
-      let targetDate: number;
-
-      const mode = exam.config.examMode || "UJIAN";
-      if (mode === "PR") {
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const next = computeInvitationCountdown(exam.config, Date.now());
+      if (next.isStarted) {
         setIsStarted(true);
-        setTimeLeft(null);
-        return;
+        clearInterval(timer);
       }
-
-      if (exam.config.enableDailyWindow) {
-        const access = calculateStudentAccess(exam.config, undefined, new Date());
-        if (access.canAccess) {
-          setIsStarted(true);
-          setTimeLeft(null);
-          return;
-        } else if (access.nextSessionDate) {
-          targetDate = access.nextSessionDate.getTime();
-        } else {
-          targetDate = Date.now() + 3600000;
-        }
-      } else {
-        const dateStr = normalizeDateString(exam.config.startDate || exam.config.date);
-        const startTimeStr = exam.config.startTime || "00:00";
-        targetDate = toAbsoluteUtcTimestamp(dateStr, startTimeStr, exam.config.timezone || "WIB", false);
-      }
-
-      const now = new Date().getTime();
-      const diff = targetDate - now;
-
-      if (diff <= 0) {
-        setIsStarted(true);
-        setTimeLeft(null);
-      } else {
-        setIsStarted(false);
-        setTimeLeft({
-          d: Math.floor(diff / (1000 * 60 * 60 * 24)),
-          h: Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)),
-          m: Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60)),
-          s: Math.floor((diff % (1000 * 60)) / 1000),
-        });
-      }
-    };
-
-    tick();
-    const timer = setInterval(tick, 1000);
+    }, 1000);
     return () => clearInterval(timer);
-  }, [isOpen, exam, resetStore]);
+  }, [isOpen, exam, isStarted]);
 
   // Format Start Date Text
   const getFormattedStartDate = useCallback(() => {
@@ -489,7 +486,13 @@ export const useInvitationModal = ({
       if (updateError) throw updateError;
 
       // Instantly update liveExam state for immediate UI reflection
-      setLiveExam((prev) => (prev ? { ...prev, config: updatedConfig } : prev));
+      setExamOverride((prev) => {
+        const base = prev && prev.source === exam ? prev.value : exam;
+        return {
+          source: exam,
+          value: { ...base, config: updatedConfig },
+        };
+      });
 
       showToast("Pendaftaran sekolah dan pengaturan sesi berhasil disimpan!", "success");
       setShowRegisterModal(false);
@@ -514,12 +517,12 @@ export const useInvitationModal = ({
   ]);
 
   return {
-    timeLeft,
     isStarted,
     showKisiKisi,
     showRegisterModal,
     showSchoolsModal,
     liveExam,
+    isLoadingQuestions,
     students,
     parsedSchoolName,
     parsedClasses,
@@ -527,7 +530,6 @@ export const useInvitationModal = ({
     isSubmitting,
     classSessionAssignments,
     updateClassSessionAssignment,
-    setTimeLeft,
     setIsStarted,
     setShowKisiKisi,
     setShowRegisterModal,
