@@ -1,14 +1,351 @@
-import type { Question } from "../../types";
+import type { ExamConfig, IndonesianTimezone, Question } from "../../types";
+import { getTimezoneOffsetHours } from "../../utils/timezoneUtils";
 
 export interface FormalIdentityField {
   label: string;
   value?: string | number | null;
 }
 
+export interface ExamDateParts {
+  year: number;
+  month: number; // 1-12
+  day: number; // 1-31
+  dayOfWeek: number; // 0 (Minggu) - 6 (Sabtu)
+}
+
+const INDONESIAN_DAYS = [
+  "Minggu",
+  "Senin",
+  "Selasa",
+  "Rabu",
+  "Kamis",
+  "Jumat",
+  "Sabtu",
+] as const;
+
+const INDONESIAN_MONTHS = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+] as const;
+
 export function isPrintInfoItem(q: any): boolean {
   if (!q) return false;
   const t = (q.questionType || q.type || "").toString().trim().toUpperCase();
   return t === "INFO" || t === "KETERANGAN" || t === "INFORMASI";
+}
+
+function getPrimaryExamDateRaw(config?: Partial<ExamConfig> | null): string | null {
+  if (!config) return null;
+  const isPR = (config.examMode || "").trim().toUpperCase() === "PR";
+  const raw = isPR
+    ? config.endDate || config.startDate || config.date
+    : config.startDate || config.date || config.endDate;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function extractExamDateParts(
+  config?: Partial<ExamConfig> | null,
+): ExamDateParts | null {
+  const raw = getPrimaryExamDateRaw(config);
+  if (!raw) return null;
+
+  // Format plain date YYYY-MM-DD (input[type="date"] standard)
+  const plainMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (plainMatch) {
+    const year = Number(plainMatch[1]);
+    const month = Number(plainMatch[2]);
+    const day = Number(plainMatch[3]);
+    if (
+      !Number.isInteger(year) ||
+      !Number.isInteger(month) ||
+      !Number.isInteger(day) ||
+      month < 1 ||
+      month > 12 ||
+      day < 1 ||
+      day > 31
+    ) {
+      return null;
+    }
+    const utcCheck = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+    if (
+      utcCheck.getUTCFullYear() !== year ||
+      utcCheck.getUTCMonth() + 1 !== month ||
+      utcCheck.getUTCDate() !== day
+    ) {
+      return null;
+    }
+    return {
+      year,
+      month,
+      day,
+      dayOfWeek: utcCheck.getUTCDay(),
+    };
+  }
+
+  // ISO timestamp or date-time string: project into exam's Indonesian timezone
+  const parsedMs = Date.parse(raw);
+  if (!Number.isFinite(parsedMs)) return null;
+
+  const tz: IndonesianTimezone = config?.timezone || "WIB";
+  const offsetMs = getTimezoneOffsetHours(tz) * 3600_000;
+  const shifted = new Date(parsedMs + offsetMs);
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+    dayOfWeek: shifted.getUTCDay(),
+  };
+}
+
+/**
+ * Menghasilkan Tahun Ajaran Indonesia (mulai Juli: Juli-Des = Y/(Y+1), Jan-Jun = (Y-1)/Y)
+ * hanya bila guru telah melengkapi konfigurasi tanggal ujian atau academicYear eksplisit.
+ */
+export function formatExamAcademicYear(
+  config?: Partial<ExamConfig> | null,
+): string | null {
+  if (!config) return null;
+  const explicitYear = (
+    (config as Record<string, unknown>).academicYear ||
+    (config as Record<string, unknown>).tahunAjaran ||
+    ""
+  )
+    .toString()
+    .trim();
+  if (explicitYear) return explicitYear;
+
+  const parts = extractExamDateParts(config);
+  if (!parts) return null;
+
+  const startYear = parts.month >= 7 ? parts.year : parts.year - 1;
+  return `${startYear}/${startYear + 1}`;
+}
+
+/**
+ * Memformat Hari, Tanggal dalam bahasa Indonesia (mis. "Selasa, 1 Desember 2026")
+ * berdasarkan tanggal yang dikonfigurasi pada soal. Mengembalikan "" bila belum diatur.
+ */
+export function formatExamIndonesianDayDate(
+  config?: Partial<ExamConfig> | null,
+): string {
+  const parts = extractExamDateParts(config);
+  if (!parts) return "";
+  const dayName = INDONESIAN_DAYS[parts.dayOfWeek] || "";
+  const monthName = INDONESIAN_MONTHS[parts.month - 1] || "";
+  if (!dayName || !monthName) return "";
+  return `${dayName}, ${parts.day} ${monthName} ${parts.year}`;
+}
+
+/**
+ * Memformat alokasi waktu ujian dari konfigurasi soal untuk tampilan kop cetak.
+ */
+export function formatExamTimeAllocation(
+  config?: Partial<ExamConfig> | null,
+): string {
+  if (!config) return "";
+  const isPR = (config.examMode || "").trim().toUpperCase() === "PR";
+  const startTime = (config.startTime || "").trim();
+  const endTime = (config.endTime || "").trim();
+  const tz = config.timezone ? ` ${config.timezone}` : "";
+  const duration =
+    typeof config.timeLimit === "number" && Number.isFinite(config.timeLimit) && config.timeLimit > 0
+      ? Math.round(config.timeLimit)
+      : 0;
+
+  if (isPR) {
+    if (duration > 0 && endTime) {
+      return `${duration} Menit (Batas ${endTime}${tz})`;
+    }
+    if (duration > 0) return `${duration} Menit`;
+    if (endTime) return `Maksimal ${endTime}${tz}`;
+    return "";
+  }
+
+  if (startTime && endTime) {
+    const windowStr = `${startTime} – ${endTime}${tz}`;
+    return duration > 0 ? `${windowStr} (${duration} Menit)` : windowStr;
+  }
+
+  if (duration > 0) return `${duration} Menit`;
+  if (startTime) return `${startTime}${tz}`;
+  return "";
+}
+
+export type AnswerSheetQuestionType =
+  | "MULTIPLE_CHOICE"
+  | "COMPLEX_MULTIPLE_CHOICE"
+  | "TRUE_FALSE"
+  | "MATCHING"
+  | "FILL_IN_THE_BLANK"
+  | "ESSAY"
+  | "QUESTIONNAIRE";
+
+export interface AnswerSheetItem {
+  id: string;
+  questionNumber: number;
+  type: AnswerSheetQuestionType;
+  optionLetters: string[];
+  trueFalseRowCount: number;
+  categoryLabels: [string, string];
+  matchingPairCount: number;
+}
+
+export interface AnswerSheetSection {
+  type: AnswerSheetQuestionType;
+  romanNumeral: string;
+  title: string;
+  instruction: string;
+  items: AnswerSheetItem[];
+}
+
+export interface AnswerSheetData {
+  totalQuestions: number;
+  sections: AnswerSheetSection[];
+}
+
+const SECTION_META: Record<
+  AnswerSheetQuestionType,
+  { title: string; instruction: string }
+> = {
+  MULTIPLE_CHOICE: {
+    title: "Pilihan Ganda",
+    instruction:
+      "Berilah tanda silang (X) atau lingkari satu huruf jawaban yang paling tepat.",
+  },
+  COMPLEX_MULTIPLE_CHOICE: {
+    title: "Pilihan Ganda Kompleks",
+    instruction:
+      "Berilah tanda centang (✓) atau silang (X) pada lebih dari satu pilihan jawaban yang benar.",
+  },
+  TRUE_FALSE: {
+    title: "Benar / Salah (Kategori)",
+    instruction:
+      "Berilah tanda silang (X) atau centang (✓) pada kolom pilihan yang sesuai untuk setiap pernyataan.",
+  },
+  MATCHING: {
+    title: "Menjodohkan",
+    instruction:
+      "Tuliskan huruf pasangan jawaban yang paling tepat pada kotak di sebelah nomor pernyataan.",
+  },
+  FILL_IN_THE_BLANK: {
+    title: "Isian Singkat",
+    instruction:
+      "Tuliskan jawaban singkat dengan jelas dan tepat pada kolom yang tersedia.",
+  },
+  ESSAY: {
+    title: "Uraian",
+    instruction:
+      "Tuliskan jawaban beserta langkah penyelesaian secara jelas dan rapi pada ruang yang tersedia.",
+  },
+  QUESTIONNAIRE: {
+    title: "Kuesioner / Angket",
+    instruction:
+      "Pilih atau tuliskan tanggapan yang paling sesuai dengan pendapat Anda.",
+  },
+};
+
+const ROMAN_NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
+
+function toOptionLetters(count: number): string[] {
+  const safeCount = Math.max(1, Math.min(26, Math.round(count)));
+  return Array.from({ length: safeCount }, (_, i) => String.fromCharCode(65 + i));
+}
+
+function normalizeAnswerSheetType(rawType: unknown): AnswerSheetQuestionType {
+  const t = String(rawType || "MULTIPLE_CHOICE")
+    .trim()
+    .toUpperCase();
+  if (
+    t === "MULTIPLE_CHOICE" ||
+    t === "COMPLEX_MULTIPLE_CHOICE" ||
+    t === "TRUE_FALSE" ||
+    t === "MATCHING" ||
+    t === "FILL_IN_THE_BLANK" ||
+    t === "ESSAY" ||
+    t === "QUESTIONNAIRE"
+  ) {
+    return t;
+  }
+  return "MULTIPLE_CHOICE";
+}
+
+/**
+ * Mengelompokkan seluruh butir soal (selain kartu INFO) menjadi struktur Lembar Jawaban
+ * dengan menjaga nomor urut asli setiap soal agar selaras 1:1 dengan Naskah Soal.
+ */
+export function buildAnswerSheetData(questions: Question[] = []): AnswerSheetData {
+  const sectionBuckets = new Map<AnswerSheetQuestionType, AnswerSheetItem[]>();
+  const sectionOrder: AnswerSheetQuestionType[] = [];
+
+  let questionNumber = 0;
+
+  for (let idx = 0; idx < questions.length; idx++) {
+    const q = questions[idx];
+    if (!q || isPrintInfoItem(q)) continue;
+    questionNumber += 1;
+
+    const qType = normalizeAnswerSheetType(
+      (q as unknown as { questionType?: string; type?: string }).questionType ||
+        (q as unknown as { type?: string }).type,
+    );
+
+    const optCount =
+      Array.isArray(q.options) && q.options.length > 0
+        ? q.options.length
+        : qType === "MULTIPLE_CHOICE" || qType === "COMPLEX_MULTIPLE_CHOICE"
+          ? 4
+          : 0;
+
+    const categoryLabels: [string, string] = [
+      (q.categoryLabels && q.categoryLabels[0]) || "Benar",
+      (q.categoryLabels && q.categoryLabels[1]) || "Salah",
+    ];
+
+    const item: AnswerSheetItem = {
+      id: q.id || `q-${idx + 1}`,
+      questionNumber,
+      type: qType,
+      optionLetters: optCount > 0 ? toOptionLetters(optCount) : [],
+      trueFalseRowCount: Array.isArray(q.trueFalseRows)
+        ? q.trueFalseRows.length
+        : 0,
+      categoryLabels,
+      matchingPairCount: Array.isArray(q.matchingPairs)
+        ? q.matchingPairs.length
+        : 0,
+    };
+
+    if (!sectionBuckets.has(qType)) {
+      sectionBuckets.set(qType, []);
+      sectionOrder.push(qType);
+    }
+    sectionBuckets.get(qType)!.push(item);
+  }
+
+  const sections: AnswerSheetSection[] = sectionOrder.map((type, sIdx) => ({
+    type,
+    romanNumeral: ROMAN_NUMERALS[sIdx] || String(sIdx + 1),
+    title: SECTION_META[type].title,
+    instruction: SECTION_META[type].instruction,
+    items: sectionBuckets.get(type) || [],
+  }));
+
+  return {
+    totalQuestions: questionNumber,
+    sections,
+  };
 }
 
 export function formatFormalExamTypeTitle(examType?: string): string {

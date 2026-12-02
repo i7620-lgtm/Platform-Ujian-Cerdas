@@ -2,12 +2,18 @@ import React, { useRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Exam, ChartData, TeacherProfile } from "../../../../types";
 import { XMarkIcon, PrinterIcon } from "../../../Icons";
-import { Columns2, List } from "lucide-react";
+import { Columns2, FileCheck2, List } from "lucide-react";
 import { sanitizeHtml } from "../../examUtils";
 import { renderMathInHtml } from "../../../../utils/mathRenderer";
 import { getSafeImageUrl } from "../../../../utils/mediaWhitelist";
 import { FormalPrintDocHeader } from "../../FormalPrintDocHeader";
-import { generateDynamicPetunjukUmum } from "../../printDocumentUtils";
+import { PrintAnswerSheet } from "./PrintAnswerSheet";
+import {
+  formatExamAcademicYear,
+  formatExamIndonesianDayDate,
+  formatExamTimeAllocation,
+  generateDynamicPetunjukUmum,
+} from "../../printDocumentUtils";
 import { storageService } from "../../../../services/storage";
 import { Scene3DViewer } from "../../../Scene3DViewer";
 import {
@@ -305,11 +311,13 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
 }) => {
   const printContainerRef = useRef<HTMLDivElement>(null);
   const [isTwoColOptions, setIsTwoColOptions] = useState(true);
+  const [includeAnswerSheet, setIncludeAnswerSheet] = useState(true);
   const [headerMode, setHeaderMode] = useState<"default" | "kop">("default");
   const [prevExamCode, setPrevExamCode] = useState(exam?.code);
   if (exam?.code !== prevExamCode) {
     setPrevExamCode(exam?.code);
     setHeaderMode("default");
+    setIncludeAnswerSheet(true);
   }
   const [fetchedProfile, setFetchedProfile] = useState<TeacherProfile | null>(null);
 
@@ -798,6 +806,31 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
             break-before: page !important;
             page-break-before: always !important;
           }
+
+          .print-answer-sheet-section {
+            break-before: page !important;
+            page-break-before: always !important;
+            margin-top: 0 !important;
+            padding-top: 0 !important;
+          }
+
+          .print-lj-student-inner {
+            padding: 8px 12px !important;
+          }
+
+          .print-lj-card {
+            padding: 7px 10px !important;
+          }
+
+          .print-lj-essay-card {
+            padding: 8px 12px !important;
+          }
+
+          .print-lj-table th,
+          .print-lj-table td {
+            padding: 3px 5px !important;
+            font-size: 9pt !important;
+          }
         }
 
         /* Screen Preview Rules for Print Soal Modal Container */
@@ -1062,6 +1095,11 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
   };
 
   const currentYear = new Date().getFullYear();
+  const academicYear = formatExamAcademicYear(exam.config);
+  const formattedDayDate = formatExamIndonesianDayDate(exam.config);
+  const formattedTimeAllocation = formatExamTimeAllocation(exam.config);
+  const resolvedDefaultAcademicYear =
+    academicYear || `${currentYear}/${currentYear + 1}`;
   const allQuestions = exam.questions || [];
   const actualQuestionsCount = allQuestions.filter((q) => !isInfoItem(q)).length;
   const infoCount = allQuestions.filter((q) => isInfoItem(q)).length;
@@ -1104,7 +1142,7 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
         </div>
 
         {/* Row 2 (Mobile) / Right Controls (Tablet & Desktop) */}
-        <div className="flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 min-w-0 shrink-0">
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2 min-w-0 shrink-0">
           {/* Tombol Pengalihan Tampilan Kop: Default vs Kop Sekolah */}
           <div className="flex items-center bg-slate-100 dark:bg-slate-700/60 p-0.5 rounded-lg border border-slate-200 dark:border-slate-600 shrink-0">
             <button
@@ -1137,7 +1175,7 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
           <button
             type="button"
             onClick={() => setIsTwoColOptions(!isTwoColOptions)}
-            className={`flex-1 sm:flex-initial min-w-0 min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap transition-all cursor-pointer ${
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               isTwoColOptions
                 ? "bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-900/40 dark:text-indigo-300 dark:border-indigo-700"
                 : "bg-white text-slate-600 border-slate-300 dark:bg-slate-700 dark:text-slate-300"
@@ -1157,8 +1195,27 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
 
           <button
             type="button"
+            onClick={() => setIncludeAnswerSheet((prev) => !prev)}
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+              includeAnswerSheet
+                ? "bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-900/40 dark:text-emerald-300 dark:border-emerald-700"
+                : "bg-white text-slate-600 border-slate-300 dark:bg-slate-700 dark:text-slate-300"
+            }`}
+            title="Sertakan Lembar Jawaban Siswa di bagian paling akhir dokumen"
+          >
+            <FileCheck2 className="w-3.5 h-3.5 shrink-0 sm:hidden" />
+            <span className="sm:hidden">
+              {includeAnswerSheet ? "✓ LJK" : "LJK"}
+            </span>
+            <span className="hidden sm:inline">
+              {includeAnswerSheet ? "✓ Lembar Jawaban" : "Tanpa Lembar Jawaban"}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => window.print()}
-            className="shrink-0 min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors shadow-sm cursor-pointer"
+            className="shrink-0 min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors shadow-sm cursor-pointer"
           >
             <PrinterIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="sm:hidden">Cetak PDF</span>
@@ -1189,12 +1246,13 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
               <FormalPrintDocHeader
                 profile={profile}
                 examType={exam.config?.examType}
+                academicYear={academicYear}
                 documentTitle="LEMBAR SOAL"
                 identityFields={[
                   { label: "MATA PELAJARAN", value: exam.config?.subject || "-" },
                   { label: "KELAS", value: exam.config?.classLevel || "-" },
-                  { label: "HARI, TANGGAL", value: "" },
-                  { label: "WAKTU", value: "" },
+                  { label: "HARI, TANGGAL", value: formattedDayDate },
+                  { label: "WAKTU", value: formattedTimeAllocation },
                 ]}
               />
             </div>
@@ -1226,7 +1284,7 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                     {exam.authorSchool || profile?.school || "UJIAN SEKOLAH / ASESMEN AKADEMIK"}
                   </h2>
                   <p className="text-[10px] sm:text-[11px] print:text-[11px] font-semibold text-slate-700">
-                    TAHUN PELAJARAN {currentYear}/{currentYear + 1}
+                    TAHUN PELAJARAN {resolvedDefaultAcademicYear}
                   </p>
                 </div>
                 <div className="text-right shrink-0">
@@ -1245,7 +1303,7 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                   <span className="font-bold">Mata Pelajaran:</span> {exam.config?.subject || "-"}
                 </div>
                 <div className="min-w-0 break-words">
-                  <span className="font-bold">Alokasi Waktu:</span> {exam.config?.timeLimit ? `${exam.config.timeLimit} Menit` : "Sesuai Jadwal"}
+                  <span className="font-bold">Alokasi Waktu:</span> {formattedTimeAllocation || "Sesuai Jadwal"}
                 </div>
                 <div className="min-w-0 break-words">
                   <span className="font-bold">Kelas / Jenjang:</span> {exam.config?.classLevel || "-"}
@@ -1253,6 +1311,11 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                 <div className="min-w-0 break-words">
                   <span className="font-bold">Jumlah Soal:</span> {actualQuestionsCount} Butir ({exam.code})
                 </div>
+                {formattedDayDate && (
+                  <div className="col-span-2 min-w-0 break-words">
+                    <span className="font-bold">Hari, Tanggal:</span> {formattedDayDate}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1523,6 +1586,18 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
             );
           })}
         </div>
+
+        {/* Lampiran Akhir: Lembar Jawaban Siswa (halaman baru otomatis saat cetak) */}
+        {includeAnswerSheet && (
+          <PrintAnswerSheet
+            exam={exam}
+            profile={profile}
+            headerMode={headerMode}
+            academicYear={academicYear}
+            formattedDayDate={formattedDayDate}
+            formattedTimeAllocation={formattedTimeAllocation}
+          />
+        )}
       </div>
     </div>,
     portalRoot,
