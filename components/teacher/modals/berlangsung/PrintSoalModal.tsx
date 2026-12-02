@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Exam, ChartData, TeacherProfile } from "../../../../types";
 import { XMarkIcon, PrinterIcon } from "../../../Icons";
-import { Columns2, FileCheck2, List } from "lucide-react";
+import { Columns2, FileCheck2, List, Shrink } from "lucide-react";
 import { sanitizeHtml } from "../../examUtils";
 import { renderMathInHtml } from "../../../../utils/mathRenderer";
 import { getSafeImageUrl } from "../../../../utils/mediaWhitelist";
@@ -13,6 +13,8 @@ import {
   formatExamIndonesianDayDate,
   formatExamTimeAllocation,
   generateDynamicPetunjukUmum,
+  getPrintDensityMetrics,
+  shouldRenderTwoColumns,
 } from "../../printDocumentUtils";
 import { storageService } from "../../../../services/storage";
 import { Scene3DViewer } from "../../../Scene3DViewer";
@@ -311,12 +313,15 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
 }) => {
   const printContainerRef = useRef<HTMLDivElement>(null);
   const [isTwoColOptions, setIsTwoColOptions] = useState(true);
+  const [isCompactPaper, setIsCompactPaper] = useState(false);
   const [includeAnswerSheet, setIncludeAnswerSheet] = useState(true);
   const [headerMode, setHeaderMode] = useState<"default" | "kop">("default");
   const [prevExamCode, setPrevExamCode] = useState(exam?.code);
   if (exam?.code !== prevExamCode) {
     setPrevExamCode(exam?.code);
     setHeaderMode("default");
+    setIsTwoColOptions(true);
+    setIsCompactPaper(false);
     setIncludeAnswerSheet(true);
   }
   const [fetchedProfile, setFetchedProfile] = useState<TeacherProfile | null>(null);
@@ -337,13 +342,16 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
+      const existingBefore = document.getElementById("print-style");
+      if (existingBefore) existingBefore.remove();
+      const density = getPrintDensityMetrics(isCompactPaper);
       const style = document.createElement("style");
       style.id = "print-style";
       style.innerHTML = `
         @media print {
           @page {
             size: A4 portrait;
-            margin: 12mm 14mm 12mm 14mm;
+            margin: ${density.pageMarginCss};
           }
 
           /* Reset html & body to allow natural multi-page pagination */
@@ -409,14 +417,14 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
             padding: 0 !important;
             background: #ffffff !important;
             color: #000000 !important;
-            font-size: 10pt !important;
-            line-height: 1.45 !important;
+            font-size: ${density.printFontPt}pt !important;
+            line-height: ${density.lineHeight} !important;
           }
 
           /* Compact Paragraphs inside questions */
           .print-soal-content p {
             margin-top: 0 !important;
-            margin-bottom: 4px !important;
+            margin-bottom: ${density.paragraphGapPx}px !important;
           }
           .print-soal-content p:last-child {
             margin-bottom: 0 !important;
@@ -1048,6 +1056,77 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
             padding-bottom: 2px !important;
           }
         }
+
+        /* Mode Hemat Kertas: line spacing sangat rapat (1.05) + spasi elemen ringkas di layar & cetak */
+        .print-soal-content.print-hemat-kertas {
+          line-height: 1.05 !important;
+        }
+        .print-soal-content.print-hemat-kertas :is(p, div, span, li, td, th, h1, h2, h3, h4):not(.katex *):not(.math-visual):not(.math-visual *):not(.print-lj-bubble) {
+          line-height: 1.05 !important;
+        }
+        .print-soal-content.print-hemat-kertas .katex,
+        .print-soal-content.print-hemat-kertas .math-visual {
+          line-height: 1.2 !important;
+        }
+        .print-soal-content.print-hemat-kertas p {
+          margin-top: 0 !important;
+          margin-bottom: 1.5px !important;
+        }
+        .print-soal-content.print-hemat-kertas p:last-child {
+          margin-bottom: 0 !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-soal-header {
+          margin-bottom: 5px !important;
+          padding-bottom: 3px !important;
+        }
+        .print-soal-content.print-hemat-kertas .school-letterhead-root .letterhead-divider-double {
+          margin: 2px 0 3px 0 !important;
+        }
+        .print-soal-content.print-hemat-kertas .formal-title-container {
+          margin: 1px 0 2px 0 !important;
+        }
+        .print-soal-content.print-hemat-kertas .formal-id-block {
+          margin: 2px auto 3px auto !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-petunjuk-container {
+          margin-top: 2px !important;
+          margin-bottom: 4px !important;
+          font-size: 11px !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-petunjuk-list li {
+          margin-top: 0 !important;
+          margin-bottom: 0.5px !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-selamat-bekerja {
+          margin-top: 3px !important;
+          margin-bottom: 4px !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-question-card {
+          margin-bottom: 0 !important;
+          padding-bottom: 0 !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-info-card {
+          padding: 6px 10px !important;
+          margin-top: 2px !important;
+          margin-bottom: 2px !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-question-options {
+          margin-top: 2px !important;
+          row-gap: 1px !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-question-options > * + * {
+          margin-top: 1px !important;
+        }
+        .print-soal-content.print-hemat-kertas th,
+        .print-soal-content.print-hemat-kertas td {
+          padding: 2px 5px !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-lj-student-inner {
+          padding: 5px 8px !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-lj-essay-card {
+          padding: 5px 8px !important;
+        }
       `;
       document.head.appendChild(style);
 
@@ -1060,7 +1139,7 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
         }
       };
     }
-  }, [isOpen]);
+  }, [isOpen, isCompactPaper]);
 
   if (!isOpen || !exam) return null;
 
@@ -1077,15 +1156,6 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
     if (!rawHtml) return "";
     const sanitized = sanitizeHtml(rawHtml, { forPrint: true });
     return renderMathInHtml(sanitized);
-  };
-
-  const shouldRenderTwoColumns = (options?: string[]): boolean => {
-    if (!options || options.length <= 1) return false;
-    return options.every((opt) => {
-      if (!opt) return true;
-      const plain = opt.replace(/<[^>]*>/g, "").trim();
-      return plain.length <= 32;
-    });
   };
 
   const isInfoItem = (q: any): boolean => {
@@ -1121,10 +1191,11 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                 <span className="sm:hidden">
-                  {exam.config?.subject || "Ujian"} · {actualQuestionsCount} Soal
+                  {exam.config?.subject || "Ujian"} · {actualQuestionsCount} Soal{isCompactPaper ? " · Hemat Kertas" : ""}
                 </span>
                 <span className="hidden sm:inline">
-                  {exam.config?.subject || "Ujian"} • {actualQuestionsCount} Butir Soal • Format Cetak Hemat Kertas
+                  {exam.config?.subject || "Ujian"} • {actualQuestionsCount} Butir Soal •{" "}
+                  {isCompactPaper ? "Mode Hemat Kertas" : "Format Cetak Standar"}
                 </span>
               </p>
             </div>
@@ -1180,17 +1251,31 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                 ? "bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-900/40 dark:text-indigo-300 dark:border-indigo-700"
                 : "bg-white text-slate-600 border-slate-300 dark:bg-slate-700 dark:text-slate-300"
             }`}
-            title="Opsi jawaban pendek disusun 2 kolom untuk menghemat kertas"
+            title="Susun opsi jawaban pendek menjadi 2 kolom (Mode Standar)"
           >
             {isTwoColOptions ? (
               <Columns2 className="w-3.5 h-3.5 shrink-0 sm:hidden" />
             ) : (
               <List className="w-3.5 h-3.5 shrink-0 sm:hidden" />
             )}
-            <span className="sm:hidden">{isTwoColOptions ? "2 Kolom" : "1 Kolom"}</span>
+            <span className="sm:hidden">{isTwoColOptions ? "✓ 2 Kolom" : "1 Kolom"}</span>
             <span className="hidden sm:inline">
-              {isTwoColOptions ? "✓ Opsi 2 Kolom (Hemat Kertas)" : "Opsi 1 Kolom"}
+              {isTwoColOptions ? "✓ 2 Kolom" : "1 Kolom"}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsCompactPaper((prev) => !prev)}
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+              isCompactPaper
+                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-700"
+                : "bg-white text-slate-600 border-slate-300 dark:bg-slate-700 dark:text-slate-300"
+            }`}
+            title="Rapatkan jarak baris (line spacing) dan margin cetak agar lebih hemat kertas"
+          >
+            <Shrink className="w-3.5 h-3.5 shrink-0 sm:hidden" />
+            <span>{isCompactPaper ? "✓ Hemat Kertas" : "Hemat Kertas"}</span>
           </button>
 
           <button
@@ -1236,7 +1321,7 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
 
       {/* Printable Sheet (Calibrated A4 Width 794px with 14mm padding) */}
       <div
-        className="print-soal-content w-full max-w-[794px] mx-auto bg-white px-3 py-4 sm:px-[14mm] sm:py-[12mm] print:px-0 print:py-0 text-black box-border"
+        className={`print-soal-content ${isCompactPaper ? "print-hemat-kertas" : ""} w-full max-w-[794px] mx-auto bg-white px-3 py-4 sm:px-[14mm] sm:py-[12mm] print:px-0 print:py-0 text-black box-border`}
         ref={printContainerRef}
       >
         {/* Render Kop Sekolah Resmi jika mode "kop", atau Kop Soal Standar jika mode "default" */}
@@ -1327,7 +1412,7 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
         )}
 
         {/* Questions List */}
-        <div className="space-y-4 min-w-0 max-w-full">
+        <div className={`print-questions-list min-w-0 max-w-full ${isCompactPaper ? "space-y-1.5" : "space-y-4"}`}>
           {allQuestions.map((q, idx) => {
             const isInfo = isInfoItem(q);
             const questionNumber = allQuestions
@@ -1596,6 +1681,7 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
             academicYear={academicYear}
             formattedDayDate={formattedDayDate}
             formattedTimeAllocation={formattedTimeAllocation}
+            isCompactPaper={isCompactPaper}
           />
         )}
       </div>

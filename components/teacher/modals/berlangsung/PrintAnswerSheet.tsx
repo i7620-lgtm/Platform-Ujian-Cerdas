@@ -10,6 +10,7 @@ interface PrintAnswerSheetProps {
   academicYear: string | null;
   formattedDayDate: string;
   formattedTimeAllocation: string;
+  isCompactPaper?: boolean;
 }
 
 export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
@@ -19,6 +20,7 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
   academicYear,
   formattedDayDate,
   formattedTimeAllocation,
+  isCompactPaper = false,
 }) => {
   const answerSheet = React.useMemo(
     () => buildAnswerSheetData(exam.questions || []),
@@ -109,8 +111,16 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
       )}
 
       {/* Kotak Identitas Peserta & Nilai */}
-      <div className="print-lj-student-box border border-black flex items-stretch mb-4 print:mb-3 text-[11px] sm:text-xs print:text-[11px]">
-        <div className="print-lj-student-inner flex-1 p-2.5 sm:p-3 space-y-2 min-w-0">
+      <div
+        className={`print-lj-student-box border border-black flex items-stretch text-[11px] sm:text-xs print:text-[11px] ${
+          isCompactPaper ? "mb-2.5 print:mb-2" : "mb-4 print:mb-3"
+        }`}
+      >
+        <div
+          className={`print-lj-student-inner flex-1 min-w-0 ${
+            isCompactPaper ? "p-2 space-y-1" : "p-2.5 sm:p-3 space-y-2"
+          }`}
+        >
           <div className="flex items-end gap-2">
             <span className="font-bold w-[115px] sm:w-[130px] print:w-[125px] shrink-0">
               Nama Lengkap
@@ -137,12 +147,12 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
           <div className="bg-slate-100 border-b border-black py-1 text-center font-extrabold text-[10px] uppercase tracking-wider">
             NILAI
           </div>
-          <div className="flex-1 min-h-[54px]" />
+          <div className="flex-1 min-h-[48px]" />
         </div>
       </div>
 
       {/* Seksi Jawaban Berdasarkan Tipe Soal (Penomoran Selaras 1..N dengan Naskah Soal) */}
-      <div className="space-y-5 print:space-y-3.5">
+      <div className={isCompactPaper ? "space-y-2.5 print:space-y-2" : "space-y-5 print:space-y-3.5"}>
         {answerSheet.sections.map((section) => {
           const maxOptions = section.items.reduce(
             (max, it) => Math.max(max, it.optionLetters.length),
@@ -151,7 +161,11 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
 
           return (
             <div key={section.type} className="print-lj-section min-w-0 max-w-full">
-              <div className="mb-2 print:mb-1.5 border-b border-black/40 pb-1 break-after-avoid">
+              <div
+                className={`border-b border-black/40 break-after-avoid ${
+                  isCompactPaper ? "mb-1 print:mb-0.5 pb-0.5" : "mb-2 print:mb-1.5 pb-1"
+                }`}
+              >
                 <h3 className="text-xs sm:text-[13px] print:text-[11.5px] font-extrabold uppercase tracking-wide text-black">
                   {section.romanNumeral}. {section.title}
                 </h3>
@@ -163,10 +177,18 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
               {/* 1. Pilihan Ganda */}
               {section.type === "MULTIPLE_CHOICE" && (
                 <div
-                  className={`grid gap-x-5 gap-y-2 print:gap-y-1.5 ${
-                    maxOptions <= 5
-                      ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 print:grid-cols-3"
-                      : "grid-cols-1 sm:grid-cols-2 print:grid-cols-2"
+                  className={`grid ${
+                    isCompactPaper
+                      ? `gap-x-3 gap-y-1 print:gap-y-0.5 ${
+                          maxOptions <= 4
+                            ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 print:grid-cols-4"
+                            : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 print:grid-cols-3"
+                        }`
+                      : `gap-x-5 gap-y-2 print:gap-y-1.5 ${
+                          maxOptions <= 5
+                            ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 print:grid-cols-3"
+                            : "grid-cols-1 sm:grid-cols-2 print:grid-cols-2"
+                        }`
                   }`}
                 >
                   {section.items.map((item) => (
@@ -181,7 +203,7 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
                         {item.optionLetters.map((letter) => (
                           <span
                             key={letter}
-                            className="w-[20px] h-[20px] print:w-[18px] print:h-[18px] rounded-full border border-black inline-flex items-center justify-center text-[10px] font-bold leading-none select-none"
+                            className="print-lj-bubble w-[20px] h-[20px] print:w-[18px] print:h-[18px] rounded-full border border-black inline-flex items-center justify-center text-[10px] font-bold leading-none select-none"
                           >
                             {letter}
                           </span>
@@ -207,7 +229,7 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
                         {item.optionLetters.map((letter) => (
                           <span
                             key={letter}
-                            className="w-[20px] h-[20px] print:w-[18px] print:h-[18px] rounded-[2px] border border-black inline-flex items-center justify-center text-[10px] font-bold leading-none select-none"
+                            className="print-lj-bubble w-[20px] h-[20px] print:w-[18px] print:h-[18px] rounded-[2px] border border-black inline-flex items-center justify-center text-[10px] font-bold leading-none select-none"
                           >
                             {letter}
                           </span>
@@ -324,7 +346,7 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
 
               {/* 6. Uraian / Essay */}
               {section.type === "ESSAY" && (
-                <div className="space-y-3 print:space-y-2.5">
+                <div className={isCompactPaper ? "space-y-2 print:space-y-1.5" : "space-y-3 print:space-y-2.5"}>
                   {section.items.map((item) => (
                     <div
                       key={item.id}
@@ -333,11 +355,13 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
                       <p className="text-xs print:text-[11px] font-bold mb-1 tabular-nums">
                         No. {item.questionNumber}.
                       </p>
-                      <div className="space-y-4 print:space-y-3.5 pt-1">
+                      <div className={isCompactPaper ? "space-y-2.5 pt-0.5" : "space-y-4 print:space-y-3.5 pt-1"}>
                         <div className="border-b border-dashed border-slate-500 print:border-black/70 h-3" />
                         <div className="border-b border-dashed border-slate-500 print:border-black/70 h-3" />
                         <div className="border-b border-dashed border-slate-500 print:border-black/70 h-3" />
-                        <div className="border-b border-dashed border-slate-500 print:border-black/70 h-3" />
+                        {!isCompactPaper && (
+                          <div className="border-b border-dashed border-slate-500 print:border-black/70 h-3" />
+                        )}
                       </div>
                     </div>
                   ))}
@@ -360,7 +384,7 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
                           {item.optionLetters.map((letter) => (
                             <span
                               key={letter}
-                              className="w-[20px] h-[20px] print:w-[18px] print:h-[18px] rounded-full border border-black inline-flex items-center justify-center text-[10px] font-bold leading-none select-none"
+                              className="print-lj-bubble w-[20px] h-[20px] print:w-[18px] print:h-[18px] rounded-full border border-black inline-flex items-center justify-center text-[10px] font-bold leading-none select-none"
                             >
                               {letter}
                             </span>

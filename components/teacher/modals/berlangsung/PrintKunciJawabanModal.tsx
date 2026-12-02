@@ -2,10 +2,15 @@ import React, { useRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Exam, Question, TeacherProfile, ChartData } from "../../../../types";
 import { XMarkIcon, PrinterIcon, CheckCircleIcon } from "../../../Icons";
+import { Columns2, List, Shrink } from "lucide-react";
 import { sanitizeHtml, parseList, isAnswerMatch } from "../../examUtils";
 import { renderMathInHtml } from "../../../../utils/mathRenderer";
 import { getSafeImageUrl } from "../../../../utils/mediaWhitelist";
 import { FormalPrintDocHeader } from "../../FormalPrintDocHeader";
+import {
+  getPrintDensityMetrics,
+  shouldRenderTwoColumns,
+} from "../../printDocumentUtils";
 import { storageService } from "../../../../services/storage";
 import { Scene3DViewer } from "../../../Scene3DViewer";
 import {
@@ -300,11 +305,15 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
   teacherProfile,
 }) => {
   const printContainerRef = useRef<HTMLDivElement>(null);
+  const [isTwoColOptions, setIsTwoColOptions] = useState(true);
+  const [isCompactPaper, setIsCompactPaper] = useState(false);
   const [headerMode, setHeaderMode] = useState<"default" | "kop">("default");
   const [prevExamCode, setPrevExamCode] = useState(exam?.code);
   if (exam?.code !== prevExamCode) {
     setPrevExamCode(exam?.code);
     setHeaderMode("default");
+    setIsTwoColOptions(true);
+    setIsCompactPaper(false);
   }
   const [fetchedProfile, setFetchedProfile] = useState<TeacherProfile | null>(null);
 
@@ -484,13 +493,14 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
       const existing = document.getElementById(styleId);
       if (existing) existing.remove();
 
+      const density = getPrintDensityMetrics(isCompactPaper);
       const style = document.createElement("style");
       style.id = styleId;
       style.innerHTML = `
         @media print {
           @page {
             size: A4 portrait;
-            margin: 12mm 14mm 12mm 14mm;
+            margin: ${density.pageMarginCss};
           }
 
           /* Reset html & body to allow natural multi-page pagination */
@@ -504,8 +514,8 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
             padding: 0 !important;
             background: #ffffff !important;
             color: #000000 !important;
-            font-size: 10pt !important;
-            line-height: 1.45 !important;
+            font-size: ${density.printFontPt}pt !important;
+            line-height: ${density.lineHeight} !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -561,8 +571,8 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
             background: #ffffff !important;
             color: #000000 !important;
             box-shadow: none !important;
-            font-size: 10pt !important;
-            line-height: 1.45 !important;
+            font-size: ${density.printFontPt}pt !important;
+            line-height: ${density.lineHeight} !important;
           }
 
           .print-kunci-header {
@@ -1048,6 +1058,37 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
             padding-bottom: 2px !important;
           }
         }
+
+        /* Mode Hemat Kertas: line spacing sangat rapat (1.05) + kartu pembahasan & tabel ringkas */
+        .print-kunci-content.print-hemat-kertas {
+          line-height: 1.05 !important;
+        }
+        .print-kunci-content.print-hemat-kertas :is(p, div, span, li, td, th, h1, h2, h3, h4):not(.katex *):not(.math-visual):not(.math-visual *) {
+          line-height: 1.05 !important;
+        }
+        .print-kunci-content.print-hemat-kertas .katex,
+        .print-kunci-content.print-hemat-kertas .math-visual {
+          line-height: 1.2 !important;
+        }
+        .print-kunci-content.print-hemat-kertas .print-kunci-header {
+          margin-bottom: 6px !important;
+          padding-bottom: 4px !important;
+        }
+        .print-kunci-content.print-hemat-kertas .print-kunci-section-title {
+          padding: 3px 8px !important;
+          margin-bottom: 6px !important;
+        }
+        .print-kunci-content.print-hemat-kertas .avoid-break {
+          padding: 6px 8px !important;
+        }
+        .print-kunci-content.print-hemat-kertas .avoid-break > * + * {
+          margin-top: 4px !important;
+        }
+        .print-kunci-content.print-hemat-kertas table:not(.default-identity-table) th,
+        .print-kunci-content.print-hemat-kertas table:not(.default-identity-table) td {
+          padding: 2px 5px !important;
+          line-height: 1.05 !important;
+        }
       `;
       document.head.appendChild(style);
       return () => {
@@ -1059,7 +1100,7 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
         }
       };
     }
-  }, [isOpen]);
+  }, [isOpen, isCompactPaper]);
 
   if (!isOpen || !exam) return null;
 
@@ -1091,10 +1132,11 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                 <span className="sm:hidden">
-                  {exam.config?.subject || "Ujian"} · {actualQuestions.length} Soal
+                  {exam.config?.subject || "Ujian"} · {actualQuestions.length} Soal{isCompactPaper ? " · Hemat Kertas" : ""}
                 </span>
                 <span className="hidden sm:inline">
-                  {exam.config?.subject || "Ujian"} • {actualQuestions.length} Butir Soal • Format Cetak Standar PDF
+                  {exam.config?.subject || "Ujian"} • {actualQuestions.length} Butir Soal •{" "}
+                  {isCompactPaper ? "Mode Hemat Kertas" : "Format Cetak Standar"}
                 </span>
               </p>
             </div>
@@ -1112,7 +1154,7 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
         </div>
 
         {/* Row 2 (Mobile) / Right Controls (Tablet & Desktop) */}
-        <div className="flex items-center justify-between sm:justify-end gap-2 min-w-0 shrink-0">
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2 min-w-0 shrink-0">
           {/* Tombol Pengalihan Tampilan Kop: Default vs Kop Sekolah */}
           <div className="flex items-center bg-slate-100 dark:bg-slate-700/60 p-0.5 rounded-lg border border-slate-200 dark:border-slate-600 shrink-0">
             <button
@@ -1144,8 +1186,40 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
 
           <button
             type="button"
+            onClick={() => setIsTwoColOptions((prev) => !prev)}
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+              isTwoColOptions
+                ? "bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-900/40 dark:text-indigo-300 dark:border-indigo-700"
+                : "bg-white text-slate-600 border-slate-300 dark:bg-slate-700 dark:text-slate-300"
+            }`}
+            title="Susun opsi jawaban pendek menjadi 2 kolom (Mode Standar)"
+          >
+            {isTwoColOptions ? (
+              <Columns2 className="w-3.5 h-3.5 shrink-0 sm:hidden" />
+            ) : (
+              <List className="w-3.5 h-3.5 shrink-0 sm:hidden" />
+            )}
+            <span>{isTwoColOptions ? "✓ 2 Kolom" : "1 Kolom"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsCompactPaper((prev) => !prev)}
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+              isCompactPaper
+                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-700"
+                : "bg-white text-slate-600 border-slate-300 dark:bg-slate-700 dark:text-slate-300"
+            }`}
+            title="Rapatkan jarak baris (line spacing) dan margin cetak agar lebih hemat kertas"
+          >
+            <Shrink className="w-3.5 h-3.5 shrink-0 sm:hidden" />
+            <span>{isCompactPaper ? "✓ Hemat Kertas" : "Hemat Kertas"}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => window.print()}
-            className="shrink-0 min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors shadow-sm cursor-pointer"
+            className="shrink-0 min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors shadow-sm cursor-pointer"
           >
             <PrinterIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="sm:hidden">Cetak PDF</span>
@@ -1166,7 +1240,7 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
 
       {/* Printable Sheet (Calibrated A4 Width 794px with 14mm padding) */}
       <div
-        className="print-kunci-content w-full max-w-[794px] mx-auto bg-white px-3 py-4 sm:px-[14mm] sm:py-[12mm] print:px-0 print:py-0 text-black box-border"
+        className={`print-kunci-content ${isCompactPaper ? "print-hemat-kertas" : ""} w-full max-w-[794px] mx-auto bg-white px-3 py-4 sm:px-[14mm] sm:py-[12mm] print:px-0 print:py-0 text-black box-border`}
         ref={printContainerRef}
       >
         {/* Render Kop Sekolah Resmi jika mode "kop", atau Kop Resmi Standar jika mode "default" */}
@@ -1288,7 +1362,7 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
             II. Pembahasan Butir Soal Terperinci
           </div>
 
-          <div className="space-y-4 sm:space-y-5 print:space-y-5 min-w-0 max-w-full">
+          <div className={isCompactPaper ? "space-y-1.5 min-w-0 max-w-full" : "space-y-4 sm:space-y-5 print:space-y-5 min-w-0 max-w-full"}>
             {actualQuestions.map((q, qIdx) => {
               const explanation = getExplanation(q);
               const tfRows = q.questionType === "TRUE_FALSE" ? getTrueFalseRows(q) : [];
@@ -1351,13 +1425,21 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
 
                   {/* Pilihan Ganda (MC) */}
                   {q.questionType === "MULTIPLE_CHOICE" && q.options && (
-                    <div className="space-y-1.5 pl-1 sm:pl-2 print:pl-2 min-w-0 max-w-full">
+                    <div
+                      className={`pl-1 sm:pl-2 print:pl-2 min-w-0 max-w-full ${
+                        isTwoColOptions && shouldRenderTwoColumns(q.options, 26)
+                          ? "grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-3 gap-y-1"
+                          : isCompactPaper
+                            ? "space-y-0.5"
+                            : "space-y-1.5"
+                      }`}
+                    >
                       {q.options.map((opt, oIdx) => {
                         const isCorrect = isCorrectMCOption(q, opt, oIdx);
                         return (
                           <div
                             key={oIdx}
-                            className={`flex items-baseline gap-1.5 sm:gap-2 print:gap-2 p-1.5 rounded border text-[11px] sm:text-xs print:text-xs min-w-0 max-w-full ${
+                            className={`flex items-baseline gap-1.5 sm:gap-2 print:gap-2 ${isCompactPaper ? "p-1" : "p-1.5"} rounded border text-[11px] sm:text-xs print:text-xs min-w-0 max-w-full ${
                               isCorrect
                                 ? "bg-emerald-50 border-emerald-400 font-bold text-emerald-950"
                                 : "border-transparent text-slate-700"
@@ -1392,13 +1474,21 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
 
                   {/* Pilihan Ganda Kompleks (CMC) */}
                   {q.questionType === "COMPLEX_MULTIPLE_CHOICE" && q.options && (
-                    <div className="space-y-1.5 pl-1 sm:pl-2 print:pl-2 min-w-0 max-w-full">
+                    <div
+                      className={`pl-1 sm:pl-2 print:pl-2 min-w-0 max-w-full ${
+                        isTwoColOptions && shouldRenderTwoColumns(q.options, 26)
+                          ? "grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-3 gap-y-1"
+                          : isCompactPaper
+                            ? "space-y-0.5"
+                            : "space-y-1.5"
+                      }`}
+                    >
                       {q.options.map((opt, oIdx) => {
                         const isSelected = isCorrectCMCOption(q, opt, oIdx);
                         return (
                           <div
                             key={oIdx}
-                            className={`flex items-baseline gap-1.5 sm:gap-2 print:gap-2 p-1.5 rounded border text-[11px] sm:text-xs print:text-xs min-w-0 max-w-full ${
+                            className={`flex items-baseline gap-1.5 sm:gap-2 print:gap-2 ${isCompactPaper ? "p-1" : "p-1.5"} rounded border text-[11px] sm:text-xs print:text-xs min-w-0 max-w-full ${
                               isSelected
                                 ? "bg-emerald-50 border-emerald-400 font-bold text-emerald-950"
                                 : "border-transparent text-slate-700"

@@ -445,3 +445,46 @@ export function generateDynamicPetunjukUmum(questions: Question[] = []): string[
 
   return instructions;
 }
+
+export function shouldRenderTwoColumns(
+  options?: string[],
+  maxPlainLength = 32,
+): boolean {
+  if (!options || options.length <= 1) return false;
+  return options.every((opt) => {
+    if (!opt) return true;
+    const plain = opt.replace(/<[^>]*>/g, "").trim();
+    return plain.length <= maxPlainLength;
+  });
+}
+
+export interface PrintDensityMetrics {
+  mode: "standard" | "compact";
+  lineHeight: number;
+  printFontPt: number;
+  pageMarginCss: string;
+  paragraphGapPx: number;
+  cardGapPx: number;
+}
+
+export function getPrintDensityMetrics(isCompactPaper: boolean): PrintDensityMetrics {
+  if (isCompactPaper) {
+    return {
+      mode: "compact",
+      lineHeight: 1.05,
+      printFontPt: 9,
+      pageMarginCss: "8mm 11mm 8mm 11mm",
+      paragraphGapPx: 1,
+      cardGapPx: 6,
+    };
+  }
+  return {
+    mode: "standard",
+    lineHeight: 1.45,
+    printFontPt: 10,
+    pageMarginCss: "12mm 14mm 12mm 14mm",
+    paragraphGapPx: 4,
+    cardGapPx: 12,
+  };
+}
+

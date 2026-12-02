@@ -5,6 +5,8 @@ import {
   formatExamAcademicYear,
   formatExamIndonesianDayDate,
   formatExamTimeAllocation,
+  getPrintDensityMetrics,
+  shouldRenderTwoColumns,
 } from "../components/teacher/printDocumentUtils";
 import type { ExamConfig, Question } from "../types";
 
@@ -81,5 +83,16 @@ describe("printDocumentUtils", () => {
     expect(result.sections[0].items[0].questionNumber).toBe(1);
     expect(result.sections[0].items[0].optionLetters).toEqual(["A", "B", "C", "D"]);
     expect(result.sections[1].items[0].questionNumber).toBe(2);
+  });
+
+  it("evaluates 2-column eligibility and compact print density metrics", () => {
+    expect(shouldRenderTwoColumns(["A", "B", "C", "D"])).toBe(true);
+    expect(shouldRenderTwoColumns(["A".repeat(40), "B"])).toBe(false);
+
+    const standard = getPrintDensityMetrics(false);
+    const compact = getPrintDensityMetrics(true);
+    expect(compact.lineHeight).toBeLessThan(standard.lineHeight);
+    expect(compact.lineHeight).toBeGreaterThanOrEqual(1.0);
+    expect(compact.cardGapPx).toBeLessThan(standard.cardGapPx);
   });
 });

@@ -6,6 +6,8 @@ import {
   formatExamAcademicYear,
   formatExamIndonesianDayDate,
   formatExamTimeAllocation,
+  getPrintDensityMetrics,
+  shouldRenderTwoColumns,
 } from "./printDocumentUtils";
 import type { ExamConfig, Question } from "../../types";
 
@@ -202,4 +204,33 @@ test("buildAnswerSheetData excludes INFO cards while keeping 1..N question numbe
   assert.equal(sheet.sections[3].items[0].matchingPairCount, 2);
   assert.equal(sheet.sections[4].items[0].questionNumber, 5);
   assert.equal(sheet.sections[5].items[0].questionNumber, 6);
+});
+
+test("shouldRenderTwoColumns handles short HTML options vs long options", () => {
+  assert.equal(
+    shouldRenderTwoColumns(["<p>12 cm</p>", "<p>15 cm</p>", "<p>18 cm</p>", "<p>20 cm</p>"]),
+    true,
+  );
+  assert.equal(
+    shouldRenderTwoColumns([
+      "Kalimat pilihan jawaban yang sangat panjang sekali sehingga tidak muat dua kolom",
+      "Pendek",
+    ]),
+    false,
+  );
+  assert.equal(shouldRenderTwoColumns(["Hanya satu"]), false);
+  assert.equal(shouldRenderTwoColumns([]), false);
+});
+
+test("getPrintDensityMetrics provides tighter Hemat Kertas spacing than standard without overlapping glyphs", () => {
+  const std = getPrintDensityMetrics(false);
+  const compact = getPrintDensityMetrics(true);
+
+  assert.equal(std.mode, "standard");
+  assert.equal(compact.mode, "compact");
+  assert.ok(compact.lineHeight < std.lineHeight);
+  assert.ok(compact.lineHeight >= 1.0 && compact.lineHeight <= 1.15);
+  assert.ok(compact.printFontPt < std.printFontPt);
+  assert.ok(compact.cardGapPx < std.cardGapPx);
+  assert.ok(compact.paragraphGapPx < std.paragraphGapPx);
 });
