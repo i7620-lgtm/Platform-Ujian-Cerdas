@@ -24,7 +24,7 @@ import {
 import {
   mergeSchoolRegistrationIntoConfig,
   mergeSupplementalSchoolDataIntoConfig,
-} from "../../shared/schoolRegistrationCore";
+} from "./schoolSessionUtils";
 import { showAlertModal, showToast } from "../../stores/feedbackStore";
 
 export type TimeLeft = CountdownParts;
