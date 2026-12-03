@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import type { Exam, Student } from "../../../types";
 import {
   ClockIcon,
@@ -14,8 +14,10 @@ import {
   LogoIcon,
   UserIcon,
   BookOpenIcon,
+  InformationCircleIcon,
 } from "../../Icons";
 import { isOvertimeAllowedForExam } from "../../../utils/scheduleUtils";
+import { KioskRulesInfoModal } from "./KioskRulesInfoModal";
 
 export interface StudentExamIntroModalProps {
   exam: Exam;
@@ -34,6 +36,7 @@ export const StudentExamIntroModal: React.FC<StudentExamIntroModalProps> = ({
   isDarkMode,
   toggleTheme,
 }) => {
+  const [showKioskInfo, setShowKioskInfo] = useState(false);
   const isPreview = student?.class === "PREVIEW" || student?.studentId?.includes("PREVIEW");
   const scorableQuestions = exam.questions?.filter((q) => q.questionType !== "INFO") || [];
   const totalQuestionsCount = scorableQuestions.length > 0 ? scorableQuestions.length : (exam.questions?.length || 0);
@@ -240,10 +243,21 @@ export const StudentExamIntroModal: React.FC<StudentExamIntroModalProps> = ({
                 <div className="w-9 h-9 rounded-xl bg-rose-100/70 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                   <LockClosedIcon className="w-5 h-5" />
                 </div>
-                <div className="min-w-0">
-                  <p className="text-[10px] sm:text-[11px] font-black uppercase text-rose-500 dark:text-rose-400 tracking-wider">
-                    Pengawasan &amp; Mode Kiosk
-                  </p>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <p className="text-[10px] sm:text-[11px] font-black uppercase text-rose-500 dark:text-rose-400 tracking-wide sm:tracking-wider truncate">
+                      Pengawasan &amp; Mode Kiosk
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowKioskInfo(true)}
+                      className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-rose-100/80 hover:bg-rose-200 dark:bg-rose-900/50 dark:hover:bg-rose-800/70 text-rose-600 dark:text-rose-300 transition-colors shrink-0 cursor-pointer"
+                      aria-label="Informasi hal yang dianggap kecurangan dalam pengawasan ujian"
+                      title="Lihat hal yang dianggap kecurangan"
+                    >
+                      <InformationCircleIcon className="w-4 h-4" />
+                    </button>
+                  </div>
                   <p className="text-xs sm:text-sm font-extrabold text-rose-700 dark:text-rose-300 truncate">
                     {exam.config.continueWithPermission
                       ? "Layar Penuh Terkunci"
@@ -370,6 +384,13 @@ export const StudentExamIntroModal: React.FC<StudentExamIntroModalProps> = ({
           Pastikan perangkat terhubung internet dan daya baterai mencukupi sebelum memulai pengerjaan.
         </p>
       </footer>
+
+      <KioskRulesInfoModal
+        isOpen={showKioskInfo}
+        onClose={() => setShowKioskInfo(false)}
+        continueWithPermission={exam.config.continueWithPermission}
+        detectBehavior={exam.config.detectBehavior}
+      />
     </div>
   );
 };
