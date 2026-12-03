@@ -1,6 +1,6 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { XMarkIcon, ClockIcon } from "../Icons";
+import { ClockIcon } from "../Icons";
 import { Exam } from "../../types";
 import { useInvitationModal } from "./useInvitationModal";
 import { normalizeDateString } from "../../utils/timezoneUtils";
@@ -48,27 +48,21 @@ export const RegisterSchoolModal: React.FC<{
   const availableSessions = exam?.config?.dailySessions || [];
 
   return createPortal(
-    <div className="fixed inset-0 z-[170] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in font-sans">
+    <div className="fixed inset-0 z-[170] flex items-center justify-center p-4 bg-slate-900/65 animate-fade-in font-sans">
       <div className="bg-white dark:bg-slate-900 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
-          <div>
-            <h3 className="font-bold text-lg text-slate-800 dark:text-white flex items-center gap-2">
-              <span>Daftarkan Sekolah Saya</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
+        <div className="px-4 py-3.5 sm:p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+          <div className="min-w-0">
+            <h3 className="font-bold text-[14px] sm:text-lg text-slate-800 dark:text-white flex flex-wrap items-center justify-between sm:justify-start gap-x-1.5 sm:gap-x-2.5 gap-y-1 leading-snug">
+              <span className="whitespace-nowrap">Daftarkan Sekolah Saya</span>
+              <span className="text-[10px] sm:text-xs px-2 sm:px-2.5 py-0.5 rounded-full font-semibold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 whitespace-nowrap shrink-0">
                 Pendaftaran Mandiri
               </span>
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Unggah data siswa dan atur sesi pelaksanaan ujian untuk sekolah Anda.
             </p>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
-          >
-            <XMarkIcon className="w-5 h-5" />
-          </button>
         </div>
 
         {/* Body */}
@@ -217,12 +211,12 @@ export const RegisterSchoolModal: React.FC<{
           {/* PER-CLASS SESSION MANAGEMENT SECTION */}
           {parsedSchoolName && classesToDisplay.length > 0 && (
             <div className="border border-indigo-200 dark:border-indigo-800/60 rounded-2xl p-5 bg-gradient-to-b from-indigo-50/40 to-transparent dark:from-indigo-950/20 dark:to-transparent space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-indigo-100 dark:border-indigo-900/50 pb-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+              <div className="flex flex-col gap-2.5 border-b border-indigo-100 dark:border-indigo-900/50 pb-3">
+                <div className="flex items-start sm:items-center gap-2.5">
+                  <div className="w-8 h-8 shrink-0 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-sm">
                     <ClockIcon className="w-4 h-4" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <h4 className="font-bold text-sm text-slate-900 dark:text-white">
                       Pengaturan Sesi Ujian per Kelas
                     </h4>
@@ -232,10 +226,14 @@ export const RegisterSchoolModal: React.FC<{
                   </div>
                 </div>
                 {examStartDate && (
-                  <div className="text-xs bg-indigo-100/70 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-300 px-3 py-1 rounded-full font-medium self-start sm:self-auto">
-                    Rentang Ujian: <span className="font-bold">{examStartDate}</span>
+                  <div className="self-start inline-flex flex-wrap items-center gap-x-1 text-xs bg-indigo-100/70 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-300 px-3 py-1 rounded-full font-medium">
+                    <span>Rentang Ujian:</span>
+                    <span className="font-bold whitespace-nowrap">{examStartDate}</span>
                     {examEndDate && examEndDate !== examStartDate ? (
-                      <> s.d. <span className="font-bold">{examEndDate}</span></>
+                      <>
+                        <span>s.d.</span>
+                        <span className="font-bold whitespace-nowrap">{examEndDate}</span>
+                      </>
                     ) : null}
                   </div>
                 )}
@@ -410,12 +408,7 @@ export const RegisterSchoolModal: React.FC<{
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            Kepemilikan dan butir soal ujian tetap utuh terlindungi di pembuat soal asli.
-          </p>
-
+        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-end gap-3">
           <div className="flex gap-2 w-full sm:w-auto">
             <button
               type="button"

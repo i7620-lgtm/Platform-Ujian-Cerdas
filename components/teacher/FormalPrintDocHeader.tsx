@@ -10,6 +10,7 @@ interface FormalPrintDocHeaderProps {
   profile?: TeacherProfile | null;
   overrideData?: Partial<TeacherProfile>;
   examType?: string;
+  academicYear?: string | null;
   documentTitle: string;
   identityFields: FormalIdentityField[];
   className?: string;
@@ -19,11 +20,13 @@ export const FormalPrintDocHeader: React.FC<FormalPrintDocHeaderProps> = ({
   profile,
   overrideData,
   examType,
+  academicYear,
   documentTitle,
   identityFields,
   className = "",
 }) => {
   const formalExamTitle = formatFormalExamTypeTitle(examType);
+  const resolvedAcademicYear = (academicYear || "").trim();
 
   return (
     <div className={`formal-kop-header text-black ${className}`}>
@@ -34,7 +37,9 @@ export const FormalPrintDocHeader: React.FC<FormalPrintDocHeaderProps> = ({
           {formalExamTitle}
         </p>
         <p className="formal-title-year text-[11px] sm:text-[11.5px] font-bold uppercase tracking-wide text-black">
-          TAHUN AJARAN ...........................
+          {resolvedAcademicYear
+            ? `TAHUN AJARAN ${resolvedAcademicYear}`
+            : "TAHUN AJARAN ..........................."}
         </p>
         <h1 className="formal-title-doc text-[13px] sm:text-[14px] font-extrabold uppercase tracking-wider text-black pt-0.5">
           {documentTitle}

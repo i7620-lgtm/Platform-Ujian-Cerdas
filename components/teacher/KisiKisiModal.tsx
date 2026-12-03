@@ -5,10 +5,32 @@ import { Question, TeacherProfile, NipType } from "../../types";
 import { renderMathInHtml } from "../../utils/mathRenderer";
 import { FormalPrintDocHeader } from "./FormalPrintDocHeader";
 
+const formatType = (type: string) => {
+  switch (type) {
+    case "MULTIPLE_CHOICE":
+      return "Pilihan Ganda";
+    case "COMPLEX_MULTIPLE_CHOICE":
+      return "PG Kompleks";
+    case "TRUE_FALSE":
+      return "Benar/Salah";
+    case "MATCHING":
+      return "Menjodohkan";
+    case "ESSAY":
+      return "Uraian";
+    case "FILL_IN_THE_BLANK":
+      return "Isian Singkat";
+    case "INFO":
+      return "Informasi";
+    default:
+      return type;
+  }
+};
+
 export const KisiKisiModal: React.FC<{
   isOpen: boolean;
   onClose: () => void;
   questions: Question[];
+  isLoading?: boolean;
   subject: string;
   examType?: string;
   classLevel?: string;
@@ -21,10 +43,11 @@ export const KisiKisiModal: React.FC<{
   headmasterNip?: string;
   headmasterNipType?: NipType;
   regency?: string;
-}> = ({
+}> = React.memo(({
   isOpen,
   onClose,
   questions,
+  isLoading = false,
   subject,
   examType,
   classLevel,
@@ -39,40 +62,59 @@ export const KisiKisiModal: React.FC<{
   regency,
 }) => {
   const [headerMode, setHeaderMode] = React.useState<"default" | "kop">("default");
+  const [isPrintMounted, setIsPrintMounted] = React.useState(false);
 
   React.useEffect(() => {
     if (isOpen) {
       setHeaderMode("default");
+      setIsPrintMounted(false);
     }
   }, [isOpen]);
 
+  React.useEffect(() => {
+    if (!isOpen || typeof window === "undefined") return;
+    const handleBeforePrint = () => setIsPrintMounted(true);
+    const handleAfterPrint = () => setIsPrintMounted(false);
+    window.addEventListener("beforeprint", handleBeforePrint);
+    window.addEventListener("afterprint", handleAfterPrint);
+    return () => {
+      window.removeEventListener("beforeprint", handleBeforePrint);
+      window.removeEventListener("afterprint", handleAfterPrint);
+    };
+  }, [isOpen]);
+
+  const kisiRows = React.useMemo(() => {
+    if (!isOpen) return [];
+    return questions
+      .filter((q) => q.questionType !== "INFO")
+      .map((q, i) => ({
+        id: q.id,
+        index: i + 1,
+        typeLabel: formatType(q.questionType),
+        level: q.level || "-",
+        category: q.category || "-",
+        renderedKisiHtml: q.kisiKisi ? renderMathInHtml(q.kisiKisi) : "",
+      }));
+  }, [isOpen, questions]);
+
+  const handlePrintClick = React.useCallback(() => {
+    setIsPrintMounted(true);
+    if (typeof window !== "undefined") {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          window.print();
+        });
+      });
+    }
+  }, []);
+
   if (!isOpen) return null;
 
-  const nonInfoQuestions = questions.filter((q) => q.questionType !== "INFO");
-
-  const formatType = (type: string) => {
-    switch (type) {
-      case "MULTIPLE_CHOICE":
-        return "Pilihan Ganda";
-      case "COMPLEX_MULTIPLE_CHOICE":
-        return "PG Kompleks";
-      case "TRUE_FALSE":
-        return "Benar/Salah";
-      case "MATCHING":
-        return "Menjodohkan";
-      case "ESSAY":
-        return "Uraian";
-      case "FILL_IN_THE_BLANK":
-        return "Isian Singkat";
-      case "INFO":
-        return "Informasi";
-      default:
-        return type;
-    }
-  };
-
   return createPortal(
-    <div className="kisi-kisi-modal-root fixed inset-0 z-[160] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
+    <div
+      data-math-ignore="true"
+      className="kisi-kisi-modal-root fixed inset-0 z-[160] flex items-center justify-center p-4 bg-slate-900/65"
+    >
       {/* Screen UI - Hidden on Print */}
       <div className="screen-only-ui bg-white dark:bg-slate-900 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh]">
         <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-800/50">
@@ -91,7 +133,7 @@ export const KisiKisiModal: React.FC<{
             <XMarkIcon className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-6 overflow-y-auto custom-scrollbar bg-white dark:bg-slate-900">
+        <div className="p-6 overflow-y-auto overscroll-contain custom-scrollbar bg-white dark:bg-slate-900">
           <div className="overflow-x-auto custom-scrollbar">
             <table className="w-full text-sm text-left border-collapse min-w-[600px]">
               <thead>
@@ -114,31 +156,39 @@ export const KisiKisiModal: React.FC<{
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {questions
-                  .filter((q) => q.questionType !== "INFO")
-                  .map((q, i) => (
+                {isLoading && kisiRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="p-8 text-center text-slate-500 dark:text-slate-400">
+                      <div className="inline-flex items-center gap-2 text-xs font-medium">
+                        <span className="w-4 h-4 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+                        <span>Memuat kisi-kisi materi...</span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : kisiRows.length > 0 ? (
+                  kisiRows.map((row) => (
                     <tr
-                      key={q.id}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                      key={row.id}
+                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
                     >
                       <td className="p-3 text-center text-slate-500 dark:text-slate-400 font-mono">
-                        {i + 1}
+                        {row.index}
                       </td>
                       <td className="p-3 text-slate-700 dark:text-slate-300 font-medium">
-                        {formatType(q.questionType)}
+                        {row.typeLabel}
                       </td>
                       <td className="p-3 text-slate-600 dark:text-slate-400">
-                        {q.level || "-"}
+                        {row.level}
                       </td>
                       <td className="p-3 text-slate-600 dark:text-slate-400">
-                        {q.category || "-"}
+                        {row.category}
                       </td>
                       <td className="p-3 text-slate-800 dark:text-slate-200 leading-relaxed">
-                        {q.kisiKisi ? (
+                        {row.renderedKisiHtml ? (
                           <div
                             className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed break-words [&_p]:my-0.5 [&_p]:leading-relaxed"
                             dangerouslySetInnerHTML={{
-                              __html: renderMathInHtml(q.kisiKisi),
+                              __html: row.renderedKisiHtml,
                             }}
                           />
                         ) : (
@@ -148,9 +198,8 @@ export const KisiKisiModal: React.FC<{
                         )}
                       </td>
                     </tr>
-                  ))}
-                {questions.filter((q) => q.questionType !== "INFO").length ===
-                  0 && (
+                  ))
+                ) : (
                   <tr>
                     <td
                       colSpan={5}
@@ -195,7 +244,7 @@ export const KisiKisiModal: React.FC<{
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => window.print()}
+              onClick={handlePrintClick}
               className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-2 shadow-sm cursor-pointer"
             >
               <PrinterIcon className="w-4 h-4" /> Cetak (PDF)
@@ -210,7 +259,8 @@ export const KisiKisiModal: React.FC<{
         </div>
       </div>
 
-      {/* Print Document - Visible ONLY on Print */}
+      {/* Print Document - Mounted lazily ONLY when printing */}
+      {isPrintMounted && (
       <div className="print-only-document hidden">
         {headerMode === "kop" ? (
           <div className="mb-4">
@@ -227,7 +277,7 @@ export const KisiKisiModal: React.FC<{
                 { label: "KELAS / JENJANG", value: classLevel || "-" },
                 { label: "HARI, TANGGAL", value: "" },
                 { label: "WAKTU", value: "" },
-                { label: "JUMLAH SOAL", value: `${nonInfoQuestions.length} Butir Soal` },
+                { label: "JUMLAH SOAL", value: `${kisiRows.length} Butir Soal` },
                 {
                   label: "PENYUSUN",
                   value: teacherName || teacherProfile?.fullName || "-",
@@ -267,35 +317,33 @@ export const KisiKisiModal: React.FC<{
             </tr>
           </thead>
           <tbody>
-            {questions
-              .filter((q) => q.questionType !== "INFO")
-              .map((q, i) => (
-                <tr key={q.id}>
-                  <td className="border border-black p-2 text-center">
-                    {i + 1}
-                  </td>
-                  <td className="border border-black p-2">
-                    {q.category || "-"}
-                  </td>
-                  <td className="border border-black p-2">
-                    {q.kisiKisi ? (
-                      <div
-                        dangerouslySetInnerHTML={{
-                          __html: renderMathInHtml(q.kisiKisi),
-                        }}
-                      />
-                    ) : (
-                      "-"
-                    )}
-                  </td>
-                  <td className="border border-black p-2 text-center">
-                    {q.level || "-"}
-                  </td>
-                  <td className="border border-black p-2 text-center">
-                    {formatType(q.questionType)}
-                  </td>
-                </tr>
-              ))}
+            {kisiRows.map((row) => (
+              <tr key={row.id}>
+                <td className="border border-black p-2 text-center">
+                  {row.index}
+                </td>
+                <td className="border border-black p-2">
+                  {row.category}
+                </td>
+                <td className="border border-black p-2">
+                  {row.renderedKisiHtml ? (
+                    <div
+                      dangerouslySetInnerHTML={{
+                        __html: row.renderedKisiHtml,
+                      }}
+                    />
+                  ) : (
+                    "-"
+                  )}
+                </td>
+                <td className="border border-black p-2 text-center">
+                  {row.level}
+                </td>
+                <td className="border border-black p-2 text-center">
+                  {row.typeLabel}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
 
@@ -330,6 +378,7 @@ export const KisiKisiModal: React.FC<{
           </div>
         </div>
       </div>
+      )}
 
       <style>{`
                 @media print {
@@ -533,5 +582,5 @@ export const KisiKisiModal: React.FC<{
     </div>,
     document.body,
   );
-};
+});
 

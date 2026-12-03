@@ -2,9 +2,11 @@ import React, { useRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Exam, Question, TeacherProfile } from "../../../../types";
 import { XMarkIcon, PrinterIcon, TableCellsIcon } from "../../../Icons";
+import { Shrink } from "lucide-react";
 import { sanitizeHtml } from "../../examUtils";
 import { renderMathInHtml } from "../../../../utils/mathRenderer";
 import { FormalPrintDocHeader } from "../../FormalPrintDocHeader";
+import { getPrintDensityMetrics } from "../../printDocumentUtils";
 import { storageService } from "../../../../services/storage";
 
 interface PrintKisiKisiModalProps {
@@ -22,10 +24,12 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
 }) => {
   const printContainerRef = useRef<HTMLDivElement>(null);
   const [headerMode, setHeaderMode] = useState<"default" | "kop">("default");
+  const [isCompactPaper, setIsCompactPaper] = useState(false);
   const [prevExamCode, setPrevExamCode] = useState(exam?.code);
   if (exam?.code !== prevExamCode) {
     setPrevExamCode(exam?.code);
     setHeaderMode("default");
+    setIsCompactPaper(false);
   }
   const [fetchedProfile, setFetchedProfile] = useState<TeacherProfile | null>(null);
 
@@ -85,13 +89,14 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
       const existing = document.getElementById(styleId);
       if (existing) existing.remove();
 
+      const density = getPrintDensityMetrics(isCompactPaper);
       const style = document.createElement("style");
       style.id = styleId;
       style.innerHTML = `
         @media print {
           @page {
             size: A4 portrait;
-            margin: 12mm 15mm 15mm 15mm;
+            margin: ${isCompactPaper ? density.pageMarginCss : "12mm 15mm 15mm 15mm"};
           }
 
           html, body {
@@ -148,8 +153,8 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
             padding: 0 !important;
             background: #ffffff !important;
             color: #000000 !important;
-            font-size: 9.5pt !important;
-            line-height: 1.4 !important;
+            font-size: ${isCompactPaper ? "8.5pt" : "9.5pt"} !important;
+            line-height: ${isCompactPaper ? density.lineHeight : 1.4} !important;
           }
 
           /* Uniform School Letterhead Print Styling (Calibrated to match Screen Preview) */
@@ -468,6 +473,37 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
             padding-bottom: 2px !important;
           }
         }
+
+        /* Mode Hemat Kertas: line spacing sangat rapat (1.05) + sel tabel ringkas di layar & cetak */
+        .print-kisi-kisi-content.print-hemat-kertas {
+          line-height: 1.05 !important;
+        }
+        .print-kisi-kisi-content.print-hemat-kertas :is(p, div, span, li, td, th, h1, h2, h3, h4):not(.katex *):not(.math-visual):not(.math-visual *) {
+          line-height: 1.05 !important;
+        }
+        .print-kisi-kisi-content.print-hemat-kertas .katex,
+        .print-kisi-kisi-content.print-hemat-kertas .math-visual {
+          line-height: 1.2 !important;
+        }
+        .print-kisi-kisi-content.print-hemat-kertas .print-kisi-kisi-header {
+          margin-bottom: 6px !important;
+          padding-bottom: 4px !important;
+        }
+        .print-kisi-kisi-content.print-hemat-kertas table.kisi-table th,
+        .print-kisi-kisi-content.print-hemat-kertas table.kisi-table td {
+          padding: 2.5px 4px !important;
+          font-size: 8pt !important;
+          line-height: 1.05 !important;
+        }
+        .print-kisi-kisi-content.print-hemat-kertas .kisi-indicator-cell,
+        .print-kisi-kisi-content.print-hemat-kertas .kisi-indicator-cell * {
+          font-size: 8pt !important;
+          line-height: 1.05 !important;
+        }
+        .print-kisi-kisi-content.print-hemat-kertas .print-signature-section {
+          margin-top: 12px !important;
+          padding-top: 4px !important;
+        }
       `;
       document.head.appendChild(style);
 
@@ -480,7 +516,7 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
         }
       };
     }
-  }, [isOpen]);
+  }, [isOpen, isCompactPaper]);
 
   if (!isOpen || !exam) return null;
 
@@ -526,10 +562,11 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                 <span className="sm:hidden">
-                  {exam.config?.subject || "Ujian"} · {actualQuestionsCount} Soal · Bobot {totalScoreWeight}
+                  {exam.config?.subject || "Ujian"} · {actualQuestionsCount} Soal{isCompactPaper ? " · Hemat Kertas" : ""}
                 </span>
                 <span className="hidden sm:inline">
-                  {exam.config?.subject || "Ujian"} • {actualQuestionsCount} Butir Soal • Total Bobot: {totalScoreWeight}
+                  {exam.config?.subject || "Ujian"} • {actualQuestionsCount} Butir Soal •{" "}
+                  {isCompactPaper ? "Mode Hemat Kertas" : `Total Bobot: ${totalScoreWeight}`}
                 </span>
               </p>
             </div>
@@ -547,7 +584,7 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
         </div>
 
         {/* Row 2 (Mobile) / Right Controls (Tablet & Desktop) */}
-        <div className="flex items-center justify-between sm:justify-end gap-2 min-w-0 shrink-0">
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-2 min-w-0 shrink-0">
           {/* Tombol Pengalihan Tampilan Kop: Default vs Kop Sekolah */}
           <div className="flex items-center bg-slate-100 dark:bg-slate-700/60 p-0.5 rounded-lg border border-slate-200 dark:border-slate-600 shrink-0">
             <button
@@ -579,8 +616,22 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
 
           <button
             type="button"
+            onClick={() => setIsCompactPaper((prev) => !prev)}
+            className={`min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+              isCompactPaper
+                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-700"
+                : "bg-white text-slate-600 border-slate-300 dark:bg-slate-700 dark:text-slate-300"
+            }`}
+            title="Rapatkan jarak baris (line spacing) dan margin cetak agar lebih hemat kertas"
+          >
+            <Shrink className="w-3.5 h-3.5 shrink-0 sm:hidden" />
+            <span>{isCompactPaper ? "✓ Hemat Kertas" : "Hemat Kertas"}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => window.print()}
-            className="shrink-0 min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors shadow-sm cursor-pointer"
+            className="shrink-0 min-h-[36px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors shadow-sm cursor-pointer"
             title="Cetak dokumen atau simpan sebagai file PDF"
           >
             <PrinterIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -602,7 +653,7 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
 
       {/* Printable Sheet (Calibrated A4 Width 794px with 14mm padding) */}
       <div
-        className="print-kisi-kisi-content w-full max-w-[794px] mx-auto bg-white px-3 py-4 sm:px-[14mm] sm:py-[12mm] print:px-0 print:py-0 text-black box-border"
+        className={`print-kisi-kisi-content ${isCompactPaper ? "print-hemat-kertas" : ""} w-full max-w-[794px] mx-auto bg-white px-3 py-4 sm:px-[14mm] sm:py-[12mm] print:px-0 print:py-0 text-black box-border`}
         ref={printContainerRef}
       >
         {/* Render Kop Sekolah Resmi jika mode "kop", atau Kop Dokumen Standar jika mode "default" */}

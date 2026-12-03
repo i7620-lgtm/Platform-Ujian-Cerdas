@@ -101,12 +101,14 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
     [q.questionText],
   );
 
+  const [hasOpenDropdown, setHasOpenDropdown] = React.useState(false);
+
   return (
     <article
       id={q.id}
       aria-labelledby={`q-heading-${q.id}`}
-      className={`scroll-mt-20 sm:scroll-mt-28 ${
-        !q.scene3d ? "exam-question-virtual-card" : ""
+      className={`relative ${hasOpenDropdown ? "z-40" : "z-0"} scroll-mt-20 sm:scroll-mt-28 ${
+        !q.scene3d && !hasOpenDropdown ? "exam-question-virtual-card" : ""
       } ${isMissing ? "ring-2 ring-rose-400 rounded-2xl sm:rounded-[1.5rem]" : ""}`}
     >
       <div className="bg-white dark:bg-slate-900 rounded-2xl sm:rounded-[1.5rem] border border-slate-100 dark:border-slate-800 shadow-sm px-3.5 py-4 sm:p-8">
@@ -216,6 +218,7 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
                   rightOptions={rightOptions}
                   onAnswerChange={onAnswerChange}
                   optimizeHtml={optimizeHtml}
+                  onDropdownOpenChange={setHasOpenDropdown}
                 />
               )}
 

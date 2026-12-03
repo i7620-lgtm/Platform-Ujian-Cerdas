@@ -2,6 +2,10 @@ import { useState } from "react";
 import type { Exam, TeacherProfile } from "../../types";
 import { storageService } from "../../services/storage";
 import { showAlertModal, showConfirmModal, showToast } from "../../stores/feedbackStore";
+import {
+  analyzeExamSubmissionDrainState,
+  formatCountdownIndonesia,
+} from "../../utils/syncQueueUtils";
 
 export const useArchiveExam = (
   teacherProfile: TeacherProfile,
@@ -31,16 +35,16 @@ export const useArchiveExam = (
     setIsLoadingArchive(true);
     try {
       const fullExam = await storageService.ensureExamQuestions(exam);
+      const currentResults = await storageService.getResults(
+        fullExam.code,
+        undefined,
+      );
+
       // --- VALIDATION FOR ESSAY GRADING ---
       const essayQuestions = fullExam.questions.filter(
         (q) => q.questionType === "ESSAY",
       );
       if (essayQuestions.length > 0) {
-        const currentResults = await storageService.getResults(
-          fullExam.code,
-          undefined,
-        );
-
         let ungradedCount = 0;
         for (const r of currentResults) {
           for (const q of essayQuestions) {
@@ -57,6 +61,33 @@ export const useArchiveExam = (
             message: `Ditemukan ${ungradedCount} jawaban esai yang belum diperiksa.\n\nSilakan buka menu 'Lihat Hasil' dan berikan penilaian manual (Benar/Salah) untuk setiap jawaban esai siswa terlebih dahulu.`,
             tone: "warning",
           });
+          setIsLoadingArchive(false);
+          return;
+        }
+      }
+
+      // --- POST-EXAM COOLING-DOWN / QUEUE DRAIN GUARD ---
+      const drainState = analyzeExamSubmissionDrainState(fullExam, currentResults);
+      if (drainState.shouldWarnBeforeExportOrArchive) {
+        const countdown = drainState.coolingDownRemainingSec > 0
+          ? formatCountdownIndonesia(Date.now() + drainState.coolingDownRemainingSec * 1000)
+          : null;
+        const pendingDesc =
+          drainState.pendingCount > 0
+            ? `Masih tercatat ${drainState.pendingCount} siswa berstatus belum final (perangkat mungkin masih mengirim jawaban akhir).`
+            : "Ujian baru saja selesai sehingga perangkat siswa yang sempat antre mungkin masih mengirimkan jawaban terakhir ke server.";
+        const waitHint = countdown
+          ? `\n\nDisarankan menunggu sekitar ${countdown} lagi (masa jeda 1–3 menit) sebelum mengarsipkan dan menghapus data SQL aktif.`
+          : "\n\nDisarankan menunggu 1–3 menit agar seluruh antrean perangkat tuntas dinilai sebelum diarsipkan.";
+
+        const proceedDuringDrain = await showConfirmModal({
+          title: "Antrean Pengumpulan Akhir Masih Aktif",
+          message: `${pendingDesc}${waitHint}`,
+          tone: "warning",
+          confirmLabel: "Lanjutkan Arsip",
+          cancelLabel: "Tunggu Sebentar",
+        });
+        if (!proceedDuringDrain) {
           setIsLoadingArchive(false);
           return;
         }

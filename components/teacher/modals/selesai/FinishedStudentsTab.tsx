@@ -11,13 +11,17 @@ import {
   ArrowPathIcon,
 } from "../../../Icons";
 import { QuestionResultDetailPopover } from "../../../QuestionResultDetailPopover";
-import { showAlertModal } from "../../../../stores/feedbackStore";
+import { showAlertModal, showConfirmModal } from "../../../../stores/feedbackStore";
 import { sanitizeHtml } from "../../examUtils";
 import {
   createAbsentDigitResolver,
   extractCleanClassLabel,
   resolveAbsentInfo,
 } from "../../../../utils/studentIdentity";
+import {
+  formatCountdownIndonesia,
+  type ExamSubmissionDrainState,
+} from "../../../../utils/syncQueueUtils";
 
 interface FinishedStudentsTabProps {
   displayExam: Exam;
@@ -55,6 +59,7 @@ interface FinishedStudentsTabProps {
     q: Question,
     studentAnswers: Record<string, string>,
   ) => string;
+  drainState?: ExamSubmissionDrainState;
 }
 
 export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
@@ -72,6 +77,7 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
   getCalculatedStats,
   formatDuration,
   checkAnswerStatus,
+  drainState,
 }) => {
   const PAGE_SIZE = 50;
   const [searchQuery, setSearchQuery] = useState("");
@@ -127,6 +133,28 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
   }, [searchFilteredResults, safeCurrentPage]);
 
   const handleExportExcel = async () => {
+    if (drainState?.shouldWarnBeforeExportOrArchive) {
+      const countdown = drainState.coolingDownRemainingSec > 0
+        ? formatCountdownIndonesia(Date.now() + drainState.coolingDownRemainingSec * 1000)
+        : null;
+      const pendingInfo =
+        drainState.pendingCount > 0
+          ? `Saat ini masih ada ${drainState.pendingCount} siswa yang berstatus menunggu sinkronisasi akhir dari perangkat mereka.`
+          : "Ujian baru saja berakhir sehingga perangkat siswa yang sempat antre mungkin masih mengirimkan jawaban terakhir ke server.";
+      const timeInfo = countdown
+        ? `\n\nDisarankan menunggu sekitar ${countdown} lagi (masa antrean 1–3 menit) lalu klik "Segarkan" sebelum mengunduh agar seluruh nilai siswa sudah masuk 100%.`
+        : "\n\nDisarankan menunggu sebentar dan klik \"Segarkan\" sebelum mengunduh agar seluruh nilai siswa sudah masuk 100%.";
+
+      const proceed = await showConfirmModal({
+        title: "Sebagian Nilai Mungkin Masih Diproses",
+        message: `${pendingInfo}${timeInfo}`,
+        tone: "warning",
+        confirmLabel: "Tetap Unduh Excel",
+        cancelLabel: "Tunggu Sebentar",
+      });
+      if (!proceed) return;
+    }
+
     try {
       const { downloadArchiveExcel } = await import("../../archive/archiveExcelExporter");
       downloadArchiveExcel(displayExam, searchFilteredResults);

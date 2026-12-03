@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useCallback } from "react";
+import React, { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import type { Result, Exam, Question } from "../types";
 import {
   CheckCircleIcon,
@@ -10,9 +10,10 @@ import {
   SparklesIcon,
   ExclamationTriangleIcon,
 } from "./Icons";
-import { Download } from "lucide-react";
+import { Download, ShieldCheck, Clock } from "lucide-react";
 import { storageService } from "../services/storage";
 import type { SubmissionSyncState } from "../services/offline";
+import { formatCountdownIndonesia } from "../utils/syncQueueUtils";
 import {
   analyzeStudentPerformance,
   analyzeQuestionTypePerformance,
@@ -69,6 +70,48 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     type: "info" | "success" | "warning";
     text: string;
   } | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const wasQueuedPendingRef = useRef<boolean>(hasQueuedPending);
+  const autoFetchLockRef = useRef<boolean>(false);
+
+  const fetchVerifiedServerResult = useCallback(async () => {
+    if (autoFetchLockRef.current) return;
+    autoFetchLockRef.current = true;
+    try {
+      const { result: latest } = await storageService.getStudentResultStatus(
+        currentExam.code,
+        currentResult.student.studentId,
+      );
+      const stillPending = storageService.hasPendingSubmission(
+        currentExam.code,
+        currentResult.student.studentId,
+      );
+      if (latest && (latest.status === "completed" || latest.status === "force_closed") && !stillPending) {
+        try {
+          const refreshedExam = await examService.getExamForStudent(
+            currentExam.code,
+            currentResult.student.studentId,
+            false,
+          );
+          if (refreshedExam) setCurrentExam(refreshedExam);
+        } catch {
+          /* ignore */
+        }
+        const verifiedResult: Result = { ...latest, isSynced: true };
+        setCurrentResult(verifiedResult);
+        setHasQueuedPending(false);
+        onResultUpdated?.(verifiedResult);
+        setSyncCheckNotice({
+          type: "success",
+          text: "Nilai Anda telah selesai dihitung dan terverifikasi oleh server.",
+        });
+      }
+    } catch {
+      /* ignore transient background status check */
+    } finally {
+      autoFetchLockRef.current = false;
+    }
+  }, [currentExam.code, currentResult.student.studentId, onResultUpdated]);
 
   useEffect(() => {
     setCurrentExam(exam);
@@ -76,9 +119,10 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
 
   useEffect(() => {
     setCurrentResult(result);
-    setHasQueuedPending(
-      result.isSynced === false || storageService.hasPendingSubmission(exam.code, result.student.studentId),
-    );
+    const nextPending =
+      result.isSynced === false || storageService.hasPendingSubmission(exam.code, result.student.studentId);
+    setHasQueuedPending(nextPending);
+    wasQueuedPendingRef.current = nextPending;
     setSyncState(storageService.getSubmissionSyncState(exam.code, result.student.studentId));
   }, [result, exam.code]);
 
@@ -93,12 +137,21 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
         currentExam.code,
         currentResult.student.studentId,
       );
-      setHasQueuedPending(currentResult.isSynced === false || queueHasPending);
+      const prevWasQueued = wasQueuedPendingRef.current;
+      wasQueuedPendingRef.current = queueHasPending;
+
+      if (prevWasQueued && !queueHasPending && nextState.status === "synced") {
+        // Antrean background baru saja berhasil terkirim -> ambil nilai resmi dari server otomatis!
+        fetchVerifiedServerResult();
+      }
+      setHasQueuedPending(
+        (currentResult.isSynced === false && nextState.status !== "synced") || queueHasPending,
+      );
     };
 
     syncFromQueue();
     return storageService.subscribeQueueChange(syncFromQueue);
-  }, [currentExam.code, currentResult.student.studentId, currentResult.isSynced]);
+  }, [currentExam.code, currentResult.student.studentId, currentResult.isSynced, fetchVerifiedServerResult]);
 
   // Fetch authorized solution package if teacher permitted review & server grading completed
   useEffect(() => {
@@ -446,6 +499,27 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     return false;
   }, [hasQueuedPending, currentResult.isSynced, currentResult.status]);
 
+  const isSyncFailed = isWaitingForServer && syncState.status === "failed";
+
+  // Ticker 1 detik untuk hitung mundur halus dan auto-poll ringan saat menunggu nilai server
+  useEffect(() => {
+    if (!isWaitingForServer || isSyncFailed || typeof window === "undefined") return;
+    const tickTimer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+
+    const pollTimer = window.setInterval(() => {
+      if (typeof navigator === "undefined" || navigator.onLine !== false) {
+        fetchVerifiedServerResult();
+      }
+    }, 12000);
+
+    return () => {
+      window.clearInterval(tickTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [isWaitingForServer, isSyncFailed, fetchVerifiedServerResult]);
+
   const handleDownloadCertificate = async () => {
     if (isWaitingForServer) return;
     setIsUnlocking(true);
@@ -527,7 +601,14 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
 
   const showResult = config.showResultToStudent;
   const isOlympiad = !!config.isOlympiadMode;
-  const isSyncFailed = isWaitingForServer && syncState.status === "failed";
+
+  const securedTimestampMs = syncState.item?.timestamp || currentResult.timestamp || nowMs;
+  const securedTimeStr = new Date(securedTimestampMs).toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const nextRetryCountdown = formatCountdownIndonesia(syncState.nextRetryAt, nowMs);
 
   // Strict Zero-Trust: display ONLY authoritative score from server (never client-calculated fallback)
   const displayScore =
@@ -571,7 +652,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
               isSyncFailed
                 ? "bg-gradient-to-r from-rose-500 to-red-600"
                 : isWaitingForServer
-                  ? "bg-gradient-to-r from-amber-400 to-orange-500"
+                  ? "bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-500"
                   : isOlympiad
                     ? "bg-gradient-to-r from-amber-400 to-orange-500"
                     : "bg-gradient-to-r from-emerald-400 to-teal-500"
@@ -585,7 +666,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
                 isSyncFailed
                   ? "bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 ring-4 ring-rose-50/70 dark:ring-rose-900/20"
                   : isWaitingForServer
-                    ? "bg-amber-50 dark:bg-amber-900/20 text-amber-500 dark:text-amber-400 ring-4 ring-amber-50/50 dark:ring-amber-900/10"
+                    ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 ring-4 ring-emerald-50/70 dark:ring-emerald-900/20"
                     : isOlympiad
                       ? "bg-amber-50 dark:bg-amber-900/20 text-amber-500 dark:text-amber-400 ring-4 ring-amber-50/50 dark:ring-amber-900/10"
                       : "bg-emerald-50 dark:bg-emerald-900/20 text-emerald-500 dark:text-emerald-400 ring-4 ring-emerald-50/50 dark:ring-emerald-900/10"
@@ -594,25 +675,25 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
               {isSyncFailed ? (
                 <ExclamationTriangleIcon className="w-8 h-8" />
               ) : isWaitingForServer ? (
-                <ArrowPathIcon className={`w-8 h-8 ${isCheckingSync ? "animate-spin" : ""}`} />
+                <ShieldCheck className="w-8 h-8" />
               ) : (
                 <CheckCircleIcon className="w-8 h-8" />
               )}
             </div>
-            <h1 className="text-xl font-black text-slate-900 dark:text-white mb-1 tracking-tight">
+            <h1 className="text-xl font-black text-slate-900 dark:text-white mb-1 tracking-tight text-balance">
               {isSyncFailed
                 ? "Sinkronisasi Gagal — Perlu Tindakan Darurat"
                 : isWaitingForServer
-                  ? "Jawaban Disimpan — Menunggu Verifikasi Server"
+                  ? "Jawaban Berhasil Diamankan!"
                   : isOlympiad
                     ? "Ujian Olimpiade Selesai"
                     : "Ujian Selesai"}
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-medium max-w-xl mx-auto tabular-nums">
               {isSyncFailed
                 ? "Jawaban mentah Anda tetap aman tersimpan di perangkat ini. Unduh bukti JSON atau coba kirim ulang."
                 : isWaitingForServer
-                  ? "Jawaban mentah Anda telah diamankan di perangkat dan antrean sinkronisasi otomatis."
+                  ? `Jawaban Anda berhasil diterima dan diamankan pada pukul ${securedTimeStr}. Server sedang mengalkulasi nilai Anda, tunggu sebentar ya...`
                   : "Jawaban Anda telah berhasil disimpan dan dinilai oleh server."}
             </p>
           </div>
@@ -686,49 +767,103 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="mb-6 rounded-3xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/30 p-5 text-left">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">
-                      Submit Dalam Antrean Penilaian Server
-                    </p>
-                    <p className="text-xs text-amber-900/80 dark:text-amber-200/80 leading-relaxed">
-                      Sistem belum menerima konfirmasi penilaian akhir dari server. Jawaban mentah Anda aman tersimpan tanpa menghitung nilai di perangkat, dan sistem akan mencoba mengirim ulang secara otomatis dengan jeda bertahap. Tekan tombol di samping untuk memeriksa atau mengirim ulang sekarang.
-                    </p>
-                    {(syncState.retryCount > 0 || syncState.networkFailCount > 0) && (
-                      <p className="text-[11px] font-medium text-amber-800/90 dark:text-amber-300/85 tabular-nums">
-                        Status antrean: {syncState.retryCount}x percobaan ulang · {syncState.networkFailCount}x gangguan jaringan
-                        {syncState.nextRetryAt
-                          ? ` · Jadwal otomatis berikutnya pukul ${new Date(syncState.nextRetryAt).toLocaleTimeString("id-ID", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}`
+              <div
+                role="status"
+                aria-live="polite"
+                className="mb-6 rounded-3xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/25 p-5 sm:p-6 text-left"
+              >
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                  <div className="space-y-4 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200">
+                        <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                        <p className="text-xs font-bold tracking-wide text-emerald-900 dark:text-emerald-100">
+                          Status Penilaian Otomatis Server
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        Tercatat pukul {securedTimeStr}
+                      </span>
+                    </div>
+
+                    {/* 3-Step Live Queue Progress */}
+                    <ol className="space-y-2.5 text-xs">
+                      <li className="flex items-center justify-between gap-3 text-emerald-900 dark:text-emerald-100">
+                        <span className="flex items-center gap-2.5 font-semibold">
+                          <CheckCircleIcon className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                          <span>Jawaban dikunci aman di perangkat</span>
+                        </span>
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0">
+                          Selesai
+                        </span>
+                      </li>
+
+                      <li className="flex items-center justify-between gap-3 text-slate-800 dark:text-slate-100">
+                        <span className="flex items-center gap-2.5 font-semibold">
+                          <ArrowPathIcon
+                            className={`w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-400 ${isCheckingSync ? "animate-spin" : ""}`}
+                            aria-hidden="true"
+                          />
+                          <span className="flex items-center gap-2">
+                            <span>Menghubungkan ke server penilaian</span>
+                            <span className="sync-dot-wave" aria-hidden="true">
+                              <span className="bg-indigo-600 dark:bg-indigo-400" />
+                              <span className="bg-indigo-600 dark:bg-indigo-400" />
+                              <span className="bg-indigo-600 dark:bg-indigo-400" />
+                            </span>
+                          </span>
+                        </span>
+                        <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 tabular-nums whitespace-nowrap shrink-0">
+                          {isCheckingSync
+                            ? "Sedang memeriksa..."
+                            : nextRetryCountdown
+                              ? `Coba lagi dalam ${nextRetryCountdown}`
+                              : "Dalam antrean"}
+                        </span>
+                      </li>
+
+                      <li className="flex items-center justify-between gap-3 text-slate-500 dark:text-slate-400">
+                        <span className="flex items-center gap-2.5 font-medium">
+                          <Clock className="w-4 h-4 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+                          <span>Menampilkan nilai akhir Anda</span>
+                        </span>
+                        <span className="text-[11px] font-medium whitespace-nowrap shrink-0">
+                          Menunggu giliran
+                        </span>
+                      </li>
+                    </ol>
+
+                    <div className="pt-2 border-t border-emerald-200/70 dark:border-emerald-800/50 space-y-1">
+                      <p className="text-xs text-emerald-900/85 dark:text-emerald-200/85 leading-relaxed">
+                        Jangan tutup halaman ini ya — nilai Anda akan tampil secara otomatis begitu giliran antrean selesai diproses.
+                        {syncState.retryCount > 0 || syncState.networkFailCount > 0
+                          ? ` (${syncState.retryCount + syncState.networkFailCount}x penyesuaian antrean)`
                           : ""}
                       </p>
-                    )}
-                    {syncCheckNotice && (
-                      <p
-                        className={`text-xs font-bold pt-1 ${
-                          syncCheckNotice.type === "success"
-                            ? "text-emerald-700 dark:text-emerald-300"
-                            : syncCheckNotice.type === "warning"
-                              ? "text-rose-700 dark:text-rose-300"
-                              : "text-amber-700 dark:text-amber-300"
-                        }`}
-                      >
-                        {syncCheckNotice.text}
-                      </p>
-                    )}
+                      {syncCheckNotice && (
+                        <p
+                          className={`text-xs font-bold pt-0.5 ${
+                            syncCheckNotice.type === "success"
+                              ? "text-emerald-700 dark:text-emerald-300"
+                              : syncCheckNotice.type === "warning"
+                                ? "text-rose-700 dark:text-rose-300"
+                                : "text-indigo-700 dark:text-indigo-300"
+                          }`}
+                        >
+                          {syncCheckNotice.text}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
                   <button
                     type="button"
                     onClick={handleCheckSyncAndReload}
                     disabled={isCheckingSync}
-                    className="shrink-0 whitespace-nowrap min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black uppercase tracking-wider shadow-md shadow-amber-200/60 dark:shadow-none transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer"
+                    className="shrink-0 whitespace-nowrap min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold tracking-wide shadow-sm transition-all active:scale-[0.98] disabled:opacity-60 cursor-pointer"
                   >
-                    <ArrowPathIcon className={`w-4 h-4 ${isCheckingSync ? "animate-spin" : ""}`} />
-                    <span>{isCheckingSync ? "Memeriksa..." : "Cek Status & Muat Ulang"}</span>
+                    <ArrowPathIcon className={`w-4 h-4 shrink-0 ${isCheckingSync ? "animate-spin" : ""}`} aria-hidden="true" />
+                    <span>{isCheckingSync ? "Memeriksa..." : "Cek Nilai Sekarang"}</span>
                   </button>
                 </div>
               </div>
