@@ -3,7 +3,12 @@ import { createPortal } from "react-dom";
 import { ClockIcon } from "../Icons";
 import { Exam } from "../../types";
 import { useInvitationModal } from "./useInvitationModal";
-import { normalizeDateString } from "../../utils/timezoneUtils";
+import { BoundedDateInput } from "./BoundedDateInput";
+import {
+  clampDateToRange,
+  formatIndonesianRangeCompact,
+  getExamDateBounds,
+} from "./sessionDateUtils";
 
 export const RegisterSchoolModal: React.FC<{
   isOpen: boolean;
@@ -39,11 +44,8 @@ export const RegisterSchoolModal: React.FC<{
     (s) => s.className === selectedClass,
   );
 
-  const examStartDate = normalizeDateString(
-    exam?.config?.startDate || exam?.config?.date || "",
-  );
-  const examEndDate = normalizeDateString(
-    exam?.config?.endDate || exam?.config?.date || examStartDate,
+  const { startDate: examStartDate, endDate: examEndDate } = getExamDateBounds(
+    exam?.config,
   );
   const availableSessions = exam?.config?.dailySessions || [];
 
@@ -228,13 +230,9 @@ export const RegisterSchoolModal: React.FC<{
                 {examStartDate && (
                   <div className="self-start inline-flex flex-wrap items-center gap-x-1 text-xs bg-indigo-100/70 dark:bg-indigo-900/40 text-indigo-800 dark:text-indigo-300 px-3 py-1 rounded-full font-medium">
                     <span>Rentang Ujian:</span>
-                    <span className="font-bold whitespace-nowrap">{examStartDate}</span>
-                    {examEndDate && examEndDate !== examStartDate ? (
-                      <>
-                        <span>s.d.</span>
-                        <span className="font-bold whitespace-nowrap">{examEndDate}</span>
-                      </>
-                    ) : null}
+                    <span className="font-bold whitespace-nowrap">
+                      {formatIndonesianRangeCompact(examStartDate, examEndDate)}
+                    </span>
                   </div>
                 )}
               </div>
@@ -250,7 +248,11 @@ export const RegisterSchoolModal: React.FC<{
                   };
 
                   const currentMode = assignment.mode;
-                  const newDate = assignment.newSessionDate || examStartDate;
+                  const newDate = clampDateToRange(
+                    assignment.newSessionDate || examStartDate,
+                    examStartDate,
+                    examEndDate,
+                  );
                   const newStart = assignment.newSessionStartTime || exam?.config?.startTime || "08:00";
                   const newEnd = assignment.newSessionEndTime || exam?.config?.endTime || "10:00";
                   const generatedName = `${parsedSchoolName} - ${newStart}-${newEnd}`;
@@ -340,20 +342,22 @@ export const RegisterSchoolModal: React.FC<{
                         <div className="space-y-3 pt-1">
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             <div>
-                              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                              <label
+                                htmlFor={`session-date-${c as string}`}
+                                className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1"
+                              >
                                 Tanggal Pelaksanaan
                               </label>
-                              <input
-                                type="date"
+                              <BoundedDateInput
+                                id={`session-date-${c as string}`}
                                 value={newDate}
-                                min={examStartDate || undefined}
-                                max={examEndDate || undefined}
-                                onChange={(e) =>
+                                minDate={examStartDate || undefined}
+                                maxDate={examEndDate || undefined}
+                                onChange={(nextDate) =>
                                   updateClassSessionAssignment(c as string, {
-                                    newSessionDate: e.target.value,
+                                    newSessionDate: nextDate,
                                   })
                                 }
-                                className="w-full text-xs p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500 outline-none"
                               />
                             </div>
                             <div>
@@ -389,7 +393,7 @@ export const RegisterSchoolModal: React.FC<{
                           </div>
 
                           {/* Live preview badge */}
-                          <div className="flex items-center justify-between text-xs p-2 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg border border-indigo-100 dark:border-indigo-900/40">
+                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs p-2.5 bg-indigo-50 dark:bg-indigo-950/40 rounded-lg border border-indigo-100 dark:border-indigo-900/40">
                             <span className="text-slate-600 dark:text-slate-400">
                               Format Nama Sesi Otomatis:
                             </span>

@@ -1,4 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
+import { mergeSupplementalSchoolDataIntoConfig } from './schoolRegistrationCore.ts';
+import {
+  fetchRegisteredStudentsForExamServer,
+  fetchTursoSchoolRegistrations,
+} from './tursoSchoolStore.ts';
 
 const DEFAULT_SUPABASE_URL = 'https://fidxmkjpdlfawagawrrm.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY =
@@ -141,6 +146,18 @@ function setBoundedCache<T extends { timestamp: number }>(
   cache.set(key, value);
 }
 
+export function invalidateExamCache(rawCode: string) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return;
+  const prefix = `${code}:`;
+  for (const k of Array.from(memoryMetaCache.keys())) {
+    if (k.startsWith(prefix)) memoryMetaCache.delete(k);
+  }
+  for (const k of Array.from(memoryBundleCache.keys())) {
+    if (k.startsWith(prefix)) memoryBundleCache.delete(k);
+  }
+}
+
 export function sanitizeConfigForStudent(config: any, status?: string): Record<string, any> {
   const clean: Record<string, any> = config && typeof config === 'object' ? { ...config } : {};
 
@@ -200,46 +217,55 @@ export function stripAnswersFromQuestion<T extends Record<string, any>>(q: T): T
   return sanitizedQ as T;
 }
 
-export async function getExamMetaBundle(rawCode: string, isPreview = false) {
+export async function getExamMetaBundle(
+  rawCode: string,
+  isPreview = false,
+  options?: { fresh?: boolean }
+) {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!code) {
     return { success: false as const, status: 400, error: 'EXAM_CODE_REQUIRED' };
   }
 
+  const forceFresh = Boolean(options?.fresh);
   const metaCacheKey = `${code}:${isPreview ? 'preview' : 'std'}`;
-  const cachedMeta = memoryMetaCache.get(metaCacheKey);
-  if (cachedMeta && Date.now() - cachedMeta.timestamp < META_CACHE_TTL_MS) {
-    return {
-      success: true as const,
-      code: cachedMeta.code,
-      authorId: cachedMeta.authorId,
-      authorName: cachedMeta.authorName,
-      authorSchool: cachedMeta.authorSchool,
-      status: cachedMeta.status,
-      version: cachedMeta.version,
-      config: cachedMeta.config,
-      source: 'memory_edge_meta',
-    };
-  }
 
-  if (!isPreview) {
-    const warmedBundle = memoryBundleCache.get(`${code}:latest:std`);
-    if (warmedBundle && Date.now() - warmedBundle.timestamp < BUNDLE_CACHE_TTL_MS) {
+  if (!forceFresh) {
+    const cachedMeta = memoryMetaCache.get(metaCacheKey);
+    if (cachedMeta && Date.now() - cachedMeta.timestamp < META_CACHE_TTL_MS) {
       return {
         success: true as const,
-        code: warmedBundle.code,
-        authorId: warmedBundle.authorId,
-        authorName: warmedBundle.authorName,
-        authorSchool: warmedBundle.authorSchool,
-        status: warmedBundle.status,
-        version: warmedBundle.version,
-        config: warmedBundle.config,
-        source: 'memory_edge_bundle',
+        code: cachedMeta.code,
+        authorId: cachedMeta.authorId,
+        authorName: cachedMeta.authorName,
+        authorSchool: cachedMeta.authorSchool,
+        status: cachedMeta.status,
+        version: cachedMeta.version,
+        config: cachedMeta.config,
+        source: 'memory_edge_meta',
       };
+    }
+
+    if (!isPreview) {
+      const warmedBundle = memoryBundleCache.get(`${code}:latest:std`);
+      if (warmedBundle && Date.now() - warmedBundle.timestamp < BUNDLE_CACHE_TTL_MS) {
+        return {
+          success: true as const,
+          code: warmedBundle.code,
+          authorId: warmedBundle.authorId,
+          authorName: warmedBundle.authorName,
+          authorSchool: warmedBundle.authorSchool,
+          status: warmedBundle.status,
+          version: warmedBundle.version,
+          config: warmedBundle.config,
+          source: 'memory_edge_bundle',
+        };
+      }
     }
   }
 
   const { primaryDb, fallbackDb, isServiceRole } = getServerSupabase();
+  let dbUsed = primaryDb;
   let { data, error } = await primaryDb
     .from('exams')
     .select('code, author_id, school, config, status, created_at')
@@ -247,6 +273,7 @@ export async function getExamMetaBundle(rawCode: string, isPreview = false) {
     .maybeSingle();
 
   if (error && isServiceRole) {
+    dbUsed = fallbackDb;
     const retryRes = await fallbackDb
       .from('exams')
       .select('code, author_id, school, config, status, created_at')
@@ -264,7 +291,17 @@ export async function getExamMetaBundle(rawCode: string, isPreview = false) {
     return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
   }
 
-  const sanitizedConfig = sanitizeConfigForStudent(data.config, data.status);
+  const [tursoRegs, studentRows] = await Promise.all([
+    fetchTursoSchoolRegistrations(code).catch(() => []),
+    fetchRegisteredStudentsForExamServer(code, dbUsed).catch(() => []),
+  ]);
+
+  const mergedConfig = mergeSupplementalSchoolDataIntoConfig(
+    data.config as Record<string, any>,
+    tursoRegs,
+    studentRows
+  );
+  const sanitizedConfig = sanitizeConfigForStudent(mergedConfig, data.status);
   const version = typeof sanitizedConfig.version === 'number' ? sanitizedConfig.version : 1;
   const authorName = String(sanitizedConfig.authorName || 'Pengajar');
 
@@ -334,6 +371,7 @@ export async function getStudentQuestionBundle(
   }
 
   const { primaryDb, fallbackDb, isServiceRole } = getServerSupabase();
+  let dbUsed = primaryDb;
   let { data, error } = await primaryDb
     .from('exams')
     .select('code, author_id, school, questions, config, status, created_at')
@@ -341,6 +379,7 @@ export async function getStudentQuestionBundle(
     .maybeSingle();
 
   if (error && isServiceRole) {
+    dbUsed = fallbackDb;
     const retryRes = await fallbackDb
       .from('exams')
       .select('code, author_id, school, questions, config, status, created_at')
@@ -366,9 +405,19 @@ export async function getStudentQuestionBundle(
     };
   }
 
+  const [tursoRegs, studentRows] = await Promise.all([
+    fetchTursoSchoolRegistrations(code).catch(() => []),
+    fetchRegisteredStudentsForExamServer(code, dbUsed).catch(() => []),
+  ]);
+
   const rawQuestions: any[] = Array.isArray(data.questions) ? data.questions : [];
   const sanitizedQuestions = rawQuestions.map((q) => stripAnswersFromQuestion(q));
-  const sanitizedConfig = sanitizeConfigForStudent(data.config, data.status);
+  const mergedConfig = mergeSupplementalSchoolDataIntoConfig(
+    data.config as Record<string, any>,
+    tursoRegs,
+    studentRows
+  );
+  const sanitizedConfig = sanitizeConfigForStudent(mergedConfig, data.status);
   const examVersion = typeof sanitizedConfig.version === 'number' ? sanitizedConfig.version : 1;
   const authorName = String(sanitizedConfig.authorName || 'Pengajar');
 
@@ -613,6 +662,7 @@ export async function getAuthorizedExamSolutions(
 export async function handleExamMetaRequest(params: {
   code: string;
   isPreview?: boolean;
+  fresh?: boolean;
 }): Promise<ExamContentHttpResult> {
   const code = String(params.code || '').trim().toUpperCase();
   if (!code) {
@@ -624,7 +674,8 @@ export async function handleExamMetaRequest(params: {
   }
 
   const isPreview = Boolean(params.isPreview);
-  const meta = await getExamMetaBundle(code, isPreview);
+  const isFresh = Boolean(params.fresh);
+  const meta = await getExamMetaBundle(code, isPreview, { fresh: isFresh });
 
   if (!meta.success) {
     return {
@@ -638,7 +689,7 @@ export async function handleExamMetaRequest(params: {
     'Content-Type': 'application/json',
   };
 
-  if (isPreview) {
+  if (isPreview || isFresh) {
     headers['Cache-Control'] = 'no-store';
   } else {
     headers['Cache-Control'] = 'public, max-age=0, s-maxage=10, stale-while-revalidate=30';

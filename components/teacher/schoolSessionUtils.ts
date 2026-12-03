@@ -8,6 +8,38 @@ export interface SchoolSessionInfo {
   sessions: DailyExamSession[];
 }
 
+export const stripClassCapacity = (rawClass: string): string =>
+  String(rawClass || "").replace(/\s*\(\d+\)\s*$/, "").trim();
+
+export const resolveSchoolAndClassFromTag = (
+  tag: string,
+  hostSchool: string
+): { schoolName: string; className: string } => {
+  const clean = stripClassCapacity(tag);
+  if (!clean) return { schoolName: hostSchool, className: "" };
+
+  if (clean.includes(" - ")) {
+    const idx = clean.lastIndexOf(" - ");
+    const potentialSchool = clean.slice(0, idx).trim();
+    const potentialClass = clean.slice(idx + 3).trim();
+    if (potentialSchool && potentialClass) {
+      return { schoolName: potentialSchool, className: potentialClass };
+    }
+  }
+
+  // Handle format: "NamaSekolah-NamaKelas" without spaces
+  if (clean.includes("-") && !clean.startsWith("-")) {
+    const idx = clean.lastIndexOf("-");
+    const potentialSchool = clean.slice(0, idx).trim();
+    const potentialClass = clean.slice(idx + 1).trim();
+    if (potentialSchool && potentialClass && !/^kelas\s*\d+$/i.test(potentialSchool)) {
+      return { schoolName: potentialSchool, className: potentialClass };
+    }
+  }
+
+  return { schoolName: hostSchool, className: clean };
+};
+
 /**
  * Extracts and aggregates participating schools, their sessions, registered students,
  * and target classes from an Exam object.
@@ -28,38 +60,42 @@ export const getParticipatingSchoolsWithSessions = (
 
   const schoolsMap = new Map<string, SchoolSessionInfo>();
 
+  const getOrCreateSchool = (rawName: string, isHostOverride?: boolean): SchoolSessionInfo => {
+    const sName = String(rawName || hostSchool).trim() || hostSchool;
+    // Find case-insensitive match if exists
+    for (const [existingKey, entry] of schoolsMap.entries()) {
+      if (existingKey.toLowerCase() === sName.toLowerCase()) {
+        return entry;
+      }
+    }
+    const isHost =
+      typeof isHostOverride === "boolean"
+        ? isHostOverride
+        : sName.toLowerCase() === hostSchool.toLowerCase();
+
+    const created: SchoolSessionInfo = {
+      schoolName: sName,
+      isHost,
+      totalStudents: 0,
+      classes: [],
+      sessions: [],
+    };
+    schoolsMap.set(sName, created);
+    return created;
+  };
+
   // 1. Ensure host school is initialized
-  schoolsMap.set(hostSchool, {
-    schoolName: hostSchool,
-    isHost: true,
-    totalStudents: 0,
-    classes: [],
-    sessions: [],
-  });
+  getOrCreateSchool(hostSchool, true);
 
   // 2. Parse registered students
   const registeredStudents = exam.config?.registeredStudents || [];
   registeredStudents.forEach((student) => {
-    const sName = (
-      student.schoolName ||
-      student.school_name ||
-      hostSchool
-    ).trim();
-
-    if (!schoolsMap.has(sName)) {
-      schoolsMap.set(sName, {
-        schoolName: sName,
-        isHost: sName.toLowerCase() === hostSchool.toLowerCase(),
-        totalStudents: 0,
-        classes: [],
-        sessions: [],
-      });
-    }
-
-    const schoolObj = schoolsMap.get(sName)!;
+    const sName = (student.schoolName || student.school_name || hostSchool).trim();
+    const schoolObj = getOrCreateSchool(sName);
     schoolObj.totalStudents += 1;
 
-    const className = (student.className || student.class_name || "").trim();
+    const rawClass = (student.className || student.class_name || "").trim();
+    const className = stripClassCapacity(rawClass);
     if (className && !schoolObj.classes.includes(className)) {
       schoolObj.classes.push(className);
     }
@@ -68,30 +104,11 @@ export const getParticipatingSchoolsWithSessions = (
   // 3. Parse target classes in config
   const targetClasses = exam.config?.targetClasses || [];
   targetClasses.forEach((cls) => {
-    if (cls.includes(" - ")) {
-      const parts = cls.split(" - ");
-      const className = parts[0].trim();
-      const schoolName = parts.slice(1).join(" - ").trim();
-      if (schoolName) {
-        if (!schoolsMap.has(schoolName)) {
-          schoolsMap.set(schoolName, {
-            schoolName,
-            isHost: schoolName.toLowerCase() === hostSchool.toLowerCase(),
-            totalStudents: 0,
-            classes: [],
-            sessions: [],
-          });
-        }
-        const schoolObj = schoolsMap.get(schoolName)!;
-        if (!schoolObj.classes.includes(className)) {
-          schoolObj.classes.push(className);
-        }
-      }
-    } else {
-      // General class assigned to host school
-      const hostObj = schoolsMap.get(hostSchool)!;
-      if (!hostObj.classes.includes(cls)) {
-        hostObj.classes.push(cls);
+    const resolved = resolveSchoolAndClassFromTag(cls, hostSchool);
+    if (resolved.schoolName) {
+      const schoolObj = getOrCreateSchool(resolved.schoolName);
+      if (resolved.className && !schoolObj.classes.includes(resolved.className)) {
+        schoolObj.classes.push(resolved.className);
       }
     }
   });
@@ -99,45 +116,37 @@ export const getParticipatingSchoolsWithSessions = (
   // 4. Parse daily sessions
   const dailySessions = exam.config?.dailySessions || [];
   dailySessions.forEach((session) => {
-    let assignedSchool = hostSchool;
+    const targetSchools = new Set<string>();
 
-    // Check session name or targetClasses for embedded school name
-    if (session.name && session.name.includes(" - ")) {
-      const parts = session.name.split(" - ");
-      const possibleSchool = parts[0].trim();
-      if (possibleSchool) {
-        assignedSchool = possibleSchool;
-      }
-    }
-
-    // Check targetClasses in session
+    // First check targetClasses in session
     if (session.targetClasses && session.targetClasses.length > 0) {
       session.targetClasses.forEach((cls) => {
-        if (cls.includes(" - ")) {
-          const parts = cls.split(" - ");
-          const possibleSchool = parts.slice(1).join(" - ").trim();
-          if (possibleSchool) {
-            assignedSchool = possibleSchool;
-          }
+        const resolved = resolveSchoolAndClassFromTag(cls, hostSchool);
+        if (resolved.schoolName) {
+          targetSchools.add(resolved.schoolName);
         }
       });
     }
 
-    if (!schoolsMap.has(assignedSchool)) {
-      schoolsMap.set(assignedSchool, {
-        schoolName: assignedSchool,
-        isHost: assignedSchool.toLowerCase() === hostSchool.toLowerCase(),
-        totalStudents: 0,
-        classes: [],
-        sessions: [],
-      });
+    // Next check session name prefix
+    if (targetSchools.size === 0 && session.name && session.name.includes(" - ")) {
+      const idx = session.name.indexOf(" - ");
+      const possibleSchool = session.name.slice(0, idx).trim();
+      if (possibleSchool) {
+        targetSchools.add(possibleSchool);
+      }
     }
 
-    const schoolObj = schoolsMap.get(assignedSchool)!;
-    // Add session if not already added
-    if (!schoolObj.sessions.some((s) => s.id === session.id)) {
-      schoolObj.sessions.push(session);
+    if (targetSchools.size === 0) {
+      targetSchools.add(hostSchool);
     }
+
+    targetSchools.forEach((schoolName) => {
+      const schoolObj = getOrCreateSchool(schoolName);
+      if (!schoolObj.sessions.some((s) => s.id === session.id)) {
+        schoolObj.sessions.push(session);
+      }
+    });
   });
 
   const result = Array.from(schoolsMap.values());
