@@ -1018,6 +1018,37 @@ function parseRegMinutesStrict(hhmm?: unknown): number | null {
   return h * 60 + m;
 }
 
+const stripRegClassCapacity = (rawClass: string): string =>
+  String(rawClass || '').replace(/\s*\(\d+\)\s*$/, '').trim();
+
+function resolveRegSchoolAndClassFromTag(
+  tag: string,
+  hostSchool: string
+): { schoolName: string; className: string } {
+  const clean = stripRegClassCapacity(tag);
+  if (!clean) return { schoolName: hostSchool, className: '' };
+
+  if (clean.includes(' - ')) {
+    const idx = clean.lastIndexOf(' - ');
+    const potentialSchool = clean.slice(0, idx).trim();
+    const potentialClass = clean.slice(idx + 3).trim();
+    if (potentialSchool && potentialClass) {
+      return { schoolName: potentialSchool, className: potentialClass };
+    }
+  }
+
+  if (clean.includes('-') && !clean.startsWith('-')) {
+    const idx = clean.lastIndexOf('-');
+    const potentialSchool = clean.slice(0, idx).trim();
+    const potentialClass = clean.slice(idx + 1).trim();
+    if (potentialSchool && potentialClass && !/^kelas\s*\d+$/i.test(potentialSchool)) {
+      return { schoolName: potentialSchool, className: potentialClass };
+    }
+  }
+
+  return { schoolName: hostSchool, className: clean };
+}
+
 const regStudentDedupeKey = (
   schoolName: unknown,
   className: unknown,
@@ -1309,6 +1340,40 @@ function mergeSupplementalSchoolDataIntoConfig(
 
   for (const rec of supplementalRecords || []) {
     if (!rec || !rec.schoolName) continue;
+    const recSchool = cleanRegStr(rec.schoolName, 160);
+    const recSchoolLower = recSchool.toLowerCase();
+
+    // Check if baseConfig already has authoritative knowledge of this school
+    const baseKnowsSchool =
+      (Array.isArray(baseConfig.targetClasses) ? baseConfig.targetClasses : []).some((tc: string) => {
+        const res = resolveRegSchoolAndClassFromTag(tc, '');
+        return res.schoolName.toLowerCase() === recSchoolLower;
+      }) ||
+      (Array.isArray(baseConfig.registeredStudents) ? baseConfig.registeredStudents : []).some((st: any) => {
+        const sName = cleanRegStr(st.schoolName || st.school_name || '', 160).toLowerCase();
+        return sName === recSchoolLower;
+      }) ||
+      (Array.isArray(baseConfig.dailySessions) ? baseConfig.dailySessions : []).some((sess: any) => {
+        if (Array.isArray(sess.targetClasses)) {
+          if (
+            sess.targetClasses.some(
+              (tc: string) =>
+                resolveRegSchoolAndClassFromTag(tc, '').schoolName.toLowerCase() === recSchoolLower
+            )
+          ) {
+            return true;
+          }
+        }
+        const sessNameLower = cleanRegStr(sess.name || '', 180).toLowerCase();
+        if (
+          sessNameLower &&
+          (sessNameLower === recSchoolLower || sessNameLower.startsWith(`${recSchoolLower} - `))
+        ) {
+          return true;
+        }
+        return false;
+      });
+
     if (Array.isArray(rec.targetClasses)) {
       rec.targetClasses.forEach((tc) => {
         if (tc) targetClasses.add(tc);
@@ -1343,42 +1408,56 @@ function mergeSupplementalSchoolDataIntoConfig(
       }
     }
 
-    if (Array.isArray(rec.existingSessionLinks)) {
-      for (const link of rec.existingSessionLinks) {
-        mergedSessions = mergedSessions.map((sess) => {
-          if (sess.id !== link.sessionId) return sess;
-          const set = new Set<string>([
-            ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
-            ...(Array.isArray(link.targetClasses) ? link.targetClasses : []),
-          ]);
-          return { ...sess, targetClasses: Array.from(set) };
-        });
-      }
-    }
-
-    if (Array.isArray(rec.sessions)) {
-      for (const sess of rec.sessions) {
-        if (!sess || !sess.id) continue;
-        const existingIdx = mergedSessions.findIndex((s) => s.id === sess.id);
-        if (existingIdx === -1) {
-          const semIdx = mergedSessions.findIndex(
-            (s) =>
-              String(s.name || '').trim().toLowerCase() === String(sess.name || '').trim().toLowerCase() &&
-              String(s.date || '') === String(sess.date || '') &&
-              String(s.startTime || '') === String(sess.startTime || '') &&
-              String(s.endTime || '') === String(sess.endTime || '')
-          );
-          if (semIdx === -1) {
-            mergedSessions.push({
-              ...sess,
-              targetClasses: Array.isArray(sess.targetClasses) ? [...sess.targetClasses] : [],
-            });
-          } else {
+    // Only merge supplemental sessions/links when baseConfig does not yet know this school
+    if (!baseKnowsSchool) {
+      if (Array.isArray(rec.existingSessionLinks)) {
+        for (const link of rec.existingSessionLinks) {
+          mergedSessions = mergedSessions.map((sess) => {
+            if (sess.id !== link.sessionId) return sess;
             const set = new Set<string>([
-              ...(mergedSessions[semIdx].targetClasses || []),
               ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
+              ...(Array.isArray(link.targetClasses) ? link.targetClasses : []),
             ]);
-            mergedSessions[semIdx] = { ...mergedSessions[semIdx], targetClasses: Array.from(set) };
+            return { ...sess, targetClasses: Array.from(set) };
+          });
+        }
+      }
+
+      if (Array.isArray(rec.sessions)) {
+        for (const sess of rec.sessions) {
+          if (!sess || !sess.id) continue;
+          const existingIdx = mergedSessions.findIndex((s) => s.id === sess.id);
+          if (existingIdx === -1) {
+            const semIdx = mergedSessions.findIndex(
+              (s) =>
+                String(s.name || '').trim().toLowerCase() === String(sess.name || '').trim().toLowerCase() &&
+                String(s.date || '') === String(sess.date || '') &&
+                String(s.startTime || '') === String(sess.startTime || '') &&
+                String(s.endTime || '') === String(sess.endTime || '')
+            );
+            if (semIdx === -1) {
+              const assignedClasses = new Set<string>();
+              mergedSessions.forEach((s) => {
+                (s.targetClasses || []).forEach((tc: string) => assignedClasses.add(tc));
+              });
+
+              const candidateClasses = Array.isArray(sess.targetClasses)
+                ? sess.targetClasses.filter((tc: string) => !assignedClasses.has(tc))
+                : [];
+
+              if (candidateClasses.length > 0 || sess.isGeneral) {
+                mergedSessions.push({
+                  ...sess,
+                  targetClasses: candidateClasses,
+                });
+              }
+            } else {
+              const set = new Set<string>([
+                ...(mergedSessions[semIdx].targetClasses || []),
+                ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
+              ]);
+              mergedSessions[semIdx] = { ...mergedSessions[semIdx], targetClasses: Array.from(set) };
+            }
           }
         }
       }
@@ -1457,7 +1536,7 @@ async function upsertTursoSchoolRegistration(examCode: string, record: Supplemen
   const cfg = getServerTursoConfig();
   if (!cfg.isDbWritable) return false;
   const code = String(examCode || '').trim().toUpperCase();
-  const schoolKey = String(record.schoolName || '').trim().toLowerCase();
+  const schoolKey = cleanRegStr(record.schoolName, 160).toLowerCase();
   if (!code || !schoolKey) return false;
 
   try {
@@ -1474,13 +1553,51 @@ async function upsertTursoSchoolRegistration(examCode: string, record: Supplemen
     if (typeof existingJson === 'string' && existingJson) {
       try {
         const prev = JSON.parse(existingJson) as SupplementalSchoolRecord;
+        const mergedStudents: Array<Record<string, any>> = [];
+        const seenStudentKeys = new Set<string>();
+        for (const st of [...(prev.students || []), ...(record.students || [])]) {
+          if (!st || typeof st !== 'object') continue;
+          const k = regStudentDedupeKey(
+            st.schoolName || st.school_name || record.schoolName,
+            st.className || st.class_name || '',
+            st.fullName || st.student_name || '',
+            st.absentNumber ?? st.absent_number ?? ''
+          );
+          if (!seenStudentKeys.has(k)) {
+            seenStudentKeys.add(k);
+            mergedStudents.push(st);
+          }
+        }
+
+        const mergedSessionMap = new Map<string, Record<string, any>>();
+        for (const sess of [...(prev.sessions || []), ...(record.sessions || [])]) {
+          if (sess && sess.id) {
+            mergedSessionMap.set(String(sess.id), sess);
+          }
+        }
+
+        const mergedLinkMap = new Map<string, Set<string>>();
+        for (const link of [...(prev.existingSessionLinks || []), ...(record.existingSessionLinks || [])]) {
+          if (!link || !link.sessionId) continue;
+          if (!mergedLinkMap.has(link.sessionId)) {
+            mergedLinkMap.set(link.sessionId, new Set<string>());
+          }
+          const clsSet = mergedLinkMap.get(link.sessionId)!;
+          (Array.isArray(link.targetClasses) ? link.targetClasses : []).forEach((tc) => {
+            if (tc) clsSet.add(tc);
+          });
+        }
+
         finalRecord = {
           schoolName: record.schoolName,
           classes: Array.from(new Set([...(prev.classes || []), ...(record.classes || [])])),
           targetClasses: Array.from(new Set([...(prev.targetClasses || []), ...(record.targetClasses || [])])),
-          students: [...(prev.students || []), ...(record.students || [])],
-          sessions: [...(prev.sessions || []), ...(record.sessions || [])],
-          existingSessionLinks: [...(prev.existingSessionLinks || []), ...(record.existingSessionLinks || [])],
+          students: mergedStudents,
+          sessions: Array.from(mergedSessionMap.values()),
+          existingSessionLinks: Array.from(mergedLinkMap.entries()).map(([sessionId, clsSet]) => ({
+            sessionId,
+            targetClasses: Array.from(clsSet),
+          })),
         };
       } catch {
         finalRecord = record;
@@ -1500,6 +1617,97 @@ async function upsertTursoSchoolRegistration(examCode: string, record: Supplemen
     return true;
   } catch (err) {
     console.warn('Turso upsertTursoSchoolRegistration failed:', err);
+    return false;
+  }
+}
+
+async function reconcileTursoSchoolRegistrationsWithExamConfig(
+  examCode: string,
+  activeConfig: Record<string, any>
+): Promise<boolean> {
+  const cfg = getServerTursoConfig();
+  if (!cfg.isDbWritable) return false;
+  const code = String(examCode || '').trim().toUpperCase();
+  if (!code) return false;
+
+  try {
+    await ensureSchoolRegistrationTable(cfg.url, cfg.authToken);
+    const existingRegs = await fetchTursoSchoolRegistrations(code);
+    if (!existingRegs || existingRegs.length === 0) return true;
+
+    const activeDailySessions: any[] = Array.isArray(activeConfig.dailySessions)
+      ? activeConfig.dailySessions
+      : [];
+    const activeSessionsById = new Map<string, any>();
+    for (const sess of activeDailySessions) {
+      if (sess && sess.id) {
+        activeSessionsById.set(String(sess.id), sess);
+      }
+    }
+
+    const statements: Array<{ sql: string; args?: Array<string | number | null | undefined> }> = [];
+
+    for (const rec of existingRegs) {
+      if (!rec || !rec.schoolName) continue;
+      const schoolKey = cleanRegStr(rec.schoolName, 160).toLowerCase();
+
+      const matchingActiveSessions = activeDailySessions.filter((sess) => {
+        if (Array.isArray(sess.targetClasses)) {
+          if (
+            sess.targetClasses.some(
+              (tc: string) =>
+                resolveRegSchoolAndClassFromTag(tc, '').schoolName.toLowerCase() === schoolKey
+            )
+          ) {
+            return true;
+          }
+        }
+        const sessNameLower = cleanRegStr(sess.name || '', 180).toLowerCase();
+        if (
+          sessNameLower &&
+          (sessNameLower === schoolKey || sessNameLower.startsWith(`${schoolKey} - `))
+        ) {
+          return true;
+        }
+        return false;
+      });
+
+      const reconciledLinks = (Array.isArray(rec.existingSessionLinks) ? rec.existingSessionLinks : [])
+        .map((link) => {
+          const activeSess = activeSessionsById.get(String(link?.sessionId || ''));
+          if (!activeSess) return null;
+          const activeTargets = new Set<string>(
+            Array.isArray(activeSess.targetClasses) ? activeSess.targetClasses : []
+          );
+          const filteredClasses = (Array.isArray(link.targetClasses) ? link.targetClasses : []).filter(
+            (tc) => activeTargets.has(tc)
+          );
+          if (filteredClasses.length === 0) return null;
+          return {
+            sessionId: link.sessionId,
+            targetClasses: filteredClasses,
+          };
+        })
+        .filter((x): x is { sessionId: string; targetClasses: string[] } => x !== null);
+
+      const updatedRecord: SupplementalSchoolRecord = {
+        ...rec,
+        sessions: matchingActiveSessions,
+        existingSessionLinks: reconciledLinks,
+      };
+
+      statements.push({
+        sql: `UPDATE turso_school_registrations SET payload_json = ?, updated_at = ? WHERE exam_code = ? AND school_key = ?`,
+        args: [JSON.stringify(updatedRecord), Date.now(), code, schoolKey],
+      });
+    }
+
+    if (statements.length > 0) {
+      await executeTursoPipeline(cfg.url, cfg.authToken, statements);
+    }
+    return true;
+  } catch (err) {
+    console.warn('reconcileTursoSchoolRegistrationsWithExamConfig error:', err);
     return false;
   }
 }
@@ -2182,7 +2390,13 @@ async function handleExamTursoSyncRequest(params: {
   }
 
   const tursoCfg = getServerTursoConfig();
+  const reconcileConfig = isDraft || isClosed ? { dailySessions: [] } : rawConfig;
+
   if (!tursoCfg.isSyncConfigured) {
+    if (tursoCfg.isDbWritable) {
+      await reconcileTursoSchoolRegistrationsWithExamConfig(code, reconcileConfig).catch(() => false);
+    }
+    invalidateExamCache(code);
     return {
       status: 200,
       headers,
@@ -2203,6 +2417,8 @@ async function handleExamTursoSyncRequest(params: {
       await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
         { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
       ]);
+      await reconcileTursoSchoolRegistrationsWithExamConfig(code, { dailySessions: [] }).catch(() => false);
+      invalidateExamCache(code);
       return {
         status: 200,
         headers,
@@ -2223,6 +2439,8 @@ async function handleExamTursoSyncRequest(params: {
           args: [code, version, nowMs],
         },
       ]);
+      await reconcileTursoSchoolRegistrationsWithExamConfig(code, { dailySessions: [] }).catch(() => false);
+      invalidateExamCache(code);
       return {
         status: 200,
         headers,
@@ -2255,6 +2473,9 @@ async function handleExamTursoSyncRequest(params: {
         args: [code, version, nowMs, encryptedPayload],
       },
     ]);
+
+    await reconcileTursoSchoolRegistrationsWithExamConfig(code, rawConfig).catch(() => false);
+    invalidateExamCache(code);
 
     return {
       status: 200,
@@ -2309,6 +2530,7 @@ async function handleExamTursoDeleteRequest(params: {
 
   const tursoCfg = getServerTursoConfig();
   if (!tursoCfg.url || !tursoCfg.authToken) {
+    invalidateExamCache(code);
     return {
       status: 200,
       headers,
@@ -2321,6 +2543,7 @@ async function handleExamTursoDeleteRequest(params: {
     await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
       { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
     ]);
+    invalidateExamCache(code);
     return {
       status: 200,
       headers,

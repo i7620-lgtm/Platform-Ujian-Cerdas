@@ -153,6 +153,25 @@ export const useInvitationModal = ({
             studentsRes,
           ) as ExamConfig;
 
+          // Seamlessly sync newly discovered schools/classes into Supabase exams table if caller is authenticated author
+          const hasMoreClasses =
+            (mergedConfig.targetClasses?.length || 0) >
+            ((exam.config?.targetClasses as any[])?.length || 0);
+          const hasMoreStudents =
+            (mergedConfig.registeredStudents?.length || 0) >
+            ((exam.config?.registeredStudents as any[])?.length || 0);
+
+          if (hasMoreClasses || hasMoreStudents) {
+            void supabase.auth.getSession().then(({ data: authData }) => {
+              if (authData?.session?.user) {
+                void supabase
+                  .from("exams")
+                  .update({ config: mergedConfig })
+                  .eq("code", targetCode);
+              }
+            });
+          }
+
           return {
             source: exam,
             value: {
@@ -245,37 +264,39 @@ export const useInvitationModal = ({
 
   // Track only transitions to isStarted via interval (per-second ticks stay isolated inside InvitationCountdown)
   useEffect(() => {
-    if (!isOpen || !exam || isStarted) return;
+    const activeExam = liveExam || exam;
+    if (!isOpen || !activeExam || isStarted) return;
 
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
-      const next = computeInvitationCountdown(exam.config, Date.now());
+      const next = computeInvitationCountdown(activeExam.config, Date.now());
       if (next.isStarted) {
         setIsStarted(true);
         clearInterval(timer);
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [isOpen, exam, isStarted]);
+  }, [isOpen, exam, liveExam, isStarted]);
 
   // Format Start Date Text
   const getFormattedStartDate = useCallback(() => {
-    if (!exam) return "";
+    const activeExam = liveExam || exam;
+    if (!activeExam) return "";
 
-    const mode = exam.config.examMode || "UJIAN";
+    const mode = activeExam.config.examMode || "UJIAN";
     if (mode === "PR") {
       return "Dapat dikerjakan kapan saja";
     }
 
     try {
-      const examTz = exam.config.timezone || "WIB";
+      const examTz = activeExam.config.timezone || "WIB";
       const studentTz = detectUserIndonesianTimezone();
       const rawDate = extractLocalExamDate(
-        exam.config.startDate || exam.config.date,
+        activeExam.config.startDate || activeExam.config.date,
         examTz,
       );
-      const startTime = exam.config.startTime || "00:00";
-      const endTime = exam.config.endTime ? ` - ${exam.config.endTime}` : "";
+      const startTime = activeExam.config.startTime || "00:00";
+      const endTime = activeExam.config.endTime ? ` - ${activeExam.config.endTime}` : "";
 
       const [y, m, d] = rawDate.split("-").map((v) => parseInt(v, 10));
       const fakeLocalDate = new Date(y, (m || 1) - 1, d || 1);
@@ -288,17 +309,22 @@ export const useInvitationModal = ({
       });
 
       const primaryText = `${datePart} pukul ${startTime}${endTime} ${examTz}`;
-      const tzNotice = getStudentTimezoneNotice(startTime, exam.config.endTime || startTime, examTz, studentTz);
+      const tzNotice = getStudentTimezoneNotice(
+        startTime,
+        activeExam.config.endTime || startTime,
+        examTz,
+        studentTz,
+      );
 
       if (tzNotice) {
         return `${primaryText} (${tzNotice})`;
       }
       return primaryText;
     } catch {
-      const dateStr = exam.config.startDate || exam.config.date;
-      return `${dateStr} ${exam.config.startTime || "00:00"}`;
+      const dateStr = activeExam.config.startDate || activeExam.config.date;
+      return `${dateStr} ${activeExam.config.startTime || "00:00"}`;
     }
-  }, [exam]);
+  }, [exam, liveExam]);
 
   // Download format excel
   const handleDownloadFormat = useCallback(() => {
@@ -363,9 +389,9 @@ export const useInvitationModal = ({
   );
 
   // Handle register via atomic server endpoint (with verified RPC/author fallback)
-  const handleRegister = useCallback(async () => {
+  const handleRegister = useCallback(async (): Promise<boolean> => {
     const targetExam = liveExam || exam;
-    if (!exam || !targetExam || !parsedSchoolName) return;
+    if (!exam || !targetExam || !parsedSchoolName) return false;
 
     const classesToProcess =
       parsedClasses.length > 0
@@ -401,7 +427,7 @@ export const useInvitationModal = ({
               message: `Silakan pilih sesi untuk kelas ${className}.`,
               tone: "warning",
             });
-            return;
+            return false;
           }
           normalizedAssignments[className] = {
             mode: "existing",
@@ -425,7 +451,7 @@ export const useInvitationModal = ({
                 message: `Tanggal sesi untuk kelas ${className} (${sessionDate}) harus berada dalam rentang ujian (${examStartDate} s.d. ${examEndDate}).`,
                 tone: "warning",
               });
-              return;
+              return false;
             }
           }
 
@@ -435,7 +461,7 @@ export const useInvitationModal = ({
               message: `Jam selesai (${endTime}) harus setelah jam mulai (${startTime}) untuk kelas ${className}.`,
               tone: "warning",
             });
-            return;
+            return false;
           }
 
           normalizedAssignments[className] = {
@@ -606,6 +632,7 @@ export const useInvitationModal = ({
 
       showToast("Pendaftaran sekolah dan pengaturan sesi berhasil disimpan!", "success");
       setShowRegisterModal(false);
+      return true;
     } catch (error: any) {
       console.error("Error registering school:", error);
       await showAlertModal({
@@ -613,6 +640,7 @@ export const useInvitationModal = ({
         message: `Gagal mendaftar: ${error.message || "Terjadi kesalahan"}`,
         tone: "danger",
       });
+      return false;
     } finally {
       setIsSubmitting(false);
     }

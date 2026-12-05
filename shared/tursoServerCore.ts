@@ -2,6 +2,7 @@ import {
   getExamMetaBundle,
   getServerSupabase,
   getUserScopedSupabase,
+  invalidateExamCache,
   storeWarmBundleInMemory,
   type ExamContentHttpResult,
 } from './examContentCore.ts';
@@ -402,7 +403,21 @@ export async function handleExamTursoSyncRequest(params: {
   }
 
   const tursoCfg = getServerTursoConfig();
+  const reconcileConfig = isDraft || isClosed ? { dailySessions: [] } : rawConfig;
+
+  const tryReconcileSchools = async () => {
+    if (!tursoCfg.url || !tursoCfg.authToken) return;
+    try {
+      const { reconcileTursoSchoolRegistrationsWithExamConfig } = await import('./tursoSchoolStore.ts');
+      await reconcileTursoSchoolRegistrationsWithExamConfig(code, reconcileConfig);
+    } catch {
+      /* non-fatal */
+    }
+  };
+
   if (!tursoCfg.isSyncConfigured) {
+    await tryReconcileSchools();
+    invalidateExamCache(code);
     return {
       status: 200,
       headers,
@@ -423,6 +438,8 @@ export async function handleExamTursoSyncRequest(params: {
       await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
         { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
       ]);
+      await tryReconcileSchools();
+      invalidateExamCache(code);
       return {
         status: 200,
         headers,
@@ -443,6 +460,8 @@ export async function handleExamTursoSyncRequest(params: {
           args: [code, version, nowMs],
         },
       ]);
+      await tryReconcileSchools();
+      invalidateExamCache(code);
       return {
         status: 200,
         headers,
@@ -475,6 +494,10 @@ export async function handleExamTursoSyncRequest(params: {
         args: [code, version, nowMs, encryptedPayload],
       },
     ]);
+
+    // Keep registered school sessions in Turso synchronized with author's active exam dailySessions
+    await tryReconcileSchools();
+    invalidateExamCache(code);
 
     return {
       status: 200,
@@ -528,6 +551,7 @@ export async function handleExamTursoDeleteRequest(params: {
 
   const tursoCfg = getServerTursoConfig();
   if (!tursoCfg.url || !tursoCfg.authToken) {
+    invalidateExamCache(code);
     return {
       status: 200,
       headers,
@@ -540,6 +564,7 @@ export async function handleExamTursoDeleteRequest(params: {
     await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
       { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
     ]);
+    invalidateExamCache(code);
     return {
       status: 200,
       headers,

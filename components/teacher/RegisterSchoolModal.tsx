@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { ClockIcon } from "../Icons";
 import { Exam } from "../../types";
@@ -9,15 +9,31 @@ import {
   formatIndonesianRangeCompact,
   getExamDateBounds,
 } from "./sessionDateUtils";
+import { showAlertModal } from "../../stores/feedbackStore";
+import { parseTimeMinutes } from "../../utils/scheduleUtils";
+import { RegisterSchoolConfirmModal } from "./RegisterSchoolConfirmModal";
+import { buildRegistrationReviewSummary } from "./registerSchoolReviewUtils";
 
-export const RegisterSchoolModal: React.FC<{
+interface RegisterSchoolModalProps {
   isOpen: boolean;
   onClose: () => void;
   schoolName?: string;
   examType?: string;
   exam?: Exam | null;
   hook: ReturnType<typeof useInvitationModal>;
-}> = ({ isOpen, onClose, examType, exam, hook }) => {
+}
+
+export const RegisterSchoolModal: React.FC<RegisterSchoolModalProps> = (props) => {
+  if (!props.isOpen) return null;
+  return <RegisterSchoolModalContent {...props} />;
+};
+
+const RegisterSchoolModalContent: React.FC<RegisterSchoolModalProps> = ({
+  onClose,
+  exam,
+  hook,
+}) => {
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
   const {
     students,
     parsedSchoolName,
@@ -32,24 +48,136 @@ export const RegisterSchoolModal: React.FC<{
     handleUploadData,
   } = hook;
 
-  if (!isOpen) return null;
-
-  const classesToDisplay =
-    parsedClasses.length > 0
-      ? parsedClasses
-      : Array.from(
-          new Set(students.map((s) => s.className).filter(Boolean)),
-        );
-  const filteredStudents = students.filter(
-    (s) => s.className === selectedClass,
+  const classesToDisplay = useMemo(
+    () =>
+      parsedClasses.length > 0
+        ? parsedClasses
+        : Array.from(
+            new Set(students.map((s) => s.className).filter(Boolean)),
+          ),
+    [parsedClasses, students],
   );
 
-  const { startDate: examStartDate, endDate: examEndDate } = getExamDateBounds(
-    exam?.config,
+  const filteredStudents = useMemo(
+    () => students.filter((s) => s.className === selectedClass),
+    [students, selectedClass],
   );
-  const availableSessions = exam?.config?.dailySessions || [];
 
-  return createPortal(
+  const { startDate: examStartDate, endDate: examEndDate } = useMemo(
+    () => getExamDateBounds(exam?.config),
+    [exam?.config],
+  );
+
+  const availableSessions = useMemo(
+    () => exam?.config?.dailySessions || [],
+    [exam?.config?.dailySessions],
+  );
+
+  const sessionReviews = useMemo(() => {
+    return buildRegistrationReviewSummary({
+      schoolName: parsedSchoolName,
+      classes: classesToDisplay,
+      students,
+      assignments: classSessionAssignments,
+      availableSessions,
+      defaultStartDate: examStartDate,
+      defaultStartTime: exam?.config?.startTime || "08:00",
+      defaultEndTime: exam?.config?.endTime || "10:00",
+    });
+  }, [
+    parsedSchoolName,
+    classesToDisplay,
+    students,
+    classSessionAssignments,
+    availableSessions,
+    examStartDate,
+    exam?.config?.startTime,
+    exam?.config?.endTime,
+  ]);
+
+  const handleConfirmSubmit = async () => {
+    await handleRegister();
+    setShowConfirmModal(false);
+  };
+
+  const handleOpenConfirmReview = async () => {
+    if (!parsedSchoolName) {
+      await showAlertModal({
+        title: "Nama Sekolah Kosong",
+        message:
+          "Silakan unggah data siswa yang memuat nama sekolah terlebih dahulu.",
+        tone: "warning",
+      });
+      return;
+    }
+
+    if (classesToDisplay.length === 0) {
+      await showAlertModal({
+        title: "Data Kelas Kosong",
+        message: "Tidak ada kelas yang terdeteksi dari berkas excel.",
+        tone: "warning",
+      });
+      return;
+    }
+
+    for (const className of classesToDisplay) {
+      const assignment = classSessionAssignments[className] || {
+        mode: availableSessions.length > 0 ? "existing" : "new",
+        existingSessionId: availableSessions[0]?.id,
+        newSessionDate: examStartDate,
+        newSessionStartTime: exam?.config?.startTime || "08:00",
+        newSessionEndTime: exam?.config?.endTime || "10:00",
+      };
+
+      if (assignment.mode === "existing") {
+        if (
+          !assignment.existingSessionId ||
+          !availableSessions.some((s) => s.id === assignment.existingSessionId)
+        ) {
+          await showAlertModal({
+            title: "Sesi Belum Dipilih",
+            message: `Silakan pilih sesi yang tersedia untuk kelas ${className}.`,
+            tone: "warning",
+          });
+          return;
+        }
+      } else {
+        const sessionDate = assignment.newSessionDate || examStartDate;
+        const startTime =
+          assignment.newSessionStartTime ||
+          exam?.config?.startTime ||
+          "08:00";
+        const endTime =
+          assignment.newSessionEndTime || exam?.config?.endTime || "10:00";
+
+        if (examStartDate && examEndDate && sessionDate) {
+          if (sessionDate < examStartDate || sessionDate > examEndDate) {
+            await showAlertModal({
+              title: "Tanggal Sesi Di Luar Jadwal",
+              message: `Tanggal sesi untuk kelas ${className} (${sessionDate}) harus berada dalam rentang ujian (${examStartDate} s.d. ${examEndDate}).`,
+              tone: "warning",
+            });
+            return;
+          }
+        }
+
+        if (parseTimeMinutes(endTime) <= parseTimeMinutes(startTime)) {
+          await showAlertModal({
+            title: "Jam Sesi Tidak Valid",
+            message: `Jam selesai (${endTime}) harus setelah jam mulai (${startTime}) untuk kelas ${className}.`,
+            tone: "warning",
+          });
+          return;
+        }
+      }
+    }
+
+    setShowConfirmModal(true);
+  };
+
+  return (
+    <>
+      {createPortal(
     <div className="fixed inset-0 z-[170] flex items-center justify-center p-4 bg-slate-900/65 animate-fade-in font-sans">
       <div className="bg-white dark:bg-slate-900 w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700 flex flex-col max-h-[90vh]">
         {/* Header */}
@@ -129,11 +257,11 @@ export const RegisterSchoolModal: React.FC<{
           {parsedSchoolName ? (
             students.length > 0 ? (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-col gap-2">
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                     Daftar Siswa Terverifikasi
                   </span>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {classesToDisplay.map((c) => (
                       <button
                         key={c as string}
@@ -418,15 +546,15 @@ export const RegisterSchoolModal: React.FC<{
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition-colors"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
             >
               Batal
             </button>
             <button
               type="button"
-              onClick={handleRegister}
+              onClick={handleOpenConfirmReview}
               disabled={!parsedSchoolName || isSubmitting}
-              className="flex-1 sm:flex-none px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-md transition-all active:scale-95 flex items-center justify-center gap-2"
+              className="flex-1 sm:flex-none px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
             >
               {isSubmitting ? (
                 <>
@@ -442,5 +570,20 @@ export const RegisterSchoolModal: React.FC<{
       </div>
     </div>,
     document.body,
+  )}
+
+      {showConfirmModal && (
+        <RegisterSchoolConfirmModal
+          isOpen={showConfirmModal}
+          onClose={() => setShowConfirmModal(false)}
+          onConfirm={handleConfirmSubmit}
+          isSubmitting={isSubmitting}
+          schoolName={parsedSchoolName}
+          totalStudents={students.length}
+          sessionReviews={sessionReviews}
+          timezone={exam?.config?.timezone || "WIB"}
+        />
+      )}
+    </>
   );
 };

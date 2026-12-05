@@ -149,6 +149,31 @@ export const getParticipatingSchoolsWithSessions = (
     });
   });
 
+  // Deduplicate and chronologically sort sessions for each school
+  schoolsMap.forEach((schoolObj) => {
+    const uniqueSessions: DailyExamSession[] = [];
+    const seenSessionSigs = new Set<string>();
+
+    for (const sess of schoolObj.sessions) {
+      const sig = `${sess.id || ""}|${sess.date || ""}|${sess.startTime || ""}|${sess.endTime || ""}`;
+      if (!seenSessionSigs.has(sig)) {
+        seenSessionSigs.add(sig);
+        uniqueSessions.push(sess);
+      }
+    }
+
+    uniqueSessions.sort((a, b) => {
+      const dateA = a.date || "";
+      const dateB = b.date || "";
+      if (dateA !== dateB) return dateA.localeCompare(dateB);
+      const startA = a.startTime || "";
+      const startB = b.startTime || "";
+      return startA.localeCompare(startB);
+    });
+
+    schoolObj.sessions = uniqueSessions;
+  });
+
   const result = Array.from(schoolsMap.values());
   // Sort: Host school first, then alphabetical
   result.sort((a, b) => {
@@ -656,6 +681,42 @@ export function mergeSupplementalSchoolDataIntoConfig(
 
   for (const rec of supplementalRecords || []) {
     if (!rec || !rec.schoolName) continue;
+    const recSchool = cleanStr(rec.schoolName, 160);
+    const recSchoolLower = recSchool.toLowerCase();
+
+    // Check if baseConfig already has authoritative knowledge of this school
+    const baseKnowsSchool =
+      (Array.isArray(baseConfig.targetClasses) ? baseConfig.targetClasses : []).some((tc: string) => {
+        const res = resolveSchoolAndClassFromTag(tc, "");
+        return res.schoolName.toLowerCase() === recSchoolLower;
+      }) ||
+      (Array.isArray(baseConfig.registeredStudents) ? baseConfig.registeredStudents : []).some((st: any) => {
+        const sName = cleanStr(st.schoolName || st.school_name || "", 160).toLowerCase();
+        return sName === recSchoolLower;
+      }) ||
+      (Array.isArray(baseConfig.dailySessions) ? baseConfig.dailySessions : []).some((sess: any) => {
+        if (Array.isArray(sess.targetClasses)) {
+          if (
+            sess.targetClasses.some(
+              (tc: string) =>
+                resolveSchoolAndClassFromTag(tc, "").schoolName.toLowerCase() ===
+                recSchoolLower,
+            )
+          ) {
+            return true;
+          }
+        }
+        const sessNameLower = cleanStr(sess.name || "", 180).toLowerCase();
+        if (
+          sessNameLower &&
+          (sessNameLower === recSchoolLower ||
+            sessNameLower.startsWith(`${recSchoolLower} - `))
+        ) {
+          return true;
+        }
+        return false;
+      });
+
     if (Array.isArray(rec.targetClasses)) {
       rec.targetClasses.forEach((tc) => {
         if (tc) targetClasses.add(tc);
@@ -690,48 +751,62 @@ export function mergeSupplementalSchoolDataIntoConfig(
       }
     }
 
-    if (Array.isArray(rec.existingSessionLinks)) {
-      for (const link of rec.existingSessionLinks) {
-        mergedSessions = mergedSessions.map((sess) => {
-          if (sess.id !== link.sessionId) return sess;
-          const set = new Set<string>([
-            ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
-            ...(Array.isArray(link.targetClasses) ? link.targetClasses : []),
-          ]);
-          return { ...sess, targetClasses: Array.from(set) };
-        });
-      }
-    }
-
-    if (Array.isArray(rec.sessions)) {
-      for (const sess of rec.sessions) {
-        if (!sess || !sess.id) continue;
-        const existingIdx = mergedSessions.findIndex((s) => s.id === sess.id);
-        if (existingIdx === -1) {
-          const semIdx = mergedSessions.findIndex(
-            (s) =>
-              String(s.name || "").trim().toLowerCase() ===
-                String(sess.name || "").trim().toLowerCase() &&
-              String(s.date || "") === String(sess.date || "") &&
-              String(s.startTime || "") === String(sess.startTime || "") &&
-              String(s.endTime || "") === String(sess.endTime || ""),
-          );
-          if (semIdx === -1) {
-            mergedSessions.push({
-              ...sess,
-              targetClasses: Array.isArray(sess.targetClasses)
-                ? [...sess.targetClasses]
-                : [],
-            });
-          } else {
+    // Only merge supplemental sessions / links if baseConfig does NOT already have authoritative configuration for this school
+    // If baseConfig already knows this school, the author's sessions in baseConfig are the authoritative schedule
+    // and old/deleted sessions in supplemental records must not be resurrected.
+    if (!baseKnowsSchool) {
+      if (Array.isArray(rec.existingSessionLinks)) {
+        for (const link of rec.existingSessionLinks) {
+          mergedSessions = mergedSessions.map((sess) => {
+            if (sess.id !== link.sessionId) return sess;
             const set = new Set<string>([
-              ...(mergedSessions[semIdx].targetClasses || []),
               ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
+              ...(Array.isArray(link.targetClasses) ? link.targetClasses : []),
             ]);
-            mergedSessions[semIdx] = {
-              ...mergedSessions[semIdx],
-              targetClasses: Array.from(set),
-            };
+            return { ...sess, targetClasses: Array.from(set) };
+          });
+        }
+      }
+
+      if (Array.isArray(rec.sessions)) {
+        for (const sess of rec.sessions) {
+          if (!sess || !sess.id) continue;
+          const existingIdx = mergedSessions.findIndex((s) => s.id === sess.id);
+          if (existingIdx === -1) {
+            const semIdx = mergedSessions.findIndex(
+              (s) =>
+                String(s.name || "").trim().toLowerCase() ===
+                  String(sess.name || "").trim().toLowerCase() &&
+                String(s.date || "") === String(sess.date || "") &&
+                String(s.startTime || "") === String(sess.startTime || "") &&
+                String(s.endTime || "") === String(sess.endTime || ""),
+            );
+            if (semIdx === -1) {
+              const assignedClasses = new Set<string>();
+              mergedSessions.forEach((s) => {
+                (s.targetClasses || []).forEach((tc: string) => assignedClasses.add(tc));
+              });
+
+              const candidateClasses = Array.isArray(sess.targetClasses)
+                ? sess.targetClasses.filter((tc: string) => !assignedClasses.has(tc))
+                : [];
+
+              if (candidateClasses.length > 0 || sess.isGeneral) {
+                mergedSessions.push({
+                  ...sess,
+                  targetClasses: candidateClasses,
+                });
+              }
+            } else {
+              const set = new Set<string>([
+                ...(mergedSessions[semIdx].targetClasses || []),
+                ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
+              ]);
+              mergedSessions[semIdx] = {
+                ...mergedSessions[semIdx],
+                targetClasses: Array.from(set),
+              };
+            }
           }
         }
       }

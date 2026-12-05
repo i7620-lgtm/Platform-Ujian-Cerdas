@@ -84,8 +84,8 @@ class StorageService {
       return examService.getExams(profile, options);
   }
 
-  async ensureExamQuestions(exam: Exam): Promise<Exam> {
-      return examService.ensureExamQuestions(exam);
+  async ensureExamQuestions(exam: Exam, options?: { refreshConfig?: boolean }): Promise<Exam> {
+      return examService.ensureExamQuestions(exam, options);
   }
 
   async checkLiveExamStatusForStudent(code: string): Promise<{ status?: string; config?: ExamConfig } | null> {

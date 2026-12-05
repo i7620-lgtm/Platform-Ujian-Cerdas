@@ -488,7 +488,7 @@ export const useTeacherDashboard = ({
 
   // 8.6 Edit Exam Modal
   const handleEditExamModal = async (exam: Exam) => {
-    const fullExam = await storageService.ensureExamQuestions(exam);
+    const fullExam = await storageService.ensureExamQuestions(exam, { refreshConfig: true });
     setEditingExam(fullExam);
     setQuestions(fullExam.questions);
     setConfig(prepareExamConfigForEditor(fullExam.config));

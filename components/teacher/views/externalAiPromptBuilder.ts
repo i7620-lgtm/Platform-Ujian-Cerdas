@@ -15,6 +15,7 @@ export interface ExternalAiPromptConfig {
   enableVisual2d?: boolean; // Sakelar eksplisit Visual 2D (SVG presisi tinggi)
   enableAnimatedSvg?: boolean; // Sub-sakelar Animasi Bergerak SVG SMIL native
   enableVisual3d?: boolean; // Sakelar eksplisit Visual 3D Interaktif (Three.js JSON)
+  enableAnimated3d?: boolean; // Sub-sakelar Animasi Bergerak 3D (rotasi, orbit, osilasi, denyut, autoRotate)
   includeAudioVideo?: boolean; // Naskah percakapan / narasi listening audio & tautan media
   enableScoreWeighting?: boolean; // Pembobotan per jawaban kustom
   defaultScoreWeight?: number; // Nilai default bobot soal (misal 1-5)
@@ -36,12 +37,14 @@ export const buildExternalAiPrompt = (config: ExternalAiPromptConfig): string =>
     enableVisual2d,
     enableAnimatedSvg = false,
     enableVisual3d = false,
+    enableAnimated3d = false,
     includeAudioVideo = false,
   } = config;
 
   const isVisual2dActive = enableVisual2d !== undefined ? enableVisual2d : includeVisuals;
   const isSmilActive = isVisual2dActive && Boolean(enableAnimatedSvg);
   const isVisual3dActive = Boolean(enableVisual3d);
+  const is3dAnimated = isVisual3dActive && Boolean(enableAnimated3d);
 
   const validTypes = questionTypes.length > 0 ? questionTypes : ["Pilihan Ganda"];
   const typesFormatted = validTypes.join(", ");
@@ -119,15 +122,15 @@ Karena fitur **Animasi Bergerak SMIL** diaktifkan:
       : "";
 
   const visual3dSection = isVisual3dActive
-    ? `### 🧊 ATURAN VISUAL 3D INTERAKTIF (SKEMA JSON THREE.JS DEKLARATIF — AKTIF):
-Karena sakelar **Visual 3D** diaktifkan, untuk butir soal yang membutuhkan pemahaman ruang 3D (contoh: **bangun ruang** kubus/balok/prisma/limas/tabung/kerucut/bola/bangun gabungan/irisan bidang, **struktur molekul 3D** seperti $H_2O$/$CH_4$/$CO_2$, **tata surya/gerhana**, **optik/medan magnet 3D**, atau **model anatomi/geologi 3D**), Anda **WAJIB** menyertakan properti \`"visualStimulusType": "scene_3d"\` dan objek \`"scene3d"\` (JANGAN menulis kode JavaScript Three.js!).
+    ? `### 🧊 ATURAN VISUAL 3D INTERAKTIF (${is3dAnimated ? "SKEMA JSON THREE.JS + ANIMASI 3D AKTIF" : "SKEMA JSON THREE.JS MODE STATIS — TANPA ANIMASI"}):
+Karena sakelar **Visual 3D** diaktifkan${is3dAnimated ? " beserta opsi **Animasikan 3D**" : " (dengan opsi **Animasikan 3D NONAKTIF**)"}, untuk butir soal yang membutuhkan pemahaman ruang 3D (contoh: **bangun ruang** kubus/balok/prisma/limas/tabung/kerucut/bola/bangun gabungan/irisan bidang, **struktur molekul 3D** seperti $H_2O$/$CH_4$/$CO_2$, **tata surya/gerhana**, **optik/medan magnet 3D**, atau **model anatomi/geologi 3D**), Anda **WAJIB** menyertakan properti \`"visualStimulusType": "scene_3d"\` dan objek \`"scene3d"\` (JANGAN menulis kode JavaScript Three.js!).
 
 **SPESIFIKASI SKEMA JSON \`scene3d\`:**
 - \`title\` (string ringkas) & \`caption\` (keterangan singkat, opsional)
 - \`subjectContext\`: \`"geometry" | "chemistry" | "physics" | "astronomy" | "biology" | "general"\`
 - \`environment\`: \`"studio" | "science_lab" | "solar_space"\`
 - \`background\`: \`"light_studio" | "neutral_grid" | "space_dark"\` (pakai \`"light_studio"\` untuk Matematika/Kimia/Biologi agar bersih & jelas!)
-- \`autoRotate\`: \`boolean\` (opsional, \`false\` disarankan untuk geometri berlabel agar siswa fokus membaca ukuran)
+- \`autoRotate\`: \`boolean\` (${is3dAnimated ? "`true` boleh digunakan untuk memutar model pelan secara keseluruhan jika tidak ada animasi objek khusus, atau `false` bila fokus pada animasi bagian tertentu" : "WAJIB `false` atau dihilangkan karena animasi 3D sedang NONAKTIF"})
 - \`camera\`: \`{ "position": [x, y, z], "target": [0, 0, 0], "presets": [{ "label": "Isometrik", "position": [5.5, 4.2, 6.2] }, { "label": "Depan", "position": [0, 1.2, 7.5] }, { "label": "Atas", "position": [0, 8, 0.01] }] }\`
 - \`objects\`: array objek 3D (maksimal 48 objek), tiap objek memiliki:
   - \`type\`: salah satu dari \`"box" | "cylinder" | "cone" | "sphere" | "torus" | "prism" | "pyramid" | "capsule" | "tube_curve" | "plane" | "wireframe_edges" | "axis_helper" | "grid_floor" | "vector_arrow" | "orbit_ring"\`
@@ -135,9 +138,14 @@ Karena sakelar **Visual 3D** diaktifkan, untuk butir soal yang membutuhkan pemah
   - \`dimensions\`: sesuaikan dengan tipe (\`width, height, depth\` untuk \`box/plane/wireframe_edges\`; \`radius, radiusTop, radiusBottom, height, sides\` untuk \`cylinder/prism/cone/pyramid\`; \`radius, tube\` untuk \`sphere/torus\`; \`points: [[x,y,z], ...], tube\` untuk \`tube_curve\`; \`direction: [dx,dy,dz], length\` untuk \`vector_arrow\`)
   - \`material\`: \`{ "preset": "matte" | "glossy" | "metallic" | "glass" | "wood" | "wireframe", "color": "#HEX", "opacity": 0.08..1 }\`
   - \`showEdges\`: \`true\` & \`edgeColor\`: \`"#0F172A"\` (sangat disarankan pada \`box/prism/pyramid\` geometri!)
-  - \`animation\` (opsional): \`{ "type": "rotate_y" | "rotate_x" | "orbit" | "oscillate" | "pulse_scale", "speed": 0.5..2, "amplitude": -2..2, "axis": "x" | "y" | "z", "phase": 0..6.28, "syncGroup": "napas", "orbitRadius": 3 }\`
+${
+  is3dAnimated
+    ? `  - \`animation\` (**DISARANKAN AKTIF** untuk model dinamis): \`{ "type": "rotate_y" | "rotate_x" | "orbit" | "oscillate" | "pulse_scale", "speed": 0.5..2, "amplitude": -2..2, "axis": "x" | "y" | "z", "phase": 0..6.28, "syncGroup": "napas", "orbitRadius": 3 }\`
+- **Aturan Animasi 3D Aktif:** Karena tombol **Animasikan** untuk Visual 3D aktif, hidupkan simulasi 3D pada materi yang membutuhkan gerak (misal: rotasi benda/planet, orbit tata surya, osilasi bandul/gelombang, denyut/gerak mekanik) atau aktifkan \`"autoRotate": true\` agar model bangun ruang/molekul berputar perlahan untuk diamati dari segala sisi.
+- **Aturan Gerakan Beriringan 3D (WAJIB UNTUK MODEL MEKANIK/BIOLOGI):** Jika dua objek atau lebih bergerak dalam satu siklus yang sama (misal **paru-paru & diafragma saat bernapas**, katup jantung & aliran, atau piston & gas), **WAJIB beri \`speed\` dan \`syncGroup\` yang sama persis**, dan gunakan \`"phase": 3.1416\` (atau \`amplitude\` negatif) untuk gerakan yang berlawanan arah dalam siklus yang sama (contoh: paru-paru \`pulse_scale\` dengan \`speed: 1, phase: 0\` mengembang bersamaan saat diafragma \`oscillate\` dengan \`axis: "y", speed: 1, phase: 3.1416\` bergerak turun)!`
+    : `- **Aturan Visual 3D Statis (WAJIB DIPATUHI):** Karena tombol **Animasikan** untuk Visual 3D **TIDAK** diaktifkan, buatlah model 3D dalam keadaan **DIAM / STATIS**: setel \`"autoRotate": false\` dan **JANGAN menyertakan properti \`"animation"\`** pada objek mana pun (siswa tetap dapat memutar dan memperbesar model secara manual menggunakan kontrol kamera interaktif).`
+}
 - \`labels\`: array pin anotasi 3D (maksimal 16 pin) berbentuk \`{ "text": "12 cm", "position": [x, y, z], "color": "#4F46E5" }\` yang menempel pada titik sudut, rusuk, atau atom yang relevan!
-- **Aturan Gerakan Beriringan 3D (WAJIB UNTUK MODEL MEKANIK/BIOLOGI):** Jika dua objek atau lebih bergerak dalam satu siklus yang sama (misal **paru-paru & diafragma saat bernapas**, katup jantung & aliran, atau piston & gas), **WAJIB beri \`speed\` dan \`syncGroup\` yang sama persis**, dan gunakan \`"phase": 3.1416\` (atau \`amplitude\` negatif) untuk gerakan yang berlawanan arah dalam siklus yang sama (contoh: paru-paru \`pulse_scale\` dengan \`speed: 1, phase: 0\` mengembang bersamaan saat diafragma \`oscillate\` dengan \`axis: "y", speed: 1, phase: 3.1416\` bergerak turun)!
 - **Tips Akurasi 3D:** Untuk bangun ruang matematika (mis. diagonal ruang, tinggi limas, atau irisan bidang), gunakan material \`"glass"\` (\`opacity: 0.28\`) + \`"showEdges": true\` pada bangun luar dan \`"tube_curve"\` atau \`"vector_arrow"\` berwarna kontras di bagian dalam agar garis/bidang dalam terlihat menembus bangun!
 - **Catatan Cetak PDF:** Sistem akan otomatis mengubah \`scene3d\` menjadi proyeksi isometrik statis saat dicetak ke PDF.`
     : "";
@@ -145,8 +153,8 @@ Karena sakelar **Visual 3D** diaktifkan, untuk butir soal yang membutuhkan pemah
   const visualModeRouter =
     isVisual2dActive && isVisual3dActive
       ? `### 🧭 PANDUAN MEMILIH VISUAL 2D vs VISUAL 3D:
-- Gunakan **Visual 2D (\`svgContent\` / blok \`<svg>\`${isSmilActive ? " + animasi SMIL bila perlu gerak" : ""})** untuk: grafik, diagram alir, poster, komik, peta datar, bidang koordinat 2D, rangkaian listrik datar, dan bangun datar.
-- Gunakan **Visual 3D (\`scene3d\` + \`"visualStimulusType": "scene_3d"\`)** untuk: bangun ruang 3D, irisan bangun ruang, jaring/susunan kubus, struktur molekul 3D, sistem tata surya, optik/vektor 3D, dan model ruang anatomi/fisika.
+- Gunakan **Visual 2D (\`svgContent\` / blok \`<svg>\`${isSmilActive ? " + animasi gerak SMIL" : ", gambar 2D statis tanpa animasi"})** untuk: grafik, diagram alir, poster, komik, peta datar, bidang koordinat 2D, rangkaian listrik datar, dan bangun datar.
+- Gunakan **Visual 3D (\`scene3d\` + \`"visualStimulusType": "scene_3d"\`${is3dAnimated ? " + animasi gerak 3D" : ", model 3D statis tanpa animasi"})** untuk: bangun ruang 3D, irisan bangun ruang, jaring/susunan kubus, struktur molekul 3D, sistem tata surya, optik/vektor 3D, dan model ruang anatomi/fisika.
 - Pilih **salah satu** jenis visual terbaik pada setiap soal (atau tanpa visual jika soal murni wacana/tabel HTML).`
       : !isVisual2dActive && !isVisual3dActive
         ? `- **Stimulus Visual:** Fokus pada narasi teks kontekstual yang kuat atau tabel HTML terstruktur (\`<table border="1" class="soal-table">...</table>\`). Jangan membuat kode SVG maupun objek \`scene3d\`.`
@@ -225,7 +233,9 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
     : "";
 
   const scene3dExampleSnippet = isVisual3dActive
-    ? `,\n    "visualStimulusType": "scene_3d",\n    "scene3d": {\n      "title": "Model 3D Bangun Ruang / Konsep",\n      "caption": "Putar objek untuk mengamati rusuk dan ukuran.",\n      "subjectContext": "geometry",\n      "environment": "studio",\n      "background": "light_studio",\n      "objects": [\n        { "type": "box", "position": [0, 0, 0], "dimensions": { "width": 3, "height": 2, "depth": 2 }, "material": { "preset": "glass", "color": "#4F46E5", "opacity": 0.28 }, "showEdges": true, "edgeColor": "#0F172A" },\n        { "type": "tube_curve", "dimensions": { "points": [[-1.5, -1, -1], [1.5, 1, 1]], "tube": 0.05 }, "material": { "preset": "glossy", "color": "#DC2626" } }\n      ],\n      "labels": [\n        { "text": "p = 12 cm", "position": [0, -1.25, 1.15], "color": "#1E293B" },\n        { "text": "Diagonal Ruang", "position": [0.2, 0.2, 0.2], "color": "#DC2626" }\n      ]\n    }`
+    ? is3dAnimated
+      ? `,\n    "visualStimulusType": "scene_3d",\n    "scene3d": {\n      "title": "Model 3D Bangun Ruang / Konsep (Animasi)",\n      "caption": "Amati animasi dan putar objek untuk melihat setiap sisi.",\n      "subjectContext": "geometry",\n      "environment": "studio",\n      "background": "light_studio",\n      "autoRotate": true,\n      "objects": [\n        { "type": "box", "position": [0, 0, 0], "dimensions": { "width": 3, "height": 2, "depth": 2 }, "material": { "preset": "glass", "color": "#4F46E5", "opacity": 0.28 }, "showEdges": true, "edgeColor": "#0F172A", "animation": { "type": "rotate_y", "speed": 0.5 } },\n        { "type": "tube_curve", "dimensions": { "points": [[-1.5, -1, -1], [1.5, 1, 1]], "tube": 0.05 }, "material": { "preset": "glossy", "color": "#DC2626" } }\n      ],\n      "labels": [\n        { "text": "p = 12 cm", "position": [0, -1.25, 1.15], "color": "#1E293B" },\n        { "text": "Diagonal Ruang", "position": [0.2, 0.2, 0.2], "color": "#DC2626" }\n      ]\n    }`
+      : `,\n    "visualStimulusType": "scene_3d",\n    "scene3d": {\n      "title": "Model 3D Bangun Ruang / Konsep",\n      "caption": "Putar objek secara manual untuk mengamati rusuk dan ukuran.",\n      "subjectContext": "geometry",\n      "environment": "studio",\n      "background": "light_studio",\n      "autoRotate": false,\n      "objects": [\n        { "type": "box", "position": [0, 0, 0], "dimensions": { "width": 3, "height": 2, "depth": 2 }, "material": { "preset": "glass", "color": "#4F46E5", "opacity": 0.28 }, "showEdges": true, "edgeColor": "#0F172A" },\n        { "type": "tube_curve", "dimensions": { "points": [[-1.5, -1, -1], [1.5, 1, 1]], "tube": 0.05 }, "material": { "preset": "glossy", "color": "#DC2626" } }\n      ],\n      "labels": [\n        { "text": "p = 12 cm", "position": [0, -1.25, 1.15], "color": "#1E293B" },\n        { "text": "Diagonal Ruang", "position": [0.2, 0.2, 0.2], "color": "#DC2626" }\n      ]\n    }`
     : isVisual2dActive
       ? `,\n    "visualStimulusType": "ai_svg",\n    "svgContent": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 480 320\\"><defs><linearGradient id=\\"g1\\" x1=\\"0\\" y1=\\"0\\" x2=\\"0\\" y2=\\"1\\"><stop offset=\\"0%\\" stop-color=\\"#EEF2FF\\"/><stop offset=\\"100%\\" stop-color=\\"#C7D2FE\\"/></linearGradient></defs><rect x=\\"0\\" y=\\"0\\" width=\\"480\\" height=\\"320\\" rx=\\"14\\" fill=\\"#FFFFFF\\" stroke=\\"#E2E8F0\\" stroke-width=\\"1.5\\"/>...</svg>"`
       : "";
@@ -365,7 +375,7 @@ Tolong buatkan **TOTAL TEPAT ${count} butir soal** berkualitas tinggi dengan spe
 - **Kerangka & Tingkat Kognitif:** ${cognitiveFramework === "TKA" ? "Standar TKA" : "Taksonomi Bloom"} (${levelsFormatted})
 - **Ragam Jenis Soal yang Diminta:** ${typesFormatted}
 ${kisiKisi ? `- **Kisi-kisi / Indikator Capaian:** ${kisiKisi}` : ""}
-- **Konfigurasi Stimulus Visual:** Visual 2D SVG (${isVisual2dActive ? "AKTIF" : "NONAKTIF"})${isVisual2dActive ? ` | Animasi SMIL (${isSmilActive ? "AKTIF" : "NONAKTIF"})` : ""} | Visual 3D Three.js (${isVisual3dActive ? "AKTIF" : "NONAKTIF"})
+- **Konfigurasi Stimulus Visual:** Visual 2D SVG (${isVisual2dActive ? "AKTIF" : "NONAKTIF"})${isVisual2dActive ? ` | Animasikan 2D / SMIL (${isSmilActive ? "AKTIF" : "NONAKTIF"})` : ""} | Visual 3D Three.js (${isVisual3dActive ? "AKTIF" : "NONAKTIF"})${isVisual3dActive ? ` | Animasikan 3D (${is3dAnimated ? "AKTIF" : "NONAKTIF"})` : ""}
 
 ${strictTypeRules}
 
