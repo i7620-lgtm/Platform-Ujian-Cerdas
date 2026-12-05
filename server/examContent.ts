@@ -15,6 +15,7 @@ import {
   handleExamSolutionsRequest,
   handleExamTestRequest,
   handleExamWarmRequest,
+  invalidateExamCache,
   sanitizeConfigForStudent,
   sendExamContentResponse,
   storeWarmBundleInMemory,
@@ -26,6 +27,7 @@ import {
   handleExamTursoDeleteRequest,
   handleExamTursoSyncRequest,
 } from '../shared/tursoServerCore.ts';
+import { handleRegisterSchoolRequest } from '../shared/schoolRegistrationServer.ts';
 
 export function stripAnswersFromQuestion(q: Question): Question {
   return stripAnswersFromQuestionCore(q);
@@ -45,6 +47,8 @@ export {
   handleExamTursoDeleteRequest,
   handleExamTursoSyncRequest,
   handleExamWarmRequest,
+  handleRegisterSchoolRequest,
+  invalidateExamCache,
   sanitizeConfigForStudent,
   sendExamContentResponse,
   storeWarmBundleInMemory,

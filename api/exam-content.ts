@@ -72,6 +72,7 @@ const MAX_BUNDLE_CACHE_SIZE = 150;
 const MAX_SOLUTIONS_CACHE_SIZE = 100;
 
 let schemaInitPromise: Promise<void> | null = null;
+let schoolTableInitPromise: Promise<void> | null = null;
 
 function isValidHttpUrl(val?: string): val is string {
   if (!val) return false;
@@ -153,6 +154,18 @@ function setBoundedCache<T extends { timestamp: number }>(
   cache.set(key, value);
 }
 
+function invalidateExamCache(rawCode: string) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return;
+  const prefix = `${code}:`;
+  for (const k of Array.from(memoryMetaCache.keys())) {
+    if (k.startsWith(prefix)) memoryMetaCache.delete(k);
+  }
+  for (const k of Array.from(memoryBundleCache.keys())) {
+    if (k.startsWith(prefix)) memoryBundleCache.delete(k);
+  }
+}
+
 function sanitizeConfigForStudent(config: any, status?: string): Record<string, any> {
   const clean: Record<string, any> = config && typeof config === 'object' ? { ...config } : {};
 
@@ -210,46 +223,55 @@ function stripAnswersFromQuestion<T extends Record<string, any>>(q: T): T {
   return sanitizedQ as T;
 }
 
-async function getExamMetaBundle(rawCode: string, isPreview = false) {
+async function getExamMetaBundle(
+  rawCode: string,
+  isPreview = false,
+  options?: { fresh?: boolean }
+) {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!code) {
     return { success: false as const, status: 400, error: 'EXAM_CODE_REQUIRED' };
   }
 
+  const forceFresh = Boolean(options?.fresh);
   const metaCacheKey = `${code}:${isPreview ? 'preview' : 'std'}`;
-  const cachedMeta = memoryMetaCache.get(metaCacheKey);
-  if (cachedMeta && Date.now() - cachedMeta.timestamp < META_CACHE_TTL_MS) {
-    return {
-      success: true as const,
-      code: cachedMeta.code,
-      authorId: cachedMeta.authorId,
-      authorName: cachedMeta.authorName,
-      authorSchool: cachedMeta.authorSchool,
-      status: cachedMeta.status,
-      version: cachedMeta.version,
-      config: cachedMeta.config,
-      source: 'memory_edge_meta',
-    };
-  }
 
-  if (!isPreview) {
-    const warmedBundle = memoryBundleCache.get(`${code}:latest:std`);
-    if (warmedBundle && Date.now() - warmedBundle.timestamp < BUNDLE_CACHE_TTL_MS) {
+  if (!forceFresh) {
+    const cachedMeta = memoryMetaCache.get(metaCacheKey);
+    if (cachedMeta && Date.now() - cachedMeta.timestamp < META_CACHE_TTL_MS) {
       return {
         success: true as const,
-        code: warmedBundle.code,
-        authorId: warmedBundle.authorId,
-        authorName: warmedBundle.authorName,
-        authorSchool: warmedBundle.authorSchool,
-        status: warmedBundle.status,
-        version: warmedBundle.version,
-        config: warmedBundle.config,
-        source: 'memory_edge_bundle',
+        code: cachedMeta.code,
+        authorId: cachedMeta.authorId,
+        authorName: cachedMeta.authorName,
+        authorSchool: cachedMeta.authorSchool,
+        status: cachedMeta.status,
+        version: cachedMeta.version,
+        config: cachedMeta.config,
+        source: 'memory_edge_meta',
       };
+    }
+
+    if (!isPreview) {
+      const warmedBundle = memoryBundleCache.get(`${code}:latest:std`);
+      if (warmedBundle && Date.now() - warmedBundle.timestamp < BUNDLE_CACHE_TTL_MS) {
+        return {
+          success: true as const,
+          code: warmedBundle.code,
+          authorId: warmedBundle.authorId,
+          authorName: warmedBundle.authorName,
+          authorSchool: warmedBundle.authorSchool,
+          status: warmedBundle.status,
+          version: warmedBundle.version,
+          config: warmedBundle.config,
+          source: 'memory_edge_bundle',
+        };
+      }
     }
   }
 
   const { primaryDb, fallbackDb, isServiceRole } = getServerSupabase();
+  let dbUsed = primaryDb;
   let { data, error } = await primaryDb
     .from('exams')
     .select('code, author_id, school, config, status, created_at')
@@ -257,6 +279,7 @@ async function getExamMetaBundle(rawCode: string, isPreview = false) {
     .maybeSingle();
 
   if (error && isServiceRole) {
+    dbUsed = fallbackDb;
     const retryRes = await fallbackDb
       .from('exams')
       .select('code, author_id, school, config, status, created_at')
@@ -274,7 +297,17 @@ async function getExamMetaBundle(rawCode: string, isPreview = false) {
     return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
   }
 
-  const sanitizedConfig = sanitizeConfigForStudent(data.config, data.status);
+  const [tursoRegs, studentRows] = await Promise.all([
+    fetchTursoSchoolRegistrations(code).catch(() => []),
+    fetchRegisteredStudentsForExamServer(code, dbUsed).catch(() => []),
+  ]);
+
+  const mergedConfig = mergeSupplementalSchoolDataIntoConfig(
+    data.config as Record<string, any>,
+    tursoRegs,
+    studentRows
+  );
+  const sanitizedConfig = sanitizeConfigForStudent(mergedConfig, data.status);
   const version = typeof sanitizedConfig.version === 'number' ? sanitizedConfig.version : 1;
   const authorName = String(sanitizedConfig.authorName || 'Pengajar');
 
@@ -340,6 +373,7 @@ async function getStudentQuestionBundle(
   }
 
   const { primaryDb, fallbackDb, isServiceRole } = getServerSupabase();
+  let dbUsed = primaryDb;
   let { data, error } = await primaryDb
     .from('exams')
     .select('code, author_id, school, questions, config, status, created_at')
@@ -347,6 +381,7 @@ async function getStudentQuestionBundle(
     .maybeSingle();
 
   if (error && isServiceRole) {
+    dbUsed = fallbackDb;
     const retryRes = await fallbackDb
       .from('exams')
       .select('code, author_id, school, questions, config, status, created_at')
@@ -372,9 +407,19 @@ async function getStudentQuestionBundle(
     };
   }
 
+  const [tursoRegs, studentRows] = await Promise.all([
+    fetchTursoSchoolRegistrations(code).catch(() => []),
+    fetchRegisteredStudentsForExamServer(code, dbUsed).catch(() => []),
+  ]);
+
   const rawQuestions: any[] = Array.isArray(data.questions) ? data.questions : [];
   const sanitizedQuestions = rawQuestions.map((q) => stripAnswersFromQuestion(q));
-  const sanitizedConfig = sanitizeConfigForStudent(data.config, data.status);
+  const mergedConfig = mergeSupplementalSchoolDataIntoConfig(
+    data.config as Record<string, any>,
+    tursoRegs,
+    studentRows
+  );
+  const sanitizedConfig = sanitizeConfigForStudent(mergedConfig, data.status);
   const examVersion = typeof sanitizedConfig.version === 'number' ? sanitizedConfig.version : 1;
   const authorName = String(sanitizedConfig.authorName || 'Pengajar');
 
@@ -645,6 +690,21 @@ function encryptTursoBundlePayload(
   return `${ENVELOPE_PREFIX}.${iv.toString('base64url')}.${cipherWithTag.toString('base64url')}`;
 }
 
+function decryptTursoBundlePayloadServer<T = any>(examKeyBase64Url: string, envelope: string): T | null {
+  const parts = String(envelope || '').trim().split('.');
+  if (parts.length !== 3 || parts[0] !== ENVELOPE_PREFIX) return null;
+  const keyBytes = Buffer.from(examKeyBase64Url, 'base64url');
+  const iv = Buffer.from(parts[1], 'base64url');
+  const cipherWithTag = Buffer.from(parts[2], 'base64url');
+  if (keyBytes.length !== 32 || iv.length !== 12 || cipherWithTag.length <= 16) return null;
+  const ciphertext = cipherWithTag.subarray(0, cipherWithTag.length - 16);
+  const authTag = cipherWithTag.subarray(cipherWithTag.length - 16);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', keyBytes, iv);
+  decipher.setAuthTag(authTag);
+  const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  return JSON.parse(plaintext) as T;
+}
+
 function sanitizeQuestionForTurso<T extends Record<string, any>>(q: T): T {
   const clean: Record<string, any> = q && typeof q === 'object' ? { ...q } : {};
 
@@ -782,8 +842,16 @@ function getServerTursoConfig() {
     authToken,
     examSecret,
     isSyncConfigured: Boolean(url && authToken && examSecret),
+    isDbWritable: Boolean(url && authToken),
     isKeyConfigured: Boolean(url && examSecret),
   };
+}
+
+function decodeTursoCellValue(cell: any): any {
+  if (!cell || cell.type === 'null') return null;
+  if (cell.type === 'integer') return Number(cell.value);
+  if (cell.type === 'float') return Number(cell.value);
+  return cell.value ?? null;
 }
 
 function inspectTursoJwtRole(rawToken?: string): 'rw' | 'ro' | 'invalid' | 'missing' {
@@ -875,6 +943,688 @@ async function ensureTursoSchema(url: string, authToken: string): Promise<void> 
       });
   }
   return schemaInitPromise;
+}
+
+async function ensureSchoolRegistrationTable(url: string, authToken: string): Promise<void> {
+  if (!schoolTableInitPromise) {
+    schoolTableInitPromise = executeTursoPipeline(url, authToken, [
+      {
+        sql: `CREATE TABLE IF NOT EXISTS turso_school_registrations (
+          exam_code TEXT NOT NULL,
+          school_key TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (exam_code, school_key)
+        )`,
+      },
+    ])
+      .then(() => undefined)
+      .catch((err) => {
+        schoolTableInitPromise = null;
+        throw err;
+      });
+  }
+  return schoolTableInitPromise;
+}
+
+interface SupplementalSchoolRecord {
+  schoolName: string;
+  classes?: string[];
+  students?: Array<Record<string, any>>;
+  sessions?: Array<Record<string, any>>;
+  targetClasses?: string[];
+  existingSessionLinks?: Array<{ sessionId: string; targetClasses: string[] }>;
+}
+
+const cleanRegStr = (val: unknown, maxLen = 180): string =>
+  String(val ?? '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, maxLen);
+
+const regPad2 = (n: number): string => String(n).padStart(2, '0');
+
+function extractRegExamDateInTz(rawDate?: unknown, tz?: string): string {
+  const trimmed = String(rawDate ?? '').trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  if (trimmed.includes('T')) {
+    const ms = Date.parse(trimmed);
+    if (!Number.isNaN(ms)) {
+      const offsetH = tz === 'WITA' ? 8 : tz === 'WIT' ? 9 : 7;
+      const shifted = new Date(ms + offsetH * 3600_000);
+      return `${shifted.getUTCFullYear()}-${regPad2(shifted.getUTCMonth() + 1)}-${regPad2(shifted.getUTCDate())}`;
+    }
+  }
+  const isoMatch = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  return isoMatch ? isoMatch[1] : '';
+}
+
+function getRegExamDateBounds(config?: Record<string, any> | null) {
+  const tz = typeof config?.timezone === 'string' ? config.timezone : 'WIB';
+  const startDate = extractRegExamDateInTz(config?.startDate || config?.date, tz);
+  const endRaw = extractRegExamDateInTz(config?.endDate || config?.date, tz);
+  const endDate = endRaw && (!startDate || endRaw >= startDate) ? endRaw : startDate;
+  return { startDate, endDate };
+}
+
+function parseRegMinutesStrict(hhmm?: unknown): number | null {
+  const s = String(hhmm ?? '').trim();
+  const match = /^(\d{1,2}):(\d{2})$/.exec(s);
+  if (!match) return null;
+  const h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+const regStudentDedupeKey = (
+  schoolName: unknown,
+  className: unknown,
+  fullName: unknown,
+  absentNumber: unknown
+): string =>
+  [
+    cleanRegStr(schoolName, 160).toLowerCase(),
+    cleanRegStr(className, 80).toLowerCase(),
+    cleanRegStr(fullName, 160).toLowerCase(),
+    cleanRegStr(absentNumber, 30).replace(/^0+/, '').toLowerCase(),
+  ].join('|');
+
+function validateAndNormalizeSchoolRegistration(raw: any, examConfig?: Record<string, any> | null) {
+  const schoolName = cleanRegStr(raw?.schoolName, 160);
+  if (!schoolName) {
+    return { ok: false as const, error: 'Nama sekolah tidak boleh kosong.' };
+  }
+
+  const rawStudents = Array.isArray(raw?.students) ? raw.students : [];
+  if (rawStudents.length > 2500) {
+    return { ok: false as const, error: 'Jumlah siswa melebihi batas maksimal 2500 per pendaftaran.' };
+  }
+
+  const students: any[] = [];
+  const seenStudentKeys = new Set<string>();
+  const classSet = new Set<string>();
+
+  if (Array.isArray(raw?.classes)) {
+    for (const c of raw.classes) {
+      const cleaned = cleanRegStr(c, 80);
+      if (cleaned) classSet.add(cleaned);
+    }
+  }
+
+  for (const s of rawStudents) {
+    if (!s || typeof s !== 'object') continue;
+    const fullName = cleanRegStr(s.fullName || s.student_name, 160);
+    const className = cleanRegStr(s.className || s.class_name, 80);
+    const absentNumber = cleanRegStr(s.absentNumber ?? s.absent_number ?? '', 30);
+    const studentSchool = cleanRegStr(s.schoolName || s.school_name || schoolName, 160) || schoolName;
+    if (!fullName && !className) continue;
+    if (className) classSet.add(className);
+    if (!fullName) continue;
+
+    const key = regStudentDedupeKey(studentSchool, className, fullName, absentNumber);
+    if (seenStudentKeys.has(key)) continue;
+    seenStudentKeys.add(key);
+
+    students.push({
+      fullName,
+      student_name: fullName,
+      absentNumber,
+      absent_number: absentNumber || null,
+      className,
+      class_name: className,
+      schoolName: studentSchool,
+      school_name: studentSchool,
+    });
+  }
+
+  const classes = Array.from(classSet);
+  const { startDate, endDate } = getRegExamDateBounds(examConfig);
+  const defaultStart = cleanRegStr(examConfig?.startTime || '08:00', 10) || '08:00';
+  const defaultEnd = cleanRegStr(examConfig?.endTime || '10:00', 10) || '10:00';
+  const existingSessions = Array.isArray(examConfig?.dailySessions) ? examConfig!.dailySessions : [];
+  const rawAssignments = raw?.assignments && typeof raw.assignments === 'object' ? raw.assignments : {};
+  const assignments: Record<string, any> = {};
+
+  for (const cls of classes) {
+    const src = rawAssignments[cls];
+    const mode =
+      src?.mode === 'existing'
+        ? 'existing'
+        : src?.mode === 'new'
+          ? 'new'
+          : existingSessions.length > 0
+            ? 'existing'
+            : 'new';
+
+    if (mode === 'existing') {
+      const sessionId = cleanRegStr(src?.existingSessionId || existingSessions[0]?.id || '', 120);
+      if (!sessionId) {
+        return { ok: false as const, error: `Silakan pilih sesi untuk kelas ${cls}.` };
+      }
+      if (existingSessions.length > 0 && !existingSessions.some((s: any) => s?.id === sessionId)) {
+        return { ok: false as const, error: `Sesi yang dipilih untuk kelas ${cls} tidak ditemukan.` };
+      }
+      assignments[cls] = { mode: 'existing', existingSessionId: sessionId };
+    } else {
+      const sessionDate = cleanRegStr(src?.newSessionDate || startDate, 20) || startDate;
+      const startTime = cleanRegStr(src?.newSessionStartTime || defaultStart, 10) || defaultStart;
+      const endTime = cleanRegStr(src?.newSessionEndTime || defaultEnd, 10) || defaultEnd;
+
+      if (sessionDate && !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+        return { ok: false as const, error: `Format tanggal sesi untuk kelas ${cls} tidak valid.` };
+      }
+      if (startDate && endDate && sessionDate && (sessionDate < startDate || sessionDate > endDate)) {
+        return {
+          ok: false as const,
+          error: `Tanggal sesi untuk kelas ${cls} (${sessionDate}) harus berada dalam rentang ujian (${startDate} s.d. ${endDate}).`,
+        };
+      }
+      const startMins = parseRegMinutesStrict(startTime);
+      const endMins = parseRegMinutesStrict(endTime);
+      if (startMins === null || endMins === null || endMins <= startMins) {
+        return {
+          ok: false as const,
+          error: `Jam selesai (${endTime}) harus setelah jam mulai (${startTime}) untuk kelas ${cls}.`,
+        };
+      }
+      assignments[cls] = {
+        mode: 'new',
+        newSessionDate: sessionDate,
+        newSessionStartTime: startTime,
+        newSessionEndTime: endTime,
+      };
+    }
+  }
+
+  return { ok: true as const, data: { schoolName, classes, students, assignments } };
+}
+
+function mergeSchoolRegistrationIntoConfig(currentConfigRaw: Record<string, any> | null | undefined, registration: any) {
+  const currentConfig =
+    currentConfigRaw && typeof currentConfigRaw === 'object' ? { ...currentConfigRaw } : {};
+
+  const existingTargetClasses: string[] = Array.isArray(currentConfig.targetClasses)
+    ? [...currentConfig.targetClasses]
+    : [];
+  const newClassesWithSchool = registration.classes.map((c: string) => `${registration.schoolName} - ${c}`);
+  const updatedTargetClasses = Array.from(new Set([...existingTargetClasses, ...newClassesWithSchool]));
+
+  const existingStudents: any[] = Array.isArray(currentConfig.registeredStudents)
+    ? [...currentConfig.registeredStudents]
+    : [];
+  const seenStudents = new Set<string>();
+  for (const st of existingStudents) {
+    if (!st || typeof st !== 'object') continue;
+    seenStudents.add(
+      regStudentDedupeKey(
+        st.schoolName || st.school_name || '',
+        st.className || st.class_name || '',
+        st.fullName || st.student_name || '',
+        st.absentNumber ?? st.absent_number ?? ''
+      )
+    );
+  }
+  const updatedStudents = [...existingStudents];
+  for (const st of registration.students) {
+    const key = regStudentDedupeKey(st.schoolName, st.className, st.fullName, st.absentNumber);
+    if (!seenStudents.has(key)) {
+      seenStudents.add(key);
+      updatedStudents.push({ ...st });
+    }
+  }
+
+  let updatedSessions: Array<Record<string, any>> = Array.isArray(currentConfig.dailySessions)
+    ? currentConfig.dailySessions.map((s: any) => ({
+        ...s,
+        targetClasses: Array.isArray(s?.targetClasses) ? [...s.targetClasses] : [],
+      }))
+    : [];
+
+  const createdSessions: Array<Record<string, any>> = [];
+  const existingLinkMap = new Map<string, Set<string>>();
+  const { startDate: examStartDate } = getRegExamDateBounds(currentConfig);
+  const fallbackStart = String(currentConfig.startTime || '08:00');
+  const fallbackEnd = String(currentConfig.endTime || '10:00');
+
+  for (const className of registration.classes) {
+    const fullClassName = `${registration.schoolName} - ${className}`;
+    const assignment = registration.assignments[className] || {
+      mode: updatedSessions.length > 0 ? 'existing' : 'new',
+      existingSessionId: updatedSessions[0]?.id,
+      newSessionDate: examStartDate,
+      newSessionStartTime: fallbackStart,
+      newSessionEndTime: fallbackEnd,
+    };
+
+    if (assignment.mode === 'existing' && assignment.existingSessionId) {
+      updatedSessions = updatedSessions.map((session) => {
+        if (session.id === assignment.existingSessionId) {
+          const list = Array.isArray(session.targetClasses) ? [...session.targetClasses] : [];
+          if (!list.includes(fullClassName)) list.push(fullClassName);
+          if (!existingLinkMap.has(session.id)) existingLinkMap.set(session.id, new Set());
+          existingLinkMap.get(session.id)!.add(fullClassName);
+          return { ...session, targetClasses: list };
+        }
+        return session;
+      });
+    } else if (assignment.mode === 'new') {
+      const sDate = assignment.newSessionDate || examStartDate;
+      const sStart = assignment.newSessionStartTime || fallbackStart;
+      const sEnd = assignment.newSessionEndTime || fallbackEnd;
+      const sessionName = `${registration.schoolName} - ${sStart}-${sEnd}`;
+
+      const matchingIdx = updatedSessions.findIndex(
+        (s) =>
+          String(s.name || '').trim().toLowerCase() === sessionName.toLowerCase() &&
+          String(s.date || '') === String(sDate || '') &&
+          String(s.startTime || '') === sStart &&
+          String(s.endTime || '') === sEnd &&
+          s.isGeneral === false
+      );
+
+      if (matchingIdx !== -1) {
+        const existingTarget = updatedSessions[matchingIdx];
+        const clsList = Array.isArray(existingTarget.targetClasses) ? [...existingTarget.targetClasses] : [];
+        if (!clsList.includes(fullClassName)) clsList.push(fullClassName);
+        updatedSessions[matchingIdx] = { ...existingTarget, targetClasses: clsList };
+      } else {
+        const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        const newSession = {
+          id: `session_${suffix}`,
+          name: sessionName,
+          dateMode: sDate ? 'SPECIFIC_DATE' : 'ALL_DAYS',
+          date: sDate,
+          startTime: sStart,
+          endTime: sEnd,
+          targetClasses: [fullClassName],
+          isGeneral: false,
+        };
+        updatedSessions.push(newSession);
+        createdSessions.push(newSession);
+      }
+    }
+  }
+
+  const currentVersion =
+    typeof currentConfig.version === 'number' && Number.isFinite(currentConfig.version)
+      ? currentConfig.version
+      : 1;
+  const nextVersion = currentVersion + 1;
+
+  const existingSessionLinks = Array.from(existingLinkMap.entries()).map(([sessionId, clsSet]) => ({
+    sessionId,
+    targetClasses: Array.from(clsSet),
+  }));
+
+  const updatedConfig: Record<string, any> = {
+    ...currentConfig,
+    targetClasses: updatedTargetClasses,
+    registeredStudents: updatedStudents,
+    dailySessions: updatedSessions,
+    enableDailyWindow: updatedSessions.length > 0 ? true : currentConfig.enableDailyWindow,
+    version: nextVersion,
+  };
+
+  return {
+    updatedConfig,
+    newClassesWithSchool,
+    createdSessions,
+    existingSessionLinks,
+    nextVersion,
+  };
+}
+
+function mergeSupplementalSchoolDataIntoConfig(
+  baseConfigRaw: Record<string, any> | null | undefined,
+  supplementalRecords: SupplementalSchoolRecord[],
+  registeredStudentRows?: Array<Record<string, any>>
+): Record<string, any> {
+  const baseConfig = baseConfigRaw && typeof baseConfigRaw === 'object' ? { ...baseConfigRaw } : {};
+  const targetClasses = new Set<string>(Array.isArray(baseConfig.targetClasses) ? baseConfig.targetClasses : []);
+
+  const mergedStudents: any[] = Array.isArray(baseConfig.registeredStudents)
+    ? [...baseConfig.registeredStudents]
+    : [];
+  const seenStudents = new Set<string>();
+  for (const st of mergedStudents) {
+    if (!st || typeof st !== 'object') continue;
+    seenStudents.add(
+      regStudentDedupeKey(
+        st.schoolName || st.school_name || '',
+        st.className || st.class_name || '',
+        st.fullName || st.student_name || '',
+        st.absentNumber ?? st.absent_number ?? ''
+      )
+    );
+  }
+
+  let mergedSessions: Array<Record<string, any>> = Array.isArray(baseConfig.dailySessions)
+    ? baseConfig.dailySessions.map((s: any) => ({
+        ...s,
+        targetClasses: Array.isArray(s?.targetClasses) ? [...s.targetClasses] : [],
+      }))
+    : [];
+
+  for (const rec of supplementalRecords || []) {
+    if (!rec || !rec.schoolName) continue;
+    if (Array.isArray(rec.targetClasses)) {
+      rec.targetClasses.forEach((tc) => {
+        if (tc) targetClasses.add(tc);
+      });
+    } else if (Array.isArray(rec.classes)) {
+      rec.classes.forEach((c) => {
+        if (c) targetClasses.add(`${rec.schoolName} - ${c}`);
+      });
+    }
+
+    if (Array.isArray(rec.students)) {
+      for (const st of rec.students) {
+        const sSchool = st.schoolName || st.school_name || rec.schoolName;
+        const sClass = st.className || st.class_name || '';
+        const sName = st.fullName || st.student_name || '';
+        const sAbsent = st.absentNumber ?? st.absent_number ?? '';
+        if (!sName) continue;
+        const key = regStudentDedupeKey(sSchool, sClass, sName, sAbsent);
+        if (!seenStudents.has(key)) {
+          seenStudents.add(key);
+          mergedStudents.push({
+            fullName: sName,
+            student_name: sName,
+            absentNumber: String(sAbsent || ''),
+            absent_number: sAbsent || null,
+            className: sClass,
+            class_name: sClass,
+            schoolName: sSchool,
+            school_name: sSchool,
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(rec.existingSessionLinks)) {
+      for (const link of rec.existingSessionLinks) {
+        mergedSessions = mergedSessions.map((sess) => {
+          if (sess.id !== link.sessionId) return sess;
+          const set = new Set<string>([
+            ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
+            ...(Array.isArray(link.targetClasses) ? link.targetClasses : []),
+          ]);
+          return { ...sess, targetClasses: Array.from(set) };
+        });
+      }
+    }
+
+    if (Array.isArray(rec.sessions)) {
+      for (const sess of rec.sessions) {
+        if (!sess || !sess.id) continue;
+        const existingIdx = mergedSessions.findIndex((s) => s.id === sess.id);
+        if (existingIdx === -1) {
+          const semIdx = mergedSessions.findIndex(
+            (s) =>
+              String(s.name || '').trim().toLowerCase() === String(sess.name || '').trim().toLowerCase() &&
+              String(s.date || '') === String(sess.date || '') &&
+              String(s.startTime || '') === String(sess.startTime || '') &&
+              String(s.endTime || '') === String(sess.endTime || '')
+          );
+          if (semIdx === -1) {
+            mergedSessions.push({
+              ...sess,
+              targetClasses: Array.isArray(sess.targetClasses) ? [...sess.targetClasses] : [],
+            });
+          } else {
+            const set = new Set<string>([
+              ...(mergedSessions[semIdx].targetClasses || []),
+              ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
+            ]);
+            mergedSessions[semIdx] = { ...mergedSessions[semIdx], targetClasses: Array.from(set) };
+          }
+        }
+      }
+    }
+  }
+
+  for (const row of registeredStudentRows || []) {
+    if (!row) continue;
+    const sSchool = cleanRegStr(row.school_name, 160);
+    const sClass = cleanRegStr(row.class_name, 80);
+    const sName = cleanRegStr(row.student_name, 160);
+    const sAbsent = cleanRegStr(row.absent_number ?? '', 30);
+
+    if (sSchool && sClass) {
+      targetClasses.add(`${sSchool} - ${sClass}`);
+    }
+    if (sName) {
+      const key = regStudentDedupeKey(sSchool, sClass, sName, sAbsent);
+      if (!seenStudents.has(key)) {
+        seenStudents.add(key);
+        mergedStudents.push({
+          fullName: sName,
+          student_name: sName,
+          absentNumber: sAbsent,
+          absent_number: sAbsent || null,
+          className: sClass,
+          class_name: sClass,
+          schoolName: sSchool,
+          school_name: sSchool,
+        });
+      }
+    }
+  }
+
+  return {
+    ...baseConfig,
+    targetClasses: Array.from(targetClasses),
+    registeredStudents: mergedStudents,
+    dailySessions: mergedSessions,
+    enableDailyWindow: mergedSessions.length > 0 ? true : baseConfig.enableDailyWindow,
+  };
+}
+
+async function fetchTursoSchoolRegistrations(examCode: string): Promise<SupplementalSchoolRecord[]> {
+  const cfg = getServerTursoConfig();
+  if (!cfg.isDbWritable) return [];
+  const code = String(examCode || '').trim().toUpperCase();
+  if (!code) return [];
+  try {
+    const res = await executeTursoPipeline(cfg.url, cfg.authToken, [
+      {
+        sql: 'SELECT payload_json FROM turso_school_registrations WHERE exam_code = ? ORDER BY updated_at ASC',
+        args: [code],
+      },
+    ]);
+    const rows = res?.[0]?.response?.result?.rows || [];
+    const records: SupplementalSchoolRecord[] = [];
+    for (const row of rows) {
+      const jsonStr = decodeTursoCellValue(row?.[0]);
+      if (typeof jsonStr === 'string' && jsonStr) {
+        try {
+          const parsed = JSON.parse(jsonStr) as SupplementalSchoolRecord;
+          if (parsed && parsed.schoolName) records.push(parsed);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    return records;
+  } catch {
+    return [];
+  }
+}
+
+async function upsertTursoSchoolRegistration(examCode: string, record: SupplementalSchoolRecord): Promise<boolean> {
+  const cfg = getServerTursoConfig();
+  if (!cfg.isDbWritable) return false;
+  const code = String(examCode || '').trim().toUpperCase();
+  const schoolKey = String(record.schoolName || '').trim().toLowerCase();
+  if (!code || !schoolKey) return false;
+
+  try {
+    await ensureSchoolRegistrationTable(cfg.url, cfg.authToken);
+    const existingRows = await executeTursoPipeline(cfg.url, cfg.authToken, [
+      {
+        sql: 'SELECT payload_json FROM turso_school_registrations WHERE exam_code = ? AND school_key = ? LIMIT 1',
+        args: [code, schoolKey],
+      },
+    ]);
+
+    let finalRecord = record;
+    const existingJson = decodeTursoCellValue(existingRows?.[0]?.response?.result?.rows?.[0]?.[0]);
+    if (typeof existingJson === 'string' && existingJson) {
+      try {
+        const prev = JSON.parse(existingJson) as SupplementalSchoolRecord;
+        finalRecord = {
+          schoolName: record.schoolName,
+          classes: Array.from(new Set([...(prev.classes || []), ...(record.classes || [])])),
+          targetClasses: Array.from(new Set([...(prev.targetClasses || []), ...(record.targetClasses || [])])),
+          students: [...(prev.students || []), ...(record.students || [])],
+          sessions: [...(prev.sessions || []), ...(record.sessions || [])],
+          existingSessionLinks: [...(prev.existingSessionLinks || []), ...(record.existingSessionLinks || [])],
+        };
+      } catch {
+        finalRecord = record;
+      }
+    }
+
+    await executeTursoPipeline(cfg.url, cfg.authToken, [
+      {
+        sql: `INSERT INTO turso_school_registrations (exam_code, school_key, payload_json, updated_at)
+              VALUES (?, ?, ?, ?)
+              ON CONFLICT(exam_code, school_key) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at`,
+        args: [code, schoolKey, JSON.stringify(finalRecord), Date.now()],
+      },
+    ]);
+    return true;
+  } catch (err) {
+    console.warn('Turso upsertTursoSchoolRegistration failed:', err);
+    return false;
+  }
+}
+
+async function syncUpdatedConfigIntoTursoExamBundle(
+  examCode: string,
+  updatedConfig: Record<string, any>,
+  nextVersion: number
+): Promise<boolean> {
+  const cfg = getServerTursoConfig();
+  if (!cfg.isSyncConfigured) return false;
+  const code = String(examCode || '').trim().toUpperCase();
+  if (!code) return false;
+
+  try {
+    const res = await executeTursoPipeline(cfg.url, cfg.authToken, [
+      {
+        sql: 'SELECT status, encrypted_payload FROM turso_exams WHERE code = ? LIMIT 1',
+        args: [code],
+      },
+    ]);
+    const row = res?.[0]?.response?.result?.rows?.[0];
+    if (!row) return false;
+
+    const status = String(decodeTursoCellValue(row[0]) || 'PUBLISHED');
+    const encryptedPayload = decodeTursoCellValue(row[1]);
+    if (status !== 'PUBLISHED' || typeof encryptedPayload !== 'string' || !encryptedPayload) return false;
+
+    const examKey = deriveTursoExamKeyBase64Url(cfg.examSecret, code);
+    const decrypted = decryptTursoBundlePayloadServer<Record<string, any>>(examKey, encryptedPayload);
+    if (!decrypted || typeof decrypted !== 'object') return false;
+
+    const nextConfig = sanitizeConfigForTurso(updatedConfig, status);
+    nextConfig.version = nextVersion;
+
+    const nextEncrypted = encryptTursoBundlePayload(cfg.examSecret, code, {
+      ...decrypted,
+      version: nextVersion,
+      config: nextConfig,
+    });
+
+    await executeTursoPipeline(cfg.url, cfg.authToken, [
+      {
+        sql: 'UPDATE turso_exams SET version = ?, updated_at = ?, encrypted_payload = ? WHERE code = ?',
+        args: [nextVersion, Date.now(), nextEncrypted, code],
+      },
+    ]);
+    return true;
+  } catch (err) {
+    console.warn('syncUpdatedConfigIntoTursoExamBundle failed:', err);
+    return false;
+  }
+}
+
+async function fetchRegisteredStudentsForExamServer(examCode: string, dbClient: any) {
+  if (!dbClient) return [];
+  const code = String(examCode || '').trim().toUpperCase();
+  if (!code) return [];
+  try {
+    const { data, error } = await dbClient
+      .from('registered_students')
+      .select('school_name, class_name, student_name, absent_number')
+      .eq('exam_code', code)
+      .limit(2500);
+    if (error || !Array.isArray(data)) return [];
+    return data;
+  } catch {
+    return [];
+  }
+}
+
+async function insertDeduplicatedRegisteredStudents(
+  dbClient: any,
+  examCode: string,
+  schoolName: string,
+  classes: string[],
+  students: any[]
+): Promise<boolean> {
+  if (!dbClient) return false;
+  try {
+    const { data: existingRows } = await dbClient
+      .from('registered_students')
+      .select('school_name, class_name, student_name, absent_number')
+      .eq('exam_code', examCode)
+      .limit(2500);
+
+    const existingKeys = new Set<string>();
+    for (const r of existingRows || []) {
+      existingKeys.add(regStudentDedupeKey(r.school_name, r.class_name, r.student_name, r.absent_number));
+    }
+
+    const candidates =
+      students.length > 0
+        ? students.map((s) => ({
+            exam_code: examCode,
+            school_name: s.schoolName || schoolName,
+            class_name: s.className,
+            student_name: s.fullName,
+            absent_number: s.absentNumber || null,
+            is_active: false,
+          }))
+        : classes.length > 0
+          ? classes.map((c) => ({
+              exam_code: examCode,
+              school_name: schoolName,
+              class_name: c,
+              student_name: null,
+              absent_number: null,
+              is_active: false,
+            }))
+          : [{ exam_code: examCode, school_name: schoolName, class_name: null, student_name: null, absent_number: null, is_active: false }];
+
+    const toInsert = candidates.filter(
+      (row) => !existingKeys.has(regStudentDedupeKey(row.school_name, row.class_name, row.student_name, row.absent_number))
+    );
+    if (toInsert.length === 0) return true;
+
+    for (let i = 0; i < toInsert.length; i += 200) {
+      const { error } = await dbClient.from('registered_students').insert(toInsert.slice(i, i + 200));
+      if (error) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function fetchAuthoritativeExamRow(code: string, bearerToken?: string) {
@@ -1007,6 +1757,7 @@ async function verifyTeacherWriteAccess(params: {
 async function handleExamMetaRequest(params: {
   code: string;
   isPreview?: boolean;
+  fresh?: boolean;
 }): Promise<ExamContentHttpResult> {
   const code = String(params.code || '').trim().toUpperCase();
   if (!code) {
@@ -1018,7 +1769,8 @@ async function handleExamMetaRequest(params: {
   }
 
   const isPreview = Boolean(params.isPreview);
-  const meta = await getExamMetaBundle(code, isPreview);
+  const isFresh = Boolean(params.fresh);
+  const meta = await getExamMetaBundle(code, isPreview, { fresh: isFresh });
 
   if (!meta.success) {
     const failed = meta as { status?: number };
@@ -1033,7 +1785,7 @@ async function handleExamMetaRequest(params: {
     'Content-Type': 'application/json',
   };
 
-  if (isPreview) {
+  if (isPreview || isFresh) {
     headers['Cache-Control'] = 'no-store';
   } else {
     headers['Cache-Control'] = 'public, max-age=0, s-maxage=10, stale-while-revalidate=30';
@@ -1042,6 +1794,161 @@ async function handleExamMetaRequest(params: {
   }
 
   return { status: 200, headers, body: meta };
+}
+
+async function handleRegisterSchoolRequest(params: {
+  code: string;
+  bearerToken?: string;
+  body?: any;
+}): Promise<ExamContentHttpResult> {
+  const code = String(params.code || '').trim().toUpperCase();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  };
+
+  if (!code) {
+    return { status: 400, headers, body: { success: false, error: 'EXAM_CODE_REQUIRED' } };
+  }
+
+  const { primaryDb, fallbackDb, isServiceRole } = getServerSupabase();
+  const userDb = getUserScopedSupabase(params.bearerToken);
+  const readerDb = isServiceRole ? primaryDb : userDb || fallbackDb;
+
+  const { data: examRow, error: fetchError } = await readerDb
+    .from('exams')
+    .select('code, author_id, school, config, status')
+    .eq('code', code)
+    .maybeSingle();
+
+  if (fetchError || !examRow) {
+    return { status: 404, headers, body: { success: false, error: 'EXAM_NOT_FOUND' } };
+  }
+
+  if (
+    examRow.status === 'DRAFT' ||
+    examRow.status === 'closed' ||
+    Boolean((examRow.config as Record<string, any> | null)?.isFinished)
+  ) {
+    return {
+      status: 403,
+      headers,
+      body: {
+        success: false,
+        error: 'Ujian sedang dalam status draf atau sudah ditutup sehingga tidak menerima pendaftaran sekolah baru.',
+      },
+    };
+  }
+
+  const [existingTursoRegs, existingStudentRows] = await Promise.all([
+    fetchTursoSchoolRegistrations(code),
+    fetchRegisteredStudentsForExamServer(code, readerDb),
+  ]);
+
+  const effectiveBaseConfig = mergeSupplementalSchoolDataIntoConfig(
+    examRow.config as Record<string, any>,
+    existingTursoRegs,
+    existingStudentRows
+  );
+
+  const validation = validateAndNormalizeSchoolRegistration(params.body || {}, effectiveBaseConfig);
+  if (!validation.ok) {
+    const errText = (validation as { ok: false; error: string }).error;
+    return { status: 400, headers, body: { success: false, error: errText } };
+  }
+
+  const merged = mergeSchoolRegistrationIntoConfig(effectiveBaseConfig, validation.data);
+  let persistedConfig = merged.updatedConfig;
+  let persistedVersion = merged.nextVersion;
+  let persistedToExamConfig = false;
+
+  if (isServiceRole) {
+    const { data: updatedRows, error: updateErr } = await primaryDb
+      .from('exams')
+      .update({ config: persistedConfig })
+      .eq('code', code)
+      .select('code, config');
+    if (!updateErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
+      persistedToExamConfig = true;
+      if (updatedRows[0]?.config) persistedConfig = updatedRows[0].config as Record<string, any>;
+    }
+  }
+
+  if (!persistedToExamConfig) {
+    const rpcClient = userDb || primaryDb;
+    const { data: rpcData, error: rpcError } = await rpcClient.rpc('register_school_for_exam', {
+      p_exam_code: code,
+      p_school_name: validation.data.schoolName,
+      p_classes: validation.data.classes,
+      p_students: validation.data.students,
+      p_assignments: validation.data.assignments,
+    });
+    if (!rpcError && rpcData && (rpcData as any).success) {
+      persistedToExamConfig = true;
+      if ((rpcData as any).config) {
+        persistedConfig = (rpcData as any).config as Record<string, any>;
+        persistedVersion = typeof persistedConfig.version === 'number' ? persistedConfig.version : persistedVersion;
+      }
+    }
+  }
+
+  if (!persistedToExamConfig && userDb) {
+    const { data: updatedRows, error: updateErr } = await userDb
+      .from('exams')
+      .update({ config: persistedConfig })
+      .eq('code', code)
+      .select('code, config');
+    if (!updateErr && Array.isArray(updatedRows) && updatedRows.length > 0) {
+      persistedToExamConfig = true;
+      if (updatedRows[0]?.config) persistedConfig = updatedRows[0].config as Record<string, any>;
+    }
+  }
+
+  const persistedToRegisteredStudents = await insertDeduplicatedRegisteredStudents(
+    isServiceRole ? primaryDb : userDb || fallbackDb,
+    code,
+    validation.data.schoolName,
+    validation.data.classes,
+    validation.data.students
+  );
+
+  const persistedToTurso = await upsertTursoSchoolRegistration(code, {
+    schoolName: validation.data.schoolName,
+    classes: validation.data.classes,
+    targetClasses: merged.newClassesWithSchool,
+    students: validation.data.students,
+    sessions: merged.createdSessions,
+    existingSessionLinks: merged.existingSessionLinks,
+  });
+
+  await syncUpdatedConfigIntoTursoExamBundle(code, persistedConfig, persistedVersion);
+  invalidateExamCache(code);
+  await getExamMetaBundle(code, false, { fresh: true }).catch(() => null);
+
+  if (!persistedToExamConfig && !persistedToTurso) {
+    return {
+      status: 403,
+      headers,
+      body: {
+        success: false,
+        error: 'Pendaftaran sekolah tidak dapat disimpan ke server database. Pastikan aturan RPC database atau kredensial server telah terpasang.',
+      },
+    };
+  }
+
+  return {
+    status: 200,
+    headers,
+    body: {
+      success: true,
+      code,
+      config: persistedConfig,
+      version: persistedVersion,
+      persistedToExamConfig,
+      persistedToTurso,
+      persistedToRegisteredStudents,
+    },
+  };
 }
 
 async function handleExamTestRequest(params: {
@@ -1550,8 +2457,8 @@ export default async function handler(req: any, res: any) {
   const reqPathname = reqUrl.pathname.replace(/\/+$/, '');
 
   const routeMatch =
-    reqPathname.match(/\/api\/exam-content\/([^/]+)\/(meta|test|solutions|warm|key|sync-turso|delete-turso)/) ||
-    invokePathname.match(/\/api\/exam-content\/([^/]+)\/(meta|test|solutions|warm|key|sync-turso|delete-turso)/);
+    reqPathname.match(/\/api\/exam-content\/([^/]+)\/(meta|test|solutions|warm|key|sync-turso|delete-turso|register-school)/) ||
+    invokePathname.match(/\/api\/exam-content\/([^/]+)\/(meta|test|solutions|warm|key|sync-turso|delete-turso|register-school)/);
 
   let parsedBody: any = req.body;
   if (Buffer.isBuffer(parsedBody)) {
@@ -1576,7 +2483,11 @@ export default async function handler(req: any, res: any) {
       req.query?.type ||
       reqUrl.searchParams.get('action') ||
       reqUrl.searchParams.get('type') ||
-      (reqPathname.endsWith('/warm') || invokePathname.endsWith('/warm') ? 'warm' : 'test');
+      (reqPathname.endsWith('/warm') || invokePathname.endsWith('/warm')
+        ? 'warm'
+        : reqPathname.endsWith('/register-school') || invokePathname.endsWith('/register-school')
+          ? 'register-school'
+          : 'test');
 
   const versionParam = req.query?.v || reqUrl.searchParams.get('v');
   const parsedVersion = versionParam ? parseInt(String(versionParam), 10) : NaN;
@@ -1588,6 +2499,12 @@ export default async function handler(req: any, res: any) {
     reqUrl.searchParams.get('preview') === 'true' ||
     reqUrl.searchParams.get('isPreview') === 'true';
 
+  const isFresh =
+    req.query?.fresh === '1' ||
+    req.query?.fresh === 'true' ||
+    reqUrl.searchParams.get('fresh') === '1' ||
+    reqUrl.searchParams.get('fresh') === 'true';
+
   if (!code) {
     res.setHeader('Content-Type', 'application/json');
     return res.status(400).json({ success: false, error: 'Exam code is required' });
@@ -1595,7 +2512,17 @@ export default async function handler(req: any, res: any) {
 
   try {
     if (action === 'meta') {
-      const result = await handleExamMetaRequest({ code, isPreview });
+      const result = await handleExamMetaRequest({ code, isPreview, fresh: isFresh });
+      return sendExamContentResponse(res, result);
+    }
+
+    if (action === 'register-school') {
+      const bearerToken = extractBearerToken(req);
+      const result = await handleRegisterSchoolRequest({
+        code,
+        bearerToken,
+        body: parsedBody || {},
+      });
       return sendExamContentResponse(res, result);
     }
 

@@ -1,13 +1,17 @@
 import { useEffect, useCallback, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { storageService } from "../../services/storage";
-import type { Exam, DailyExamSession, ExamConfig } from "../../types";
+import { offlineService } from "../../services/offline";
+import type { Exam, ExamConfig } from "../../types";
 import { parseTimeMinutes } from "../../utils/scheduleUtils";
 import {
-  normalizeDateString,
   detectUserIndonesianTimezone,
   getStudentTimezoneNotice,
 } from "../../utils/timezoneUtils";
+import {
+  extractLocalExamDate,
+  getExamDateBounds,
+} from "./sessionDateUtils";
 import {
   computeInvitationCountdown,
   type CountdownParts,
@@ -17,6 +21,10 @@ import {
   parseStudentDataExcel,
   type StudentExcelRecord as Student,
 } from "./studentDataUtils";
+import {
+  mergeSchoolRegistrationIntoConfig,
+  mergeSupplementalSchoolDataIntoConfig,
+} from "./schoolSessionUtils";
 import { showAlertModal, showToast } from "../../stores/feedbackStore";
 
 export type TimeLeft = CountdownParts;
@@ -62,6 +70,7 @@ export const useInvitationModal = ({
     Record<string, ClassSessionAssignment>
   >({});
   const hydratingCodeRef = useRef<string | null>(null);
+  const hasLocalRegistrationOverrideRef = useRef(false);
 
   const liveExam = useMemo(() => {
     if (!exam) return null;
@@ -77,6 +86,95 @@ export const useInvitationModal = ({
       liveExam?.questionsDeferred &&
       hydrationDoneCode !== liveExam.code,
   );
+
+  // Live hydrate fresh registered schools, classes, students, and dailySessions whenever modal opens
+  useEffect(() => {
+    if (!isOpen || !exam?.code) return;
+    let cancelled = false;
+    hasLocalRegistrationOverrideRef.current = false;
+    const targetCode = exam.code.trim().toUpperCase();
+
+    const hydrateFreshParticipants = async () => {
+      try {
+        const isDraft = exam.status === "DRAFT";
+        const [metaRes, studentsRes] = await Promise.all([
+          fetch(
+            `/api/exam-content/${encodeURIComponent(targetCode)}/meta?fresh=1&preview=${isDraft ? "true" : "false"}`,
+            { cache: "no-store" },
+          )
+            .then(async (r) => {
+              const ct = r.headers.get("content-type") || "";
+              if (!r.ok || !ct.includes("application/json")) return null;
+              return r.json();
+            })
+            .catch(() => null),
+          supabase
+            .from("registered_students")
+            .select("school_name, class_name, student_name, absent_number")
+            .eq("exam_code", targetCode)
+            .limit(2500)
+            .then((res) => (Array.isArray(res.data) ? res.data : []))
+            .catch(() => []),
+        ]);
+
+        let serverConfig: Record<string, any> | null =
+          metaRes && metaRes.success && metaRes.config ? metaRes.config : null;
+
+        if (!serverConfig) {
+          const { data: fallbackRow } = await supabase
+            .from("exams")
+            .select("config")
+            .eq("code", targetCode)
+            .maybeSingle();
+          if (fallbackRow?.config) {
+            serverConfig = fallbackRow.config as Record<string, any>;
+          }
+        }
+
+        if (cancelled || hasLocalRegistrationOverrideRef.current) return;
+        if (!serverConfig && studentsRes.length === 0) return;
+
+        setExamOverride((prev) => {
+          if (hasLocalRegistrationOverrideRef.current) return prev;
+          const base = prev && prev.source === exam ? prev.value : exam;
+          const baseVer =
+            typeof base.config?.version === "number" ? base.config.version : 0;
+          const srvVer =
+            typeof serverConfig?.version === "number" ? serverConfig.version : 0;
+
+          const baseConfig =
+            serverConfig && srvVer >= baseVer
+              ? { ...(base.config || {}), ...serverConfig }
+              : { ...(serverConfig || {}), ...(base.config || {}) };
+
+          const mergedConfig = mergeSupplementalSchoolDataIntoConfig(
+            baseConfig,
+            [],
+            studentsRes,
+          ) as ExamConfig;
+
+          return {
+            source: exam,
+            value: {
+              ...base,
+              config: mergedConfig,
+              version:
+                typeof mergedConfig.version === "number"
+                  ? mergedConfig.version
+                  : base.version,
+            },
+          };
+        });
+      } catch {
+        // Non-fatal; keep existing exam config
+      }
+    };
+
+    void hydrateFreshParticipants();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, exam]);
 
   // Hydrate questions lazily once if user opens Baca Kisi-Kisi on a deferred exam
   useEffect(() => {
@@ -136,6 +234,7 @@ export const useInvitationModal = ({
     setExamOverride(null);
     setHydrationDoneCode(null);
     hydratingCodeRef.current = null;
+    hasLocalRegistrationOverrideRef.current = false;
     setStudents([]);
     setParsedSchoolName("");
     setParsedClasses([]);
@@ -171,7 +270,10 @@ export const useInvitationModal = ({
     try {
       const examTz = exam.config.timezone || "WIB";
       const studentTz = detectUserIndonesianTimezone();
-      const rawDate = normalizeDateString(exam.config.startDate || exam.config.date);
+      const rawDate = extractLocalExamDate(
+        exam.config.startDate || exam.config.date,
+        examTz,
+      );
       const startTime = exam.config.startTime || "00:00";
       const endTime = exam.config.endTime ? ` - ${exam.config.endTime}` : "";
 
@@ -229,14 +331,13 @@ export const useInvitationModal = ({
         }
 
         // Initialize session assignment for each detected class
+        const targetExam = liveExam || exam;
         const initialAssignments: Record<string, ClassSessionAssignment> = {};
-        const availableSessions = exam?.config?.dailySessions || [];
+        const availableSessions = targetExam?.config?.dailySessions || [];
         const hasExistingSessions = availableSessions.length > 0;
-        const defaultDate = normalizeDateString(
-          exam?.config?.startDate || exam?.config?.date || "",
-        );
-        const defaultStart = exam?.config?.startTime || "08:00";
-        const defaultEnd = exam?.config?.endTime || "10:00";
+        const { startDate: defaultDate } = getExamDateBounds(targetExam?.config);
+        const defaultStart = targetExam?.config?.startTime || "08:00";
+        const defaultEnd = targetExam?.config?.endTime || "10:00";
 
         classes.forEach((c) => {
           if (hasExistingSessions) {
@@ -258,12 +359,13 @@ export const useInvitationModal = ({
         console.error("Gagal memproses file Excel:", err);
       }
     },
-    [exam, setSelectedClass, setParsedClasses, setParsedSchoolName, setStudents],
+    [exam, liveExam, setSelectedClass, setParsedClasses, setParsedSchoolName, setStudents],
   );
 
-  // Handle register with Supabase backend
+  // Handle register via atomic server endpoint (with verified RPC/author fallback)
   const handleRegister = useCallback(async () => {
-    if (!exam || !parsedSchoolName) return;
+    const targetExam = liveExam || exam;
+    if (!exam || !targetExam || !parsedSchoolName) return;
 
     const classesToProcess =
       parsedClasses.length > 0
@@ -272,26 +374,24 @@ export const useInvitationModal = ({
             new Set(students.map((s) => s.className).filter(Boolean)),
           );
 
-    // Date bounds for new sessions
-    const examStartDate = normalizeDateString(
-      exam.config.startDate || exam.config.date || "",
-    );
-    const examEndDate = normalizeDateString(
-      exam.config.endDate || exam.config.date || examStartDate,
-    );
+    const { startDate: examStartDate, endDate: examEndDate } =
+      getExamDateBounds(targetExam.config);
+
+    const normalizedAssignments: Record<string, ClassSessionAssignment> = {};
 
     // Validate class session assignments if classes are detected
     if (classesToProcess.length > 0) {
       for (const className of classesToProcess) {
         const assignment = classSessionAssignments[className] || {
           mode:
-            exam.config.dailySessions && exam.config.dailySessions.length > 0
+            targetExam.config.dailySessions &&
+            targetExam.config.dailySessions.length > 0
               ? "existing"
               : "new",
-          existingSessionId: exam.config.dailySessions?.[0]?.id,
+          existingSessionId: targetExam.config.dailySessions?.[0]?.id,
           newSessionDate: examStartDate,
-          newSessionStartTime: exam.config.startTime || "08:00",
-          newSessionEndTime: exam.config.endTime || "10:00",
+          newSessionStartTime: targetExam.config.startTime || "08:00",
+          newSessionEndTime: targetExam.config.endTime || "10:00",
         };
 
         if (assignment.mode === "existing") {
@@ -303,13 +403,20 @@ export const useInvitationModal = ({
             });
             return;
           }
+          normalizedAssignments[className] = {
+            mode: "existing",
+            existingSessionId: assignment.existingSessionId,
+          };
         } else {
-          // Mode: new session
           const sessionDate = assignment.newSessionDate || examStartDate;
           const startTime =
-            assignment.newSessionStartTime || exam.config.startTime || "08:00";
+            assignment.newSessionStartTime ||
+            targetExam.config.startTime ||
+            "08:00";
           const endTime =
-            assignment.newSessionEndTime || exam.config.endTime || "10:00";
+            assignment.newSessionEndTime ||
+            targetExam.config.endTime ||
+            "10:00";
 
           if (examStartDate && examEndDate && sessionDate) {
             if (sessionDate < examStartDate || sessionDate > examEndDate) {
@@ -330,6 +437,13 @@ export const useInvitationModal = ({
             });
             return;
           }
+
+          normalizedAssignments[className] = {
+            mode: "new",
+            newSessionDate: sessionDate,
+            newSessionStartTime: startTime,
+            newSessionEndTime: endTime,
+          };
         }
       }
     }
@@ -337,162 +451,158 @@ export const useInvitationModal = ({
     setIsSubmitting(true);
 
     try {
-      let dataToInsert = [];
+      const cleanCode = targetExam.code.trim().toUpperCase();
+      let finalConfig: ExamConfig | null = null;
+      let shouldFallbackToDirectSupabase = false;
 
-      if (students.length > 0) {
-        dataToInsert = students.map((s) => ({
-          exam_code: exam.code,
-          school_name: s.schoolName || parsedSchoolName,
-          class_name: s.className,
-          student_name: s.fullName,
-          absent_number: s.absentNumber || null,
-          is_active: false,
-        }));
-      } else if (parsedClasses.length > 0) {
-        dataToInsert = parsedClasses.map((c) => ({
-          exam_code: exam.code,
-          school_name: parsedSchoolName,
-          class_name: c,
-          student_name: null,
-          absent_number: null,
-          is_active: false,
-        }));
-      } else {
-        dataToInsert = [
-          {
-            exam_code: exam.code,
-            school_name: parsedSchoolName,
-            class_name: null,
-            student_name: null,
-            absent_number: null,
-            is_active: false,
-          },
-        ];
-      }
-
-      const { error: insertError } = await supabase
-        .from("registered_students")
-        .insert(dataToInsert);
-
-      if (insertError) throw insertError;
-
-      // 1. Fetch fresh config from database to ensure no race conditions and avoid stale state
-      const { data: freshExam, error: fetchError } = await supabase
-        .from("exams")
-        .select("config")
-        .eq("code", exam.code)
-        .single();
-
-      if (fetchError) {
-        console.warn("Could not fetch fresh exam config, using local state:", fetchError);
-      }
-
-      const currentConfig: ExamConfig =
-        (freshExam?.config as ExamConfig) || exam.config;
-
-      // 2. Prepare merged targetClasses
-      const currentTargetClasses = currentConfig.targetClasses || [];
-      const newClassesWithSchool = classesToProcess.map(
-        (c) => `${parsedSchoolName} - ${c}`,
-      );
-      const updatedClasses = Array.from(
-        new Set([...currentTargetClasses, ...newClassesWithSchool]),
-      );
-
-      // 3. Prepare merged registeredStudents
-      const currentRegistered = currentConfig.registeredStudents || [];
-      const formattedStudents = students.map((s) => ({
-        student_name: s.fullName,
-        fullName: s.fullName,
-        absent_number: s.absentNumber,
-        absentNumber: s.absentNumber,
-        class_name: s.className,
-        className: s.className,
-        school_name: s.schoolName || parsedSchoolName,
-        schoolName: s.schoolName || parsedSchoolName,
+      const { data: sessionData } = await supabase.auth.getSession().catch(() => ({
+        data: { session: null },
       }));
-      const updatedRegistered = [...currentRegistered, ...formattedStudents];
+      const bearerToken = sessionData?.session?.access_token;
 
-      // 4. Prepare merged dailySessions based on per-class assignment
-      let updatedDailySessions: DailyExamSession[] = [
-        ...(currentConfig.dailySessions || []),
-      ];
+      // 1. Primary path: server-side atomic registration API (works for unauthenticated guests, collaborators, & authors)
+      try {
+        const res = await fetch(
+          `/api/exam-content/${encodeURIComponent(cleanCode)}/register-school`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {}),
+            },
+            body: JSON.stringify({
+              schoolName: parsedSchoolName,
+              classes: classesToProcess,
+              students,
+              assignments: normalizedAssignments,
+            }),
+          },
+        );
 
-      for (const className of classesToProcess) {
-        const fullClassName = `${parsedSchoolName} - ${className}`;
-        const assignment = classSessionAssignments[className] || {
-          mode: updatedDailySessions.length > 0 ? "existing" : "new",
-          existingSessionId: updatedDailySessions[0]?.id,
-          newSessionDate: examStartDate,
-          newSessionStartTime: exam.config.startTime || "08:00",
-          newSessionEndTime: exam.config.endTime || "10:00",
-        };
-
-        if (assignment.mode === "existing" && assignment.existingSessionId) {
-          // Add this class to the chosen existing session's targetClasses
-          updatedDailySessions = updatedDailySessions.map((session) => {
-            if (session.id === assignment.existingSessionId) {
-              const sessionClasses = session.targetClasses || [];
-              if (!sessionClasses.includes(fullClassName)) {
-                return {
-                  ...session,
-                  targetClasses: [...sessionClasses, fullClassName],
-                };
-              }
-            }
-            return session;
-          });
-        } else if (assignment.mode === "new") {
-          const sDate = assignment.newSessionDate || examStartDate;
-          const sStart =
-            assignment.newSessionStartTime || exam.config.startTime || "08:00";
-          const sEnd =
-            assignment.newSessionEndTime || exam.config.endTime || "10:00";
-          const sessionName = `${parsedSchoolName} - ${sStart}-${sEnd}`;
-
-          const newSession: DailyExamSession = {
-            id: `session_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-            name: sessionName,
-            dateMode: sDate ? "SPECIFIC_DATE" : "ALL_DAYS",
-            date: sDate,
-            startTime: sStart,
-            endTime: sEnd,
-            targetClasses: [fullClassName],
-            isGeneral: false,
-          };
-          updatedDailySessions.push(newSession);
+        const contentType = res.headers.get("content-type") || "";
+        if (!contentType.includes("application/json")) {
+          shouldFallbackToDirectSupabase = true;
+        } else {
+          const json = await res.json();
+          if (res.ok && json?.success && json?.config) {
+            finalConfig = json.config as ExamConfig;
+          } else if (
+            res.status === 404 &&
+            String(json?.error || "").startsWith("Invalid action")
+          ) {
+            shouldFallbackToDirectSupabase = true;
+          } else {
+            throw new Error(
+              json?.error || "Gagal menyimpan pendaftaran sekolah ke server.",
+            );
+          }
+        }
+      } catch (apiErr: any) {
+        const msg = String(apiErr?.message || "");
+        const isNetworkError =
+          apiErr?.name === "TypeError" ||
+          msg.toLowerCase().includes("failed to fetch") ||
+          msg.toLowerCase().includes("networkerror");
+        if (isNetworkError) {
+          shouldFallbackToDirectSupabase = true;
+        } else {
+          throw apiErr;
         }
       }
 
-      // 5. Update ONLY `config` column in `exams` table
-      // GUARANTEE: author_id, author_school, author_name, questions, and code are NEVER included in payload,
-      // guaranteeing ownership immutability and zero corruption of questions.
-      const updatedConfig: ExamConfig = {
-        ...currentConfig,
-        targetClasses: updatedClasses,
-        registeredStudents: updatedRegistered,
-        dailySessions: updatedDailySessions,
-        enableDailyWindow:
-          updatedDailySessions.length > 0
-            ? true
-            : currentConfig.enableDailyWindow,
-      };
+      // 2. Fallback path if /api route isn't reachable (e.g., static hosting without serverless function)
+      if (!finalConfig && shouldFallbackToDirectSupabase) {
+        const { data: rpcData, error: rpcError } = await supabase.rpc(
+          "register_school_for_exam",
+          {
+            p_exam_code: cleanCode,
+            p_school_name: parsedSchoolName,
+            p_classes: classesToProcess,
+            p_students: students,
+            p_assignments: normalizedAssignments,
+          },
+        );
 
-      const { error: updateError } = await supabase
-        .from("exams")
-        .update({ config: updatedConfig })
-        .eq("code", exam.code);
+        if (!rpcError && rpcData && (rpcData as any).success && (rpcData as any).config) {
+          finalConfig = (rpcData as any).config as ExamConfig;
+        } else if (bearerToken) {
+          // Signed-in author direct update fallback with mandatory .select() row-count check
+          const { data: freshExam } = await supabase
+            .from("exams")
+            .select("config")
+            .eq("code", cleanCode)
+            .maybeSingle();
 
-      if (updateError) throw updateError;
+          const baseConfig =
+            (freshExam?.config as Record<string, any>) || targetExam.config || {};
+          const merged = mergeSchoolRegistrationIntoConfig(baseConfig, {
+            schoolName: parsedSchoolName,
+            classes: classesToProcess,
+            students: students.map((s) => ({
+              fullName: s.fullName,
+              student_name: s.fullName,
+              absentNumber: s.absentNumber,
+              absent_number: s.absentNumber || null,
+              className: s.className,
+              class_name: s.className,
+              schoolName: s.schoolName || parsedSchoolName,
+              school_name: s.schoolName || parsedSchoolName,
+            })),
+            assignments: normalizedAssignments,
+          });
 
-      // Instantly update liveExam state for immediate UI reflection
+          const { data: updatedRows, error: updateError } = await supabase
+            .from("exams")
+            .update({ config: merged.updatedConfig })
+            .eq("code", cleanCode)
+            .select("code, config");
+
+          if (updateError || !Array.isArray(updatedRows) || updatedRows.length === 0) {
+            throw new Error(
+              "Pendaftaran sekolah tidak dapat disimpan ke database (akses pembaruan jadwal terbatas pada pemilik soal atau memerlukan RPC server).",
+            );
+          }
+
+          finalConfig =
+            (updatedRows[0]?.config as ExamConfig) ||
+            (merged.updatedConfig as ExamConfig);
+        } else {
+          throw new Error(
+            "Server pendaftaran tidak terjangkau dan fungsi database (register_school_for_exam) belum aktif.",
+          );
+        }
+      }
+
+      if (!finalConfig) {
+        throw new Error("Konfigurasi terbaru gagal dimuat setelah pendaftaran.");
+      }
+
+      // Clear stale local edge bundle cache so subsequent views/students fetch fresh schedule immediately
+      await offlineService
+        .clearLocalProgress(`edge_bundle_${cleanCode}`)
+        .catch(() => {});
+
+      hasLocalRegistrationOverrideRef.current = true;
       setExamOverride((prev) => {
         const base = prev && prev.source === exam ? prev.value : exam;
         return {
           source: exam,
-          value: { ...base, config: updatedConfig },
+          value: {
+            ...base,
+            config: finalConfig as ExamConfig,
+            version:
+              typeof finalConfig?.version === "number"
+                ? finalConfig.version
+                : base.version,
+          },
         };
       });
+
+      setStudents([]);
+      setParsedSchoolName("");
+      setParsedClasses([]);
+      setSelectedClass("");
+      setClassSessionAssignments({});
 
       showToast("Pendaftaran sekolah dan pengaturan sesi berhasil disimpan!", "success");
       setShowRegisterModal(false);
@@ -508,6 +618,7 @@ export const useInvitationModal = ({
     }
   }, [
     exam,
+    liveExam,
     parsedSchoolName,
     students,
     parsedClasses,

@@ -1423,3 +1423,359 @@ GRANT SELECT (
     answers, activity_log, updated_at, location, device_id
 ) ON public.results TO anon;
 
+-- ====================================================================
+-- RPC 6: Pendaftaran Sekolah Peserta & Pengaturan Sesi (Tanpa Melemahkan RLS exams)
+-- Mengizinkan guru tamu / pengguna non-author mendaftarkan sekolah, siswa, & sesi
+-- secara atomik (hanya memodifikasi config & menyisipkan registered_students).
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public.register_school_for_exam(
+    p_exam_code TEXT,
+    p_school_name TEXT,
+    p_classes TEXT[] DEFAULT ARRAY[]::TEXT[],
+    p_students JSONB DEFAULT '[]'::jsonb,
+    p_assignments JSONB DEFAULT '{}'::jsonb
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_exam RECORD;
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_school_name TEXT := LEFT(REGEXP_REPLACE(TRIM(COALESCE(p_school_name, '')), '\s+', ' ', 'g'), 160);
+    v_config JSONB;
+    v_tz TEXT;
+    v_tz_hours INT := 7;
+    v_raw_start TEXT;
+    v_raw_end TEXT;
+    v_exam_start_date TEXT := '';
+    v_exam_end_date TEXT := '';
+    v_default_start TEXT;
+    v_default_end TEXT;
+    v_classes TEXT[] := ARRAY[]::TEXT[];
+    v_cls TEXT;
+    v_full_cls TEXT;
+    v_existing_targets TEXT[] := ARRAY[]::TEXT[];
+    v_student JSONB;
+    v_st_name TEXT;
+    v_st_class TEXT;
+    v_st_absent TEXT;
+    v_st_school TEXT;
+    v_existing_students JSONB := '[]'::jsonb;
+    v_seen_student_keys TEXT[] := ARRAY[]::TEXT[];
+    v_st_key TEXT;
+    v_existing_sessions JSONB := '[]'::jsonb;
+    v_assignment JSONB;
+    v_mode TEXT;
+    v_sess_id TEXT;
+    v_s_date TEXT;
+    v_s_start TEXT;
+    v_s_end TEXT;
+    v_start_mins INT;
+    v_end_mins INT;
+    v_sess_name TEXT;
+    v_new_sess JSONB;
+    v_sess JSONB;
+    v_idx INT;
+    v_found_idx INT;
+    v_sess_targets JSONB;
+    v_next_version INT;
+    v_updated_config JSONB;
+BEGIN
+    IF v_clean_code = '' THEN
+        RAISE EXCEPTION 'EXAM_CODE_REQUIRED: Kode ujian wajib diisi.';
+    END IF;
+    IF v_school_name = '' THEN
+        RAISE EXCEPTION 'SCHOOL_NAME_REQUIRED: Nama sekolah tidak boleh kosong.';
+    END IF;
+
+    SELECT code, status, config
+    INTO v_exam
+    FROM public.exams
+    WHERE UPPER(TRIM(code)) = v_clean_code
+    LIMIT 1
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'EXAM_NOT_FOUND: Ujian dengan kode % tidak ditemukan.', v_clean_code;
+    END IF;
+
+    v_config := COALESCE(v_exam.config, '{}'::jsonb);
+
+    IF v_exam.status IN ('DRAFT', 'closed') OR COALESCE((v_config->>'isFinished')::BOOLEAN, FALSE) THEN
+        RAISE EXCEPTION 'EXAM_CLOSED_OR_DRAFT: Ujian sedang draf atau sudah ditutup sehingga tidak menerima pendaftaran.';
+    END IF;
+
+    -- Ekstrak rentang tanggal aman dalam timezone ujian
+    v_tz := UPPER(TRIM(COALESCE(v_config->>'timezone', 'WIB')));
+    IF v_tz = 'WITA' THEN
+        v_tz_hours := 8;
+    ELSIF v_tz = 'WIT' THEN
+        v_tz_hours := 9;
+    END IF;
+
+    v_raw_start := TRIM(COALESCE(v_config->>'startDate', v_config->>'date', ''));
+    IF v_raw_start ~ '^\d{4}-\d{2}-\d{2}$' THEN
+        v_exam_start_date := v_raw_start;
+    ELSIF POSITION('T' IN v_raw_start) > 0 THEN
+        BEGIN
+            v_exam_start_date := to_char((v_raw_start::TIMESTAMPTZ + (v_tz_hours || ' hours')::INTERVAL), 'YYYY-MM-DD');
+        EXCEPTION WHEN OTHERS THEN
+            v_exam_start_date := LEFT(v_raw_start, 10);
+        END;
+    ELSIF v_raw_start ~ '^\d{4}-\d{2}-\d{2}' THEN
+        v_exam_start_date := LEFT(v_raw_start, 10);
+    END IF;
+
+    v_raw_end := TRIM(COALESCE(v_config->>'endDate', v_config->>'date', ''));
+    IF v_raw_end ~ '^\d{4}-\d{2}-\d{2}$' THEN
+        v_exam_end_date := v_raw_end;
+    ELSIF POSITION('T' IN v_raw_end) > 0 THEN
+        BEGIN
+            v_exam_end_date := to_char((v_raw_end::TIMESTAMPTZ + (v_tz_hours || ' hours')::INTERVAL), 'YYYY-MM-DD');
+        EXCEPTION WHEN OTHERS THEN
+            v_exam_end_date := LEFT(v_raw_end, 10);
+        END;
+    ELSIF v_raw_end ~ '^\d{4}-\d{2}-\d{2}' THEN
+        v_exam_end_date := LEFT(v_raw_end, 10);
+    END IF;
+    IF v_exam_end_date = '' OR (v_exam_start_date <> '' AND v_exam_end_date < v_exam_start_date) THEN
+        v_exam_end_date := v_exam_start_date;
+    END IF;
+
+    v_default_start := COALESCE(NULLIF(TRIM(v_config->>'startTime'), ''), '08:00');
+    v_default_end := COALESCE(NULLIF(TRIM(v_config->>'endTime'), ''), '10:00');
+
+    -- Kumpulkan kelas unik dari p_classes & p_students
+    IF p_classes IS NOT NULL THEN
+        FOREACH v_cls IN ARRAY p_classes LOOP
+            v_cls := LEFT(REGEXP_REPLACE(TRIM(COALESCE(v_cls, '')), '\s+', ' ', 'g'), 80);
+            IF v_cls <> '' AND NOT (v_cls = ANY(v_classes)) THEN
+                v_classes := array_append(v_classes, v_cls);
+            END IF;
+        END LOOP;
+    END IF;
+
+    IF p_students IS NOT NULL AND jsonb_typeof(p_students) = 'array' THEN
+        IF jsonb_array_length(p_students) > 2500 THEN
+            RAISE EXCEPTION 'TOO_MANY_STUDENTS: Maksimal 2500 siswa per pendaftaran.';
+        END IF;
+        FOR v_student IN SELECT value FROM jsonb_array_elements(p_students) LOOP
+            v_st_class := LEFT(REGEXP_REPLACE(TRIM(COALESCE(v_student->>'className', v_student->>'class_name', '')), '\s+', ' ', 'g'), 80);
+            IF v_st_class <> '' AND NOT (v_st_class = ANY(v_classes)) THEN
+                v_classes := array_append(v_classes, v_st_class);
+            END IF;
+        END LOOP;
+    END IF;
+
+    -- Bangun targetClasses tanpa duplikat
+    IF jsonb_typeof(v_config->'targetClasses') = 'array' THEN
+        SELECT COALESCE(array_agg(elem), ARRAY[]::TEXT[])
+        INTO v_existing_targets
+        FROM jsonb_array_elements_text(v_config->'targetClasses') AS elem;
+    END IF;
+
+    FOREACH v_cls IN ARRAY v_classes LOOP
+        v_full_cls := v_school_name || ' - ' || v_cls;
+        IF NOT (v_full_cls = ANY(v_existing_targets)) THEN
+            v_existing_targets := array_append(v_existing_targets, v_full_cls);
+        END IF;
+    END LOOP;
+
+    -- Bangun daftar siswa registeredStudents & insert ke tabel registered_students tanpa duplikat
+    IF jsonb_typeof(v_config->'registeredStudents') = 'array' THEN
+        v_existing_students := v_config->'registeredStudents';
+        FOR v_student IN SELECT value FROM jsonb_array_elements(v_existing_students) LOOP
+            v_st_key := LOWER(TRIM(COALESCE(v_student->>'schoolName', v_student->>'school_name', ''))) || '|' ||
+                        LOWER(TRIM(COALESCE(v_student->>'className', v_student->>'class_name', ''))) || '|' ||
+                        LOWER(TRIM(COALESCE(v_student->>'fullName', v_student->>'student_name', ''))) || '|' ||
+                        LOWER(REGEXP_REPLACE(TRIM(COALESCE(v_student->>'absentNumber', v_student->>'absent_number', '')), '^0+', ''));
+            v_seen_student_keys := array_append(v_seen_student_keys, v_st_key);
+        END LOOP;
+    END IF;
+
+    IF p_students IS NOT NULL AND jsonb_typeof(p_students) = 'array' AND jsonb_array_length(p_students) > 0 THEN
+        FOR v_student IN SELECT value FROM jsonb_array_elements(p_students) LOOP
+            v_st_name := LEFT(REGEXP_REPLACE(TRIM(COALESCE(v_student->>'fullName', v_student->>'student_name', '')), '\s+', ' ', 'g'), 160);
+            IF v_st_name = '' THEN CONTINUE; END IF;
+            v_st_class := LEFT(REGEXP_REPLACE(TRIM(COALESCE(v_student->>'className', v_student->>'class_name', '')), '\s+', ' ', 'g'), 80);
+            v_st_absent := LEFT(TRIM(COALESCE(v_student->>'absentNumber', v_student->>'absent_number', '')), 30);
+            v_st_school := COALESCE(NULLIF(LEFT(REGEXP_REPLACE(TRIM(COALESCE(v_student->>'schoolName', v_student->>'school_name', '')), '\s+', ' ', 'g'), 160), ''), v_school_name);
+            v_st_key := LOWER(v_st_school) || '|' || LOWER(v_st_class) || '|' || LOWER(v_st_name) || '|' || LOWER(REGEXP_REPLACE(v_st_absent, '^0+', ''));
+
+            IF NOT (v_st_key = ANY(v_seen_student_keys)) THEN
+                v_seen_student_keys := array_append(v_seen_student_keys, v_st_key);
+                v_existing_students := v_existing_students || jsonb_build_array(jsonb_build_object(
+                    'fullName', v_st_name,
+                    'student_name', v_st_name,
+                    'absentNumber', v_st_absent,
+                    'absent_number', NULLIF(v_st_absent, ''),
+                    'className', v_st_class,
+                    'class_name', v_st_class,
+                    'schoolName', v_st_school,
+                    'school_name', v_st_school
+                ));
+
+                INSERT INTO public.registered_students (exam_code, school_name, class_name, student_name, absent_number, is_active)
+                SELECT v_exam.code, v_st_school, NULLIF(v_st_class, ''), v_st_name, NULLIF(v_st_absent, ''), FALSE
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM public.registered_students rs
+                    WHERE rs.exam_code = v_exam.code
+                      AND LOWER(TRIM(COALESCE(rs.school_name, ''))) = LOWER(v_st_school)
+                      AND LOWER(TRIM(COALESCE(rs.class_name, ''))) = LOWER(v_st_class)
+                      AND LOWER(TRIM(COALESCE(rs.student_name, ''))) = LOWER(v_st_name)
+                      AND LOWER(REGEXP_REPLACE(TRIM(COALESCE(rs.absent_number, '')), '^0+', '')) = LOWER(REGEXP_REPLACE(v_st_absent, '^0+', ''))
+                );
+            END IF;
+        END LOOP;
+    ELSIF COALESCE(array_length(v_classes, 1), 0) > 0 THEN
+        FOREACH v_cls IN ARRAY v_classes LOOP
+            INSERT INTO public.registered_students (exam_code, school_name, class_name, student_name, absent_number, is_active)
+            SELECT v_exam.code, v_school_name, v_cls, NULL, NULL, FALSE
+            WHERE NOT EXISTS (
+                SELECT 1 FROM public.registered_students rs
+                WHERE rs.exam_code = v_exam.code
+                  AND LOWER(TRIM(COALESCE(rs.school_name, ''))) = LOWER(v_school_name)
+                  AND LOWER(TRIM(COALESCE(rs.class_name, ''))) = LOWER(v_cls)
+                  AND rs.student_name IS NULL
+            );
+        END LOOP;
+    ELSE
+        INSERT INTO public.registered_students (exam_code, school_name, class_name, student_name, absent_number, is_active)
+        SELECT v_exam.code, v_school_name, NULL, NULL, NULL, FALSE
+        WHERE NOT EXISTS (
+            SELECT 1 FROM public.registered_students rs
+            WHERE rs.exam_code = v_exam.code
+              AND LOWER(TRIM(COALESCE(rs.school_name, ''))) = LOWER(v_school_name)
+              AND rs.class_name IS NULL
+              AND rs.student_name IS NULL
+        );
+    END IF;
+
+    -- Bangun / gabungkan dailySessions
+    IF jsonb_typeof(v_config->'dailySessions') = 'array' THEN
+        v_existing_sessions := v_config->'dailySessions';
+    END IF;
+
+    FOREACH v_cls IN ARRAY v_classes LOOP
+        v_full_cls := v_school_name || ' - ' || v_cls;
+        v_assignment := CASE
+            WHEN p_assignments IS NOT NULL AND jsonb_typeof(p_assignments) = 'object' AND (p_assignments ? v_cls)
+                THEN p_assignments->v_cls
+            ELSE NULL
+        END;
+
+        v_mode := COALESCE(v_assignment->>'mode', CASE WHEN jsonb_array_length(v_existing_sessions) > 0 THEN 'existing' ELSE 'new' END);
+
+        IF v_mode = 'existing' THEN
+            v_sess_id := COALESCE(NULLIF(TRIM(v_assignment->>'existingSessionId'), ''), v_existing_sessions->0->>'id', '');
+            IF v_sess_id = '' THEN
+                RAISE EXCEPTION 'SESSION_REQUIRED: Silakan pilih sesi untuk kelas %.', v_cls;
+            END IF;
+
+            FOR v_idx IN 0 .. (jsonb_array_length(v_existing_sessions) - 1) LOOP
+                v_sess := v_existing_sessions->v_idx;
+                IF v_sess->>'id' = v_sess_id THEN
+                    v_sess_targets := COALESCE(v_sess->'targetClasses', '[]'::jsonb);
+                    IF NOT (v_sess_targets ? v_full_cls) THEN
+                        v_sess_targets := v_sess_targets || to_jsonb(v_full_cls);
+                        v_sess := jsonb_set(v_sess, '{targetClasses}', v_sess_targets, TRUE);
+                        v_existing_sessions := jsonb_set(v_existing_sessions, ARRAY[v_idx::TEXT], v_sess, TRUE);
+                    END IF;
+                END IF;
+            END LOOP;
+        ELSE
+            v_s_date := COALESCE(NULLIF(TRIM(v_assignment->>'newSessionDate'), ''), v_exam_start_date);
+            v_s_start := COALESCE(NULLIF(TRIM(v_assignment->>'newSessionStartTime'), ''), v_default_start);
+            v_s_end := COALESCE(NULLIF(TRIM(v_assignment->>'newSessionEndTime'), ''), v_default_end);
+
+            IF v_s_date <> '' AND v_s_date !~ '^\d{4}-\d{2}-\d{2}$' THEN
+                RAISE EXCEPTION 'INVALID_SESSION_DATE: Format tanggal sesi untuk kelas % tidak valid.', v_cls;
+            END IF;
+
+            IF v_exam_start_date <> '' AND v_exam_end_date <> '' AND v_s_date <> '' THEN
+                IF v_s_date < v_exam_start_date OR v_s_date > v_exam_end_date THEN
+                    RAISE EXCEPTION 'SESSION_DATE_OUT_OF_RANGE: Tanggal sesi untuk kelas % (%) harus di antara % s.d. %.', v_cls, v_s_date, v_exam_start_date, v_exam_end_date;
+                END IF;
+            END IF;
+
+            IF v_s_start !~ '^\d{1,2}:\d{2}$' OR v_s_end !~ '^\d{1,2}:\d{2}$' THEN
+                RAISE EXCEPTION 'INVALID_SESSION_TIME: Format jam sesi untuk kelas % tidak valid.', v_cls;
+            END IF;
+
+            v_start_mins := SPLIT_PART(v_s_start, ':', 1)::INT * 60 + SPLIT_PART(v_s_start, ':', 2)::INT;
+            v_end_mins := SPLIT_PART(v_s_end, ':', 1)::INT * 60 + SPLIT_PART(v_s_end, ':', 2)::INT;
+            IF v_end_mins <= v_start_mins THEN
+                RAISE EXCEPTION 'INVALID_SESSION_TIME: Jam selesai harus setelah jam mulai untuk kelas %.', v_cls;
+            END IF;
+
+            v_sess_name := v_school_name || ' - ' || v_s_start || '-' || v_s_end;
+            v_found_idx := -1;
+
+            IF jsonb_array_length(v_existing_sessions) > 0 THEN
+                FOR v_idx IN 0 .. (jsonb_array_length(v_existing_sessions) - 1) LOOP
+                    v_sess := v_existing_sessions->v_idx;
+                    IF LOWER(TRIM(COALESCE(v_sess->>'name', ''))) = LOWER(v_sess_name)
+                       AND COALESCE(v_sess->>'date', '') = COALESCE(v_s_date, '')
+                       AND COALESCE(v_sess->>'startTime', '') = v_s_start
+                       AND COALESCE(v_sess->>'endTime', '') = v_s_end
+                       AND COALESCE((v_sess->>'isGeneral')::BOOLEAN, FALSE) = FALSE THEN
+                        v_found_idx := v_idx;
+                        EXIT;
+                    END IF;
+                END LOOP;
+            END IF;
+
+            IF v_found_idx >= 0 THEN
+                v_sess := v_existing_sessions->v_found_idx;
+                v_sess_targets := COALESCE(v_sess->'targetClasses', '[]'::jsonb);
+                IF NOT (v_sess_targets ? v_full_cls) THEN
+                    v_sess_targets := v_sess_targets || to_jsonb(v_full_cls);
+                    v_sess := jsonb_set(v_sess, '{targetClasses}', v_sess_targets, TRUE);
+                    v_existing_sessions := jsonb_set(v_existing_sessions, ARRAY[v_found_idx::TEXT], v_sess, TRUE);
+                END IF;
+            ELSE
+                v_new_sess := jsonb_build_object(
+                    'id', 'session_' || FLOOR(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::BIGINT::TEXT || '_' || SUBSTRING(md5(random()::TEXT), 1, 5),
+                    'name', v_sess_name,
+                    'dateMode', CASE WHEN v_s_date <> '' THEN 'SPECIFIC_DATE' ELSE 'ALL_DAYS' END,
+                    'date', NULLIF(v_s_date, ''),
+                    'startTime', v_s_start,
+                    'endTime', v_s_end,
+                    'targetClasses', jsonb_build_array(v_full_cls),
+                    'isGeneral', FALSE
+                );
+                v_existing_sessions := v_existing_sessions || jsonb_build_array(v_new_sess);
+            END IF;
+        END IF;
+    END LOOP;
+
+    v_next_version := COALESCE((v_config->>'version')::INT, 1) + 1;
+
+    v_updated_config := v_config
+        || jsonb_build_object('targetClasses', to_jsonb(v_existing_targets))
+        || jsonb_build_object('registeredStudents', v_existing_students)
+        || jsonb_build_object('dailySessions', v_existing_sessions)
+        || jsonb_build_object('version', v_next_version)
+        || jsonb_build_object(
+            'enableDailyWindow',
+            CASE WHEN jsonb_array_length(v_existing_sessions) > 0 THEN TRUE ELSE COALESCE((v_config->>'enableDailyWindow')::BOOLEAN, FALSE) END
+        );
+
+    UPDATE public.exams
+    SET config = v_updated_config
+    WHERE code = v_exam.code;
+
+    RETURN jsonb_build_object(
+        'success', TRUE,
+        'code', v_exam.code,
+        'config', v_updated_config,
+        'version', v_next_version
+    );
+END;
+$uc_func$;
+
+GRANT EXECUTE ON FUNCTION public.register_school_for_exam(TEXT, TEXT, TEXT[], JSONB, JSONB) TO anon, authenticated;
+
+

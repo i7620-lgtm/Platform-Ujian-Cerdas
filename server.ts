@@ -10,6 +10,7 @@ import {
   handleExamTursoDeleteRequest,
   handleExamTursoSyncRequest,
   handleExamWarmRequest,
+  handleRegisterSchoolRequest,
   sendExamContentResponse,
 } from "./server/examContent.ts";
 import { moderateExamContentOnServer } from "./server/contentModeration.ts";
@@ -75,7 +76,23 @@ async function startServer() {
     try {
       const code = (req.params.code || "").trim().toUpperCase();
       const isPreview = req.query.preview === "true" || req.query.isPreview === "true";
-      const result = await handleExamMetaRequest({ code, isPreview });
+      const fresh = req.query.fresh === "1" || req.query.fresh === "true";
+      const result = await handleExamMetaRequest({ code, isPreview, fresh });
+      return sendExamContentResponse(res, result);
+    } catch (error: any) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.post(["/api/exam-content/:code/register-school", "/api/exam-content/register-school"], async (req, res) => {
+    try {
+      const code = (((req.params as any).code || req.query.code || req.body?.code) as string || "").trim().toUpperCase();
+      const bearerToken = extractBearerToken(req.headers);
+      const result = await handleRegisterSchoolRequest({
+        code,
+        bearerToken,
+        body: req.body || {},
+      });
       return sendExamContentResponse(res, result);
     } catch (error: any) {
       res.status(500).json({ success: false, error: error.message });
