@@ -237,6 +237,7 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
   const [includeVisuals, setIncludeVisuals] = useState(true);
   const [enableAnimatedSvg, setEnableAnimatedSvg] = useState(false);
   const [enableVisual3d, setEnableVisual3d] = useState(false);
+  const [enableAnimated3d, setEnableAnimated3d] = useState(false);
   const [includeAudioVideo, setIncludeAudioVideo] = useState(false);
   const [showVisualPreview, setShowVisualPreview] = useState(false);
 
@@ -289,6 +290,7 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
     enableVisual2d: includeVisuals,
     enableAnimatedSvg: includeVisuals && enableAnimatedSvg,
     enableVisual3d,
+    enableAnimated3d: enableVisual3d && enableAnimated3d,
     includeAudioVideo,
     enableScoreWeighting,
     defaultScoreWeight: 1,
@@ -614,17 +616,18 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                       />
                     </button>
 
-                    {/* Sub-sakelar Animasi Bergerak SMIL */}
+                    {/* Sub-sakelar Animasi Bergerak 2D (SMIL) */}
                     <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
                     <button
                       type="button"
                       disabled={!includeVisuals}
+                      aria-label="Animasikan Visual 2D"
                       aria-pressed={includeVisuals && enableAnimatedSvg}
                       onClick={() => includeVisuals && setEnableAnimatedSvg((v) => !v)}
                       title={
                         includeVisuals
                           ? "Izinkan AI menyisipkan animasi bergerak SVG SMIL native pada materi dinamis (statis saat cetak PDF)"
-                          : "Aktifkan Visual 2D terlebih dahulu untuk mengaktifkan Animasi SMIL"
+                          : "Aktifkan Visual 2D terlebih dahulu untuk mengaktifkan animasi 2D"
                       }
                       className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
                         !includeVisuals
@@ -635,12 +638,12 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                       }`}
                     >
                       <PlayCircle className="w-3 h-3 shrink-0" />
-                      <span>Animasi SMIL</span>
+                      <span>Animasikan</span>
                     </button>
                   </div>
 
-                  {/* Sakelar Visual 3D (Three.js Interaktif) */}
-                  <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700" title="Aktifkan pembuatan model 3D interaktif Three.js untuk bangun ruang, struktur molekul, tata surya, atau fisika spasial (statis saat cetak PDF)">
+                  {/* Sakelar Visual 3D (Three.js Interaktif) + Sub-sakelar Animasi 3D */}
+                  <div className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700" title="Aktifkan pembuatan model 3D interaktif Three.js untuk bangun ruang, struktur molekul, tata surya, atau fisika spasial (statis saat cetak PDF)">
                     <Box className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
                     <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 shrink-0">
                       Visual 3D
@@ -649,7 +652,11 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                       type="button"
                       aria-label="Sakelar Visual 3D Interaktif"
                       aria-pressed={enableVisual3d}
-                      onClick={() => setEnableVisual3d((v) => !v)}
+                      onClick={() => {
+                        const next = !enableVisual3d;
+                        setEnableVisual3d(next);
+                        if (!next) setEnableAnimated3d(false);
+                      }}
                       className={`w-8 h-4.5 rounded-full transition-colors relative p-0.5 shrink-0 ${
                         enableVisual3d ? "bg-cyan-600" : "bg-slate-300 dark:bg-slate-700"
                       }`}
@@ -659,6 +666,31 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                           enableVisual3d ? "translate-x-3.5" : "translate-x-0"
                         }`}
                       />
+                    </button>
+
+                    {/* Sub-sakelar Animasi Bergerak 3D */}
+                    <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+                    <button
+                      type="button"
+                      disabled={!enableVisual3d}
+                      aria-label="Animasikan Visual 3D"
+                      aria-pressed={enableVisual3d && enableAnimated3d}
+                      onClick={() => enableVisual3d && setEnableAnimated3d((v) => !v)}
+                      title={
+                        enableVisual3d
+                          ? "Izinkan AI menambahkan animasi gerak pada model 3D (rotasi, orbit, osilasi, autoRotate; statis saat cetak PDF)"
+                          : "Aktifkan Visual 3D terlebih dahulu untuk mengaktifkan animasi 3D"
+                      }
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                        !enableVisual3d
+                          ? "opacity-45 cursor-not-allowed bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400"
+                          : enableAnimated3d
+                            ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 text-emerald-700 dark:text-emerald-300"
+                            : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-slate-300"
+                      }`}
+                    >
+                      <PlayCircle className="w-3 h-3 shrink-0" />
+                      <span>Animasikan</span>
                     </button>
                   </div>
 

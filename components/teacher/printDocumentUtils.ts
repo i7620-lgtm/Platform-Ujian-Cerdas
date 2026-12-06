@@ -348,6 +348,33 @@ export function buildAnswerSheetData(questions: Question[] = []): AnswerSheetDat
   };
 }
 
+/**
+ * Membagi daftar butir soal menjadi N kolom berurutan dari atas ke bawah per kolom
+ * sehingga seluruh kolom terisi merata dan urutan nomor mengalir vertikal terlebih dahulu.
+ */
+export function splitIntoVerticalColumns<T>(
+  items: T[],
+  columnCount: number,
+): T[][] {
+  const safeCols = Math.max(1, Math.floor(columnCount));
+  if (items.length === 0) return [];
+  const total = items.length;
+  const base = Math.floor(total / safeCols);
+  const remainder = total % safeCols;
+  const columns: T[][] = [];
+  let offset = 0;
+
+  for (let col = 0; col < safeCols; col++) {
+    const size = base + (col < remainder ? 1 : 0);
+    if (size > 0) {
+      columns.push(items.slice(offset, offset + size));
+      offset += size;
+    }
+  }
+
+  return columns;
+}
+
 export function formatFormalExamTypeTitle(examType?: string): string {
   const raw = (examType || "").trim();
   if (!raw || raw.toLowerCase() === "lainnya") {

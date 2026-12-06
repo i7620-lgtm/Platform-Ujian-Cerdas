@@ -839,6 +839,23 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
             padding: 3px 5px !important;
             font-size: 9pt !important;
           }
+
+          .print-hemat-kertas .print-lj-table th,
+          .print-hemat-kertas .print-lj-table td {
+            padding: 1.5px 3px !important;
+            font-size: 8pt !important;
+            line-height: 1.05 !important;
+          }
+
+          .print-lj-columns {
+            column-fill: balance !important;
+          }
+
+          .print-lj-columns > * {
+            break-inside: avoid !important;
+            -webkit-column-break-inside: avoid !important;
+            page-break-inside: avoid !important;
+          }
         }
 
         /* Screen Preview Rules for Print Soal Modal Container */
@@ -879,6 +896,11 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
           word-break: normal !important;
           overflow-wrap: break-word !important;
           color: #000000 !important;
+        }
+        .print-soal-content .print-lj-table th,
+        .print-soal-content .print-lj-table td {
+          padding: 3px 4px !important;
+          vertical-align: middle !important;
         }
         .print-soal-content th,
         .print-soal-content thead th {
@@ -1126,6 +1148,20 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
         }
         .print-soal-content.print-hemat-kertas .print-lj-essay-card {
           padding: 5px 8px !important;
+        }
+        .print-soal-content.print-hemat-kertas .print-lj-table th,
+        .print-soal-content.print-hemat-kertas .print-lj-table td {
+          padding: 1.5px 3px !important;
+          font-size: 8pt !important;
+          line-height: 1.05 !important;
+        }
+
+        .print-lj-columns {
+          column-fill: balance !important;
+        }
+        .print-lj-columns > * {
+          break-inside: avoid !important;
+          -webkit-column-break-inside: avoid !important;
         }
       `;
       document.head.appendChild(style);

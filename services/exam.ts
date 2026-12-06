@@ -818,9 +818,10 @@ export class ExamService {
         return examMap;
     }
 
-    async ensureExamQuestions(exam: Exam): Promise<Exam> {
+    async ensureExamQuestions(exam: Exam, options?: { refreshConfig?: boolean }): Promise<Exam> {
         if (!exam?.code) return exam;
-        if (!exam.questionsDeferred && Array.isArray(exam.questions) && exam.questions.length > 0) {
+        const refreshConfig = Boolean(options?.refreshConfig);
+        if (!refreshConfig && !exam.questionsDeferred && Array.isArray(exam.questions) && exam.questions.length > 0) {
             return exam;
         }
 
@@ -830,6 +831,7 @@ export class ExamService {
         const localMatch = localExams[cleanCode];
 
         if (
+            !refreshConfig &&
             localMatch &&
             !localMatch.questionsDeferred &&
             Array.isArray(localMatch.questions) &&
@@ -849,25 +851,89 @@ export class ExamService {
         }
 
         try {
-            const { data, error } = await supabase
-                .from('exams')
-                .select('code, author_id, school, config, questions, status, created_at')
-                .eq('code', cleanCode)
-                .maybeSingle();
+            const needQuestions =
+                Boolean(exam.questionsDeferred) ||
+                !Array.isArray(exam.questions) ||
+                exam.questions.length === 0;
 
-            if (!error && data && Array.isArray(data.questions)) {
-                const config = (data.config || exam.config) as ExamConfig;
+            const selectColumns = needQuestions
+                ? 'code, author_id, school, config, questions, status, created_at'
+                : 'code, author_id, school, config, status, created_at';
+
+            const [{ data, error }, freshMeta] = await Promise.all([
+                supabase
+                    .from('exams')
+                    .select(selectColumns)
+                    .eq('code', cleanCode)
+                    .maybeSingle(),
+                refreshConfig
+                    ? fetch(
+                          `/api/exam-content/${encodeURIComponent(cleanCode)}/meta?fresh=1&preview=${exam.status === 'DRAFT' ? 'true' : 'false'}`,
+                          { cache: 'no-store' }
+                      )
+                          .then(async (r) => {
+                              const ct = r.headers.get('content-type') || '';
+                              if (!r.ok || !ct.includes('application/json')) return null;
+                              return r.json();
+                          })
+                          .catch(() => null)
+                    : Promise.resolve(null),
+            ]);
+
+            if (!error && data) {
+                const dbConfig = ((data as any).config || exam.config || {}) as ExamConfig;
+                let finalConfig = dbConfig;
+
+                // If /meta?fresh=1 has supplemental school registrations (e.g. from Turso/registered_students)
+                // not yet present in dbConfig, merge only school/session/student fields while keeping full dbConfig.collaborators
+                if (freshMeta && freshMeta.success && freshMeta.config) {
+                    const metaCfg = freshMeta.config as Record<string, any>;
+                    const dbTargets = Array.isArray(dbConfig.targetClasses) ? dbConfig.targetClasses : [];
+                    const metaTargets = Array.isArray(metaCfg.targetClasses) ? metaCfg.targetClasses : [];
+                    const mergedTargets = Array.from(new Set([...dbTargets, ...metaTargets]));
+
+                    const dbStudents = Array.isArray(dbConfig.registeredStudents) ? dbConfig.registeredStudents : [];
+                    const metaStudents = Array.isArray(metaCfg.registeredStudents) ? metaCfg.registeredStudents : [];
+                    const mergedStudents =
+                        metaStudents.length > dbStudents.length ? metaStudents : dbStudents;
+
+                    const dbSessions = Array.isArray(dbConfig.dailySessions) ? dbConfig.dailySessions : [];
+                    const metaSessions = Array.isArray(metaCfg.dailySessions) ? metaCfg.dailySessions : [];
+                    const dbSessionIds = new Set(dbSessions.map((s: any) => s?.id).filter(Boolean));
+                    const extraSessions = metaSessions.filter(
+                        (s: any) => s?.id && !dbSessionIds.has(s.id)
+                    );
+                    const mergedSessions =
+                        extraSessions.length > 0 ? [...dbSessions, ...extraSessions] : dbSessions;
+
+                    finalConfig = {
+                        ...dbConfig,
+                        targetClasses: mergedTargets,
+                        registeredStudents: mergedStudents,
+                        dailySessions: mergedSessions,
+                        enableDailyWindow:
+                            mergedSessions.length > 0 ? true : dbConfig.enableDailyWindow,
+                        collaborators: dbConfig.collaborators,
+                    };
+                }
+
+                const resolvedQuestions = Array.isArray((data as any).questions)
+                    ? ((data as any).questions as Question[])
+                    : Array.isArray(localMatch?.questions) && localMatch.questions.length > 0
+                      ? localMatch.questions
+                      : exam.questions || [];
+
                 const hydrated: Exam = {
-                    code: data.code,
-                    authorId: data.author_id,
-                    authorName: exam.authorName || (config as any)?.authorName,
-                    authorSchool: data.school,
-                    config,
-                    questions: data.questions as Question[],
+                    code: (data as any).code,
+                    authorId: (data as any).author_id,
+                    authorName: exam.authorName || (finalConfig as any)?.authorName,
+                    authorSchool: (data as any).school,
+                    config: finalConfig,
+                    questions: resolvedQuestions,
                     questionsDeferred: false,
-                    status: data.status as 'DRAFT' | 'PUBLISHED',
-                    createdAt: data.created_at,
-                    version: typeof config?.version === 'number' ? config.version : exam.version,
+                    status: (data as any).status as 'DRAFT' | 'PUBLISHED',
+                    createdAt: (data as any).created_at,
+                    version: typeof finalConfig?.version === 'number' ? finalConfig.version : exam.version,
                 };
                 this.saveLocalTeacherExam(hydrated);
                 return hydrated;

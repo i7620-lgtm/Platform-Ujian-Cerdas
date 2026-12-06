@@ -1,7 +1,10 @@
 import React from "react";
 import type { Exam, TeacherProfile } from "../../../../types";
 import { FormalPrintDocHeader } from "../../FormalPrintDocHeader";
-import { buildAnswerSheetData } from "../../printDocumentUtils";
+import {
+  buildAnswerSheetData,
+  splitIntoVerticalColumns,
+} from "../../printDocumentUtils";
 
 interface PrintAnswerSheetProps {
   exam: Exam;
@@ -154,10 +157,14 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
       {/* Seksi Jawaban Berdasarkan Tipe Soal (Penomoran Selaras 1..N dengan Naskah Soal) */}
       <div className={isCompactPaper ? "space-y-2.5 print:space-y-2" : "space-y-5 print:space-y-3.5"}>
         {answerSheet.sections.map((section) => {
-          const maxOptions = section.items.reduce(
-            (max, it) => Math.max(max, it.optionLetters.length),
-            0,
+          const targetColumns = isCompactPaper ? 4 : 3;
+          const columnChunks = splitIntoVerticalColumns(
+            section.items,
+            targetColumns,
           );
+          const gridColumnClass = isCompactPaper
+            ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 print:grid-cols-4 gap-x-2.5 sm:gap-x-3 print:gap-x-2.5 gap-y-2"
+            : "grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 print:grid-cols-3 gap-x-4 sm:gap-x-5 print:gap-x-4 gap-y-3";
 
           return (
             <div key={section.type} className="print-lj-section min-w-0 max-w-full">
@@ -174,171 +181,338 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
                 </p>
               </div>
 
-              {/* 1. Pilihan Ganda */}
+              {/* 1. Pilihan Ganda (3 kolom biasa / 4 kolom hemat kertas, mengalir atas ke bawah) */}
               {section.type === "MULTIPLE_CHOICE" && (
-                <div
-                  className={`grid ${
-                    isCompactPaper
-                      ? `gap-x-3 gap-y-1 print:gap-y-0.5 ${
-                          maxOptions <= 4
-                            ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 print:grid-cols-4"
-                            : "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 print:grid-cols-3"
-                        }`
-                      : `gap-x-5 gap-y-2 print:gap-y-1.5 ${
-                          maxOptions <= 5
-                            ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 print:grid-cols-3"
-                            : "grid-cols-1 sm:grid-cols-2 print:grid-cols-2"
-                        }`
-                  }`}
-                >
-                  {section.items.map((item) => (
+                <div className={gridColumnClass}>
+                  {columnChunks.map((colItems, colIdx) => (
                     <div
-                      key={item.id}
-                      className="break-inside-avoid flex items-center gap-2 py-0.5 text-xs print:text-[11px]"
+                      key={colIdx}
+                      className={`min-w-0 ${
+                        isCompactPaper
+                          ? "space-y-0.5 print:space-y-[2px]"
+                          : "space-y-1 print:space-y-0.5"
+                      }`}
                     >
-                      <span className="font-bold w-6 text-right shrink-0 tabular-nums">
-                        {item.questionNumber}.
-                      </span>
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {item.optionLetters.map((letter) => (
+                      {colItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`break-inside-avoid flex items-center text-xs print:text-[11px] ${
+                            isCompactPaper
+                              ? "gap-1.5 py-[1px]"
+                              : "gap-2 py-0.5"
+                          }`}
+                        >
                           <span
-                            key={letter}
-                            className="print-lj-bubble w-[20px] h-[20px] print:w-[18px] print:h-[18px] rounded-full border border-black inline-flex items-center justify-center text-[10px] font-bold leading-none select-none"
+                            className={`font-bold text-right shrink-0 tabular-nums ${
+                              isCompactPaper ? "w-5 print:w-5" : "w-6"
+                            }`}
                           >
-                            {letter}
+                            {item.questionNumber}.
                           </span>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* 2. Pilihan Ganda Kompleks */}
-              {section.type === "COMPLEX_MULTIPLE_CHOICE" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-6 gap-y-2 print:gap-y-1.5">
-                  {section.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="break-inside-avoid flex items-center gap-2 py-0.5 text-xs print:text-[11px]"
-                    >
-                      <span className="font-bold w-6 text-right shrink-0 tabular-nums">
-                        {item.questionNumber}.
-                      </span>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {item.optionLetters.map((letter) => (
-                          <span
-                            key={letter}
-                            className="print-lj-bubble w-[20px] h-[20px] print:w-[18px] print:h-[18px] rounded-[2px] border border-black inline-flex items-center justify-center text-[10px] font-bold leading-none select-none"
+                          <div
+                            className={`flex items-center flex-wrap ${
+                              isCompactPaper ? "gap-1" : "gap-1.5"
+                            }`}
                           >
-                            {letter}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* 3. Benar / Salah (Kategori) */}
-              {section.type === "TRUE_FALSE" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3 print:gap-2.5">
-                  {section.items.map((item) => {
-                    const rowCount = Math.max(1, item.trueFalseRowCount);
-                    return (
-                      <div
-                        key={item.id}
-                        className="break-inside-avoid min-w-0 max-w-full"
-                      >
-                        <p className="text-[11px] font-bold mb-1 tabular-nums">
-                          Soal No. {item.questionNumber}
-                        </p>
-                        <table className="print-lj-table w-full border-collapse border border-black text-[10.5px] print:text-[10px]">
-                          <thead>
-                            <tr>
-                              <th className="w-10 text-center font-bold">No</th>
-                              <th className="text-center font-bold">
-                                {item.categoryLabels[0]}
-                              </th>
-                              <th className="text-center font-bold">
-                                {item.categoryLabels[1]}
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {Array.from({ length: rowCount }, (_, rIdx) => (
-                              <tr key={rIdx}>
-                                <td className="text-center font-semibold tabular-nums">
-                                  {rIdx + 1}
-                                </td>
-                                <td className="text-center">
-                                  <span className="inline-block w-3.5 h-3.5 rounded-full border border-black align-middle" />
-                                </td>
-                                <td className="text-center">
-                                  <span className="inline-block w-3.5 h-3.5 rounded-full border border-black align-middle" />
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* 4. Menjodohkan */}
-              {section.type === "MATCHING" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-3 print:gap-2.5">
-                  {section.items.map((item) => {
-                    const pairCount = Math.max(1, item.matchingPairCount);
-                    const lastLetter = String.fromCharCode(
-                      64 + Math.min(26, pairCount),
-                    );
-                    return (
-                      <div
-                        key={item.id}
-                        className="print-lj-card break-inside-avoid border border-black rounded-[2px] p-2.5"
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-1.5 pb-1 border-b border-black/30">
-                          <span className="text-[11px] font-bold tabular-nums">
-                            Soal No. {item.questionNumber}
-                          </span>
-                          <span className="text-[10px] text-slate-700 print:text-black">
-                            Isi huruf A–{lastLetter}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {Array.from({ length: pairCount }, (_, pIdx) => (
-                            <div
-                              key={pIdx}
-                              className="inline-flex items-center gap-1 text-[11px]"
-                            >
-                              <span className="font-semibold tabular-nums">
-                                ({pIdx + 1})
+                            {item.optionLetters.map((letter) => (
+                              <span
+                                key={letter}
+                                className={`print-lj-bubble rounded-full border border-black inline-flex items-center justify-center font-bold leading-none select-none ${
+                                  isCompactPaper
+                                    ? "w-[18px] h-[18px] print:w-[17px] print:h-[17px] text-[9.5px]"
+                                    : "w-[20px] h-[20px] print:w-[18px] print:h-[18px] text-[10px]"
+                                }`}
+                              >
+                                {letter}
                               </span>
-                              <span className="inline-block w-7 h-5 border border-black rounded-[2px]" />
-                            </div>
-                          ))}
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      ))}
+                    </div>
+                  ))}
                 </div>
               )}
 
-              {/* 5. Isian Singkat */}
-              {section.type === "FILL_IN_THE_BLANK" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-6 gap-y-3 print:gap-y-2.5">
-                  {section.items.map((item) => (
+              {/* 2. Pilihan Ganda Kompleks (3 kolom biasa / 4 kolom hemat kertas, mengalir atas ke bawah) */}
+              {section.type === "COMPLEX_MULTIPLE_CHOICE" && (
+                <div className={gridColumnClass}>
+                  {columnChunks.map((colItems, colIdx) => (
                     <div
-                      key={item.id}
-                      className="break-inside-avoid flex items-end gap-2 text-xs print:text-[11px]"
+                      key={colIdx}
+                      className={`min-w-0 ${
+                        isCompactPaper
+                          ? "space-y-0.5 print:space-y-[2px]"
+                          : "space-y-1 print:space-y-0.5"
+                      }`}
                     >
-                      <span className="font-bold w-6 text-right shrink-0 tabular-nums">
-                        {item.questionNumber}.
-                      </span>
-                      <div className="flex-1 border-b border-dotted border-black min-h-[20px]" />
+                      {colItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`break-inside-avoid flex items-center text-xs print:text-[11px] ${
+                            isCompactPaper
+                              ? "gap-1.5 py-[1px]"
+                              : "gap-2 py-0.5"
+                          }`}
+                        >
+                          <span
+                            className={`font-bold text-right shrink-0 tabular-nums ${
+                              isCompactPaper ? "w-5 print:w-5" : "w-6"
+                            }`}
+                          >
+                            {item.questionNumber}.
+                          </span>
+                          <div
+                            className={`flex items-center flex-wrap ${
+                              isCompactPaper ? "gap-1" : "gap-1.5"
+                            }`}
+                          >
+                            {item.optionLetters.map((letter) => (
+                              <span
+                                key={letter}
+                                className={`print-lj-bubble rounded-[2px] border border-black inline-flex items-center justify-center font-bold leading-none select-none ${
+                                  isCompactPaper
+                                    ? "w-[18px] h-[18px] print:w-[17px] print:h-[17px] text-[9.5px]"
+                                    : "w-[20px] h-[20px] print:w-[18px] print:h-[18px] text-[10px]"
+                                }`}
+                              >
+                                {letter}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 3. Benar / Salah (Kategori) - 3 kolom biasa / 4 kolom hemat kertas, mengalir atas ke bawah */}
+              {section.type === "TRUE_FALSE" && (
+                <div className={gridColumnClass}>
+                  {columnChunks.map((colItems, colIdx) => (
+                    <div
+                      key={colIdx}
+                      className={`min-w-0 ${
+                        isCompactPaper
+                          ? "space-y-1.5 print:space-y-1"
+                          : "space-y-2.5 print:space-y-2"
+                      }`}
+                    >
+                      {colItems.map((item) => {
+                        const rowCount = Math.max(1, item.trueFalseRowCount);
+                        return (
+                          <div
+                            key={item.id}
+                            className="break-inside-avoid min-w-0 max-w-full"
+                          >
+                            <p
+                              className={`font-bold tabular-nums ${
+                                isCompactPaper
+                                  ? "text-[10px] print:text-[9px] mb-0.5 print:mb-[1px]"
+                                  : "text-[11px] mb-1"
+                              }`}
+                            >
+                              Soal No. {item.questionNumber}
+                            </p>
+                            <table
+                              className={`print-lj-table w-full table-fixed border-collapse border border-black ${
+                                isCompactPaper
+                                  ? "text-[9.5px] print:text-[8px]"
+                                  : "text-[10.5px] print:text-[9.5px]"
+                              }`}
+                            >
+                              <thead>
+                                <tr>
+                                  <th
+                                    className={`border border-black text-center font-bold whitespace-nowrap ${
+                                      isCompactPaper
+                                        ? "w-7 print:w-6 px-1 py-0.5 print:py-[1px]"
+                                        : "w-9 print:w-8 px-1.5 py-1"
+                                    }`}
+                                  >
+                                    No
+                                  </th>
+                                  <th
+                                    className={`border border-black text-center font-bold leading-tight break-words ${
+                                      isCompactPaper
+                                        ? "px-1 py-0.5 print:py-[1px]"
+                                        : "px-1.5 py-1"
+                                    }`}
+                                  >
+                                    {item.categoryLabels[0]}
+                                  </th>
+                                  <th
+                                    className={`border border-black text-center font-bold leading-tight break-words ${
+                                      isCompactPaper
+                                        ? "px-1 py-0.5 print:py-[1px]"
+                                        : "px-1.5 py-1"
+                                    }`}
+                                  >
+                                    {item.categoryLabels[1]}
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {Array.from({ length: rowCount }, (_, rIdx) => (
+                                  <tr key={rIdx}>
+                                    <td
+                                      className={`border border-black text-center font-semibold tabular-nums ${
+                                        isCompactPaper
+                                          ? "py-0.5 print:py-[1px]"
+                                          : "py-1"
+                                      }`}
+                                    >
+                                      {rIdx + 1}
+                                    </td>
+                                    <td
+                                      className={`border border-black text-center ${
+                                        isCompactPaper
+                                          ? "py-0.5 print:py-[1px]"
+                                          : "py-1"
+                                      }`}
+                                    >
+                                      <span
+                                        className={`inline-block rounded-full border border-black align-middle ${
+                                          isCompactPaper
+                                            ? "w-3 h-3 print:w-2.5 print:h-2.5"
+                                            : "w-3.5 h-3.5"
+                                        }`}
+                                      />
+                                    </td>
+                                    <td
+                                      className={`border border-black text-center ${
+                                        isCompactPaper
+                                          ? "py-0.5 print:py-[1px]"
+                                          : "py-1"
+                                      }`}
+                                    >
+                                      <span
+                                        className={`inline-block rounded-full border border-black align-middle ${
+                                          isCompactPaper
+                                            ? "w-3 h-3 print:w-2.5 print:h-2.5"
+                                            : "w-3.5 h-3.5"
+                                        }`}
+                                      />
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 4. Menjodohkan - 3 kolom biasa / 4 kolom hemat kertas, mengalir atas ke bawah */}
+              {section.type === "MATCHING" && (
+                <div className={gridColumnClass}>
+                  {columnChunks.map((colItems, colIdx) => (
+                    <div
+                      key={colIdx}
+                      className={`min-w-0 ${
+                        isCompactPaper
+                          ? "space-y-1.5 print:space-y-1"
+                          : "space-y-2.5 print:space-y-2"
+                      }`}
+                    >
+                      {colItems.map((item) => {
+                        const pairCount = Math.max(1, item.matchingPairCount);
+                        const lastLetter = String.fromCharCode(
+                          64 + Math.min(26, pairCount),
+                        );
+                        return (
+                          <div
+                            key={item.id}
+                            className={`print-lj-card break-inside-avoid border border-black rounded-[2px] min-w-0 ${
+                              isCompactPaper ? "p-1.5 print:p-1" : "p-2"
+                            }`}
+                          >
+                            <div
+                              className={`flex items-center justify-between gap-1 border-b border-black/30 ${
+                                isCompactPaper ? "mb-1 pb-0.5" : "mb-1.5 pb-1"
+                              }`}
+                            >
+                              <span
+                                className={`font-bold tabular-nums ${
+                                  isCompactPaper
+                                    ? "text-[9.5px] print:text-[9px]"
+                                    : "text-[11px]"
+                                }`}
+                              >
+                                No. {item.questionNumber}
+                              </span>
+                              <span
+                                className={`text-slate-700 print:text-black ${
+                                  isCompactPaper ? "text-[8.5px]" : "text-[10px]"
+                                }`}
+                              >
+                                Isi A–{lastLetter}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {Array.from({ length: pairCount }, (_, pIdx) => (
+                                <div
+                                  key={pIdx}
+                                  className={`inline-flex items-center gap-1 ${
+                                    isCompactPaper ? "text-[9.5px]" : "text-[10.5px]"
+                                  }`}
+                                >
+                                  <span className="font-semibold tabular-nums">
+                                    ({pIdx + 1})
+                                  </span>
+                                  <span
+                                    className={`inline-block border border-black rounded-[2px] ${
+                                      isCompactPaper
+                                        ? "w-5 h-4 print:w-[18px] print:h-[14px]"
+                                        : "w-6 h-[18px]"
+                                    }`}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 5. Isian Singkat - 3 kolom biasa / 4 kolom hemat kertas, mengalir atas ke bawah */}
+              {section.type === "FILL_IN_THE_BLANK" && (
+                <div className={gridColumnClass}>
+                  {columnChunks.map((colItems, colIdx) => (
+                    <div
+                      key={colIdx}
+                      className={`min-w-0 ${
+                        isCompactPaper
+                          ? "space-y-1.5 print:space-y-1"
+                          : "space-y-2.5 print:space-y-2"
+                      }`}
+                    >
+                      {colItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="break-inside-avoid flex items-end gap-1.5 text-xs print:text-[11px]"
+                        >
+                          <span
+                            className={`font-bold text-right shrink-0 tabular-nums ${
+                              isCompactPaper ? "w-5 print:w-5" : "w-6"
+                            }`}
+                          >
+                            {item.questionNumber}.
+                          </span>
+                          <div
+                            className={`flex-1 border-b border-dotted border-black ${
+                              isCompactPaper ? "min-h-[15px]" : "min-h-[20px]"
+                            }`}
+                          />
+                        </div>
+                      ))}
                     </div>
                   ))}
                 </div>
@@ -368,31 +542,60 @@ export const PrintAnswerSheet: React.FC<PrintAnswerSheetProps> = ({
                 </div>
               )}
 
-              {/* 7. Kuesioner / Angket */}
+              {/* 7. Kuesioner / Angket - 3 kolom biasa / 4 kolom hemat kertas, mengalir atas ke bawah */}
               {section.type === "QUESTIONNAIRE" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-6 gap-y-2.5">
-                  {section.items.map((item) => (
+                <div className={gridColumnClass}>
+                  {columnChunks.map((colItems, colIdx) => (
                     <div
-                      key={item.id}
-                      className="break-inside-avoid flex items-center gap-2 text-xs print:text-[11px]"
+                      key={colIdx}
+                      className={`min-w-0 ${
+                        isCompactPaper
+                          ? "space-y-1 print:space-y-0.5"
+                          : "space-y-1.5 print:space-y-1"
+                      }`}
                     >
-                      <span className="font-bold w-6 text-right shrink-0 tabular-nums">
-                        {item.questionNumber}.
-                      </span>
-                      {item.optionLetters.length > 0 ? (
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {item.optionLetters.map((letter) => (
-                            <span
-                              key={letter}
-                              className="print-lj-bubble w-[20px] h-[20px] print:w-[18px] print:h-[18px] rounded-full border border-black inline-flex items-center justify-center text-[10px] font-bold leading-none select-none"
+                      {colItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`break-inside-avoid flex items-center text-xs print:text-[11px] ${
+                            isCompactPaper ? "gap-1.5 py-[1px]" : "gap-2 py-0.5"
+                          }`}
+                        >
+                          <span
+                            className={`font-bold text-right shrink-0 tabular-nums ${
+                              isCompactPaper ? "w-5 print:w-5" : "w-6"
+                            }`}
+                          >
+                            {item.questionNumber}.
+                          </span>
+                          {item.optionLetters.length > 0 ? (
+                            <div
+                              className={`flex items-center flex-wrap ${
+                                isCompactPaper ? "gap-1" : "gap-1.5"
+                              }`}
                             >
-                              {letter}
-                            </span>
-                          ))}
+                              {item.optionLetters.map((letter) => (
+                                <span
+                                  key={letter}
+                                  className={`print-lj-bubble rounded-full border border-black inline-flex items-center justify-center font-bold leading-none select-none ${
+                                    isCompactPaper
+                                      ? "w-[18px] h-[18px] print:w-[17px] print:h-[17px] text-[9.5px]"
+                                      : "w-[20px] h-[20px] print:w-[18px] print:h-[18px] text-[10px]"
+                                  }`}
+                                >
+                                  {letter}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <div
+                              className={`flex-1 border-b border-dotted border-black ${
+                                isCompactPaper ? "min-h-[15px]" : "min-h-[20px]"
+                              }`}
+                            />
+                          )}
                         </div>
-                      ) : (
-                        <div className="flex-1 border-b border-dotted border-black min-h-[20px]" />
-                      )}
+                      ))}
                     </div>
                   ))}
                 </div>
