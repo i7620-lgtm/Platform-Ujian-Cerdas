@@ -88,6 +88,10 @@ class StorageService {
       return examService.ensureExamQuestions(exam, options);
   }
 
+  async getExamKisiKisi(code: string, isPreview = false, fallbackExam?: Exam | null): Promise<Question[]> {
+      return examService.getExamKisiKisi(code, isPreview, fallbackExam);
+  }
+
   async checkLiveExamStatusForStudent(code: string): Promise<{ status?: string; config?: ExamConfig } | null> {
       return examService.checkLiveExamStatusForStudent(code);
   }

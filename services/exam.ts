@@ -20,9 +20,15 @@ import {
     ensureTursoClientReady,
     fetchAndDecryptTursoExamBundle,
     fetchTursoExamMeta,
+    fetchTursoPublicExamMeta,
+    fetchTursoPublicKisiKisi,
+    hydrateTursoClientConnectionConfig,
     isTursoClientConfigured,
     syncExamToTursoFromClient,
 } from './tursoExamClient';
+import { useTursoSessionStore } from '../stores/tursoSessionStore';
+import { extractSafeKisiKisiItems, type KisiKisiItem } from '../shared/kisiKisiUtils';
+import { evaluateExamContentScheduleGate } from '../shared/examScheduleGate';
 
 export { ModerationError };
 
@@ -486,6 +492,12 @@ export class ExamService {
             }
             const json = await response.json();
             if (response.ok && json?.success && json?.config) {
+                if (json.tursoUrl) {
+                    useTursoSessionStore.getState().setTursoUrl(json.tursoUrl);
+                }
+                if (json.tursoReadToken) {
+                    useTursoSessionStore.getState().setTursoReadToken(json.tursoReadToken);
+                }
                 return {
                     ok: true,
                     statusCode: response.status,
@@ -521,7 +533,7 @@ export class ExamService {
 
         // ANTI-LEAK: Jika hanya memeriksa jadwal (misal kartu undangan / pre-login), jangan kirim naskah soal sama sekali
         if (studentId === 'check_schedule') {
-            return { ...exam, questions: [] };
+            return { ...exam, questions: [], questionsDeferred: true };
         }
 
         if (!studentId) {
@@ -953,52 +965,197 @@ export class ExamService {
         return exam;
     }
 
+    private toKisiKisiQuestionStubs(items: KisiKisiItem[]): Question[] {
+        return items.map((item) => ({
+            id: item.id,
+            questionText: '',
+            questionType: (item.questionType || 'MULTIPLE_CHOICE') as Question['questionType'],
+            level: item.level,
+            category: item.category,
+            kisiKisi: item.kisiKisi,
+        }));
+    }
+
+    async getExamKisiKisi(
+        code: string,
+        isPreview = false,
+        fallbackExam?: Exam | null
+    ): Promise<Question[]> {
+        const cleanCode = (code || '').trim().toUpperCase();
+        if (!cleanCode) return [];
+
+        if (
+            fallbackExam &&
+            !fallbackExam.questionsDeferred &&
+            Array.isArray(fallbackExam.questions) &&
+            fallbackExam.questions.length > 0
+        ) {
+            return this.toKisiKisiQuestionStubs(
+                extractSafeKisiKisiItems(fallbackExam.questions)
+            );
+        }
+
+        // 1. Check local preview/teacher/cached bundles first
+        try {
+            if (isPreview && typeof window !== 'undefined') {
+                const rawPreview = localStorage.getItem(`ujiancerdas_preview_exam_${cleanCode}`);
+                if (rawPreview) {
+                    const parsed = JSON.parse(rawPreview) as Exam;
+                    if (Array.isArray(parsed?.questions) && parsed.questions.length > 0) {
+                        return this.toKisiKisiQuestionStubs(
+                            extractSafeKisiKisiItems(parsed.questions)
+                        );
+                    }
+                }
+            }
+        } catch {
+            /* ignore */
+        }
+
+        try {
+            const localExams = await this.getLocalTeacherExamsAsync();
+            const localMatch = localExams[cleanCode];
+            if (
+                localMatch &&
+                !localMatch.questionsDeferred &&
+                Array.isArray(localMatch.questions) &&
+                localMatch.questions.length > 0
+            ) {
+                return this.toKisiKisiQuestionStubs(
+                    extractSafeKisiKisiItems(localMatch.questions)
+                );
+            }
+        } catch {
+            /* ignore */
+        }
+
+        if (!isPreview) {
+            try {
+                const edgeBundle = (await offlineService.getLocalProgress(
+                    `edge_bundle_${cleanCode}`
+                )) as { questions?: Question[] } | null;
+                if (Array.isArray(edgeBundle?.questions) && edgeBundle.questions.length > 0) {
+                    return this.toKisiKisiQuestionStubs(
+                        extractSafeKisiKisiItems(edgeBundle.questions)
+                    );
+                }
+
+                const offlineExam = (await offlineService.getLocalProgress(
+                    `offline_exam_${cleanCode}`
+                )) as Exam | null;
+                if (Array.isArray(offlineExam?.questions) && offlineExam.questions.length > 0) {
+                    return this.toKisiKisiQuestionStubs(
+                        extractSafeKisiKisiItems(offlineExam.questions)
+                    );
+                }
+            } catch {
+                /* ignore */
+            }
+
+            // 1b. Direct Read-Only Turso `turso_exam_kisi_kisi` table (unlocked, zero decryption, zero questions/options)
+            try {
+                if (await hydrateTursoClientConnectionConfig()) {
+                    const tursoKisi = await fetchTursoPublicKisiKisi(cleanCode);
+                    if (tursoKisi) {
+                        return this.toKisiKisiQuestionStubs(tursoKisi.items);
+                    }
+                }
+            } catch {
+                /* fall through to Kisi-Kisi API */
+            }
+        }
+
+        // 2. Primary network source: Safe public Kisi-Kisi API endpoint (reads Turso `turso_exam_kisi_kisi` first)
+        try {
+            const res = await fetch(
+                `/api/exam-content/${encodeURIComponent(cleanCode)}/kisi-kisi?preview=${
+                    isPreview ? 'true' : 'false'
+                }`
+            );
+            const contentType = res.headers.get('content-type') || '';
+            if (res.ok && contentType.includes('application/json')) {
+                const json = await res.json();
+                if (json?.tursoUrl) {
+                    useTursoSessionStore.getState().setTursoUrl(String(json.tursoUrl));
+                }
+                if (json?.tursoReadToken) {
+                    useTursoSessionStore.getState().setTursoReadToken(String(json.tursoReadToken));
+                }
+                if (json?.success && Array.isArray(json.items)) {
+                    return this.toKisiKisiQuestionStubs(
+                        extractSafeKisiKisiItems(json.items)
+                    );
+                }
+            }
+        } catch {
+            /* fall through to RPC fallback */
+        }
+
+        // 3. Fallback: Security-definer Supabase RPC returning strictly non-sensitive Kisi-Kisi fields
+        try {
+            const { data: rpcData, error: rpcError } = await supabase.rpc(
+                'get_exam_kisi_kisi',
+                { p_exam_code: cleanCode }
+            );
+            if (!rpcError && rpcData && (rpcData as any).success) {
+                const items = Array.isArray((rpcData as any).items)
+                    ? (rpcData as any).items
+                    : [];
+                return this.toKisiKisiQuestionStubs(extractSafeKisiKisiItems(items));
+            }
+        } catch {
+            /* fall through to authenticated fallback */
+        }
+
+        // 4. Fallback for signed-in exam owners / drafts when server role key & RPC are unavailable
+        try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            if (sessionData?.session?.user) {
+                const { data: directRow, error: directErr } = await supabase
+                    .from('exams')
+                    .select('questions, status')
+                    .eq('code', cleanCode)
+                    .maybeSingle();
+                if (!directErr && Array.isArray(directRow?.questions)) {
+                    if (directRow.status !== 'DRAFT' || isPreview) {
+                        return this.toKisiKisiQuestionStubs(
+                            extractSafeKisiKisiItems(directRow.questions)
+                        );
+                    }
+                }
+            }
+        } catch {
+            /* ignore */
+        }
+
+        return [];
+    }
+
     async checkLiveExamStatusForStudent(code: string): Promise<{ status?: string; config?: ExamConfig } | null> {
         const cleanCode = (code || '').trim().toUpperCase();
         if (!cleanCode) return null;
 
-        // 1. Primary: Direct Read-Only Turso poll (0 Vercel requests, 0 Supabase egress)
-        if (await ensureTursoClientReady(cleanCode)) {
+        // 1. Primary: Direct Read-Only Turso `turso_exam_kisi_kisi` poll (unlocked metadata only, zero decryption, zero Supabase egress)
+        if (await hydrateTursoClientConnectionConfig()) {
             try {
-                const tursoMeta = await fetchTursoExamMeta(cleanCode);
-                if (tursoMeta) {
-                    if (tursoMeta.status === 'closed') {
+                const pubMeta = await fetchTursoPublicExamMeta(cleanCode);
+                if (pubMeta) {
+                    if (pubMeta.status === 'closed') {
                         return {
                             status: 'closed',
-                            config: { isFinished: true } as ExamConfig,
+                            config: { ...pubMeta.config, isFinished: true } as ExamConfig,
                         };
                     }
+                    return {
+                        status: pubMeta.status,
+                        config: pubMeta.config,
+                    };
+                }
 
-                    const localCacheKey = `edge_bundle_${cleanCode}`;
-                    const localCached = await offlineService.getLocalProgress(localCacheKey) as {
-                        version?: number;
-                        config?: ExamConfig;
-                        questions?: Question[];
-                    } | null;
-
-                    if (localCached && localCached.version === tursoMeta.version && localCached.config) {
-                        return {
-                            status: tursoMeta.status,
-                            config: localCached.config,
-                        };
-                    }
-
-                    const decrypted = await fetchAndDecryptTursoExamBundle(cleanCode, { isPreview: false });
-                    if (decrypted?.isClosed) {
-                        return { status: 'closed', config: { isFinished: true } as ExamConfig };
-                    }
-                    if (decrypted?.bundle) {
-                        await offlineService.saveLocalProgress(localCacheKey, {
-                            version: decrypted.bundle.version,
-                            config: decrypted.bundle.config,
-                            questions: decrypted.bundle.questions,
-                            savedAt: Date.now(),
-                        });
-                        return {
-                            status: decrypted.bundle.status,
-                            config: decrypted.bundle.config,
-                        };
-                    }
+                // Legacy fallback: check closed state on turso_exams metadata column without downloading/decrypting payload
+                const legacyMeta = await fetchTursoExamMeta(cleanCode);
+                if (legacyMeta?.status === 'closed') {
+                    return { status: 'closed', config: { isFinished: true } as ExamConfig };
                 }
             } catch {
                 /* fall through to Vercel Edge */
@@ -1054,48 +1211,24 @@ export class ExamService {
             }
         }
 
-        // 1. FAST PATH: Check Schedule / Pre-login (Turso first, then Vercel Edge meta)
+        // 1. FAST PATH: Check Schedule / Pre-login (unlocked `turso_exam_kisi_kisi` first, never downloads/decrypts questions)
         if (studentId === 'check_schedule') {
-            if (!isPreview && (await ensureTursoClientReady(cleanCode))) {
+            if (await hydrateTursoClientConnectionConfig()) {
                 try {
-                    const tursoMeta = await fetchTursoExamMeta(cleanCode);
-                    if (tursoMeta) {
-                        if (tursoMeta.status === 'closed') {
-                            return {
-                                code: cleanCode,
-                                config: { isFinished: true } as ExamConfig,
-                                questions: [],
-                                status: 'closed' as any,
-                                version: tursoMeta.version,
-                            };
-                        }
-                        const decrypted = await fetchAndDecryptTursoExamBundle(cleanCode, { isPreview: false });
-                        if (decrypted?.errorCode === 'EXAM_IS_DRAFT') {
-                            throw new Error("EXAM_IS_DRAFT");
-                        }
-                        if (decrypted?.bundle) {
-                            await offlineService.saveLocalProgress(`edge_bundle_${cleanCode}`, {
-                                version: decrypted.bundle.version,
-                                config: decrypted.bundle.config,
-                                questions: decrypted.bundle.questions,
-                                savedAt: Date.now(),
-                            });
-                            return {
-                                code: decrypted.bundle.code,
-                                authorId: decrypted.bundle.authorId,
-                                authorName: decrypted.bundle.authorName || 'Pengajar',
-                                authorSchool: decrypted.bundle.authorSchool,
-                                config: decrypted.bundle.config,
-                                questions: [],
-                                status: decrypted.bundle.status as 'DRAFT' | 'PUBLISHED',
-                                version: decrypted.bundle.version,
-                            };
-                        }
+                    const pubMeta = await fetchTursoPublicExamMeta(cleanCode);
+                    if (pubMeta) {
+                        return {
+                            code: pubMeta.code,
+                            authorName: (pubMeta.config as any)?.authorName || 'Pengajar',
+                            config: pubMeta.config,
+                            questions: [],
+                            questionsDeferred: true,
+                            status: pubMeta.status as any,
+                            version: pubMeta.version,
+                        };
                     }
-                } catch (tursoErr: any) {
-                    if (tursoErr?.message === 'EXAM_IS_DRAFT') {
-                        throw tursoErr;
-                    }
+                } catch {
+                    /* fall through to Edge meta */
                 }
             }
 
@@ -1114,6 +1247,7 @@ export class ExamService {
                     authorSchool: edgeMeta.data.authorSchool,
                     config: edgeMeta.data.config,
                     questions: [],
+                    questionsDeferred: true,
                     status: edgeMeta.data.status as 'DRAFT' | 'PUBLISHED',
                     version: edgeMeta.data.version
                 };
@@ -1145,6 +1279,7 @@ export class ExamService {
                         authorSchool: local.authorSchool,
                         config: local.config,
                         questions: [],
+                        questionsDeferred: true,
                         status: local.status,
                         version: local.config?.version || 1
                     };
@@ -1160,6 +1295,7 @@ export class ExamService {
                 authorSchool: scheduleData.school,
                 config: this.sanitizeConfigForStudent(scheduleData.config, scheduleData.status),
                 questions: [],
+                questionsDeferred: true,
                 status: scheduleData.status,
                 version: scheduleData.config?.version || 1
             };
@@ -1177,60 +1313,32 @@ export class ExamService {
         } | null = null;
         let preloadedTursoQuestions: Question[] | null = null;
 
-        if (!isPreview && (await ensureTursoClientReady(cleanCode))) {
+        if (!isPreview && (await hydrateTursoClientConnectionConfig())) {
             try {
-                const tursoMeta = await fetchTursoExamMeta(cleanCode);
-                if (tursoMeta && tursoMeta.status !== 'closed') {
+                const pubMeta = await fetchTursoPublicExamMeta(cleanCode);
+                if (pubMeta && pubMeta.status !== 'closed') {
+                    metaData = {
+                        code: pubMeta.code,
+                        authorName: (pubMeta.config as any)?.authorName || 'Pengajar',
+                        config: pubMeta.config,
+                        status: pubMeta.status as 'DRAFT' | 'PUBLISHED',
+                        version: pubMeta.version,
+                    };
                     const localCached = await offlineService.getLocalProgress(`edge_bundle_${cleanCode}`) as {
                         version?: number;
-                        config?: ExamConfig;
                         questions?: Question[];
                     } | null;
-
                     if (
                         localCached &&
-                        localCached.version === tursoMeta.version &&
-                        localCached.config &&
+                        localCached.version === pubMeta.version &&
                         Array.isArray(localCached.questions) &&
                         localCached.questions.length > 0
                     ) {
-                        metaData = {
-                            code: cleanCode,
-                            authorName: (localCached.config as any)?.authorName || 'Pengajar',
-                            config: localCached.config,
-                            status: tursoMeta.status as 'DRAFT' | 'PUBLISHED',
-                            version: tursoMeta.version,
-                        };
                         preloadedTursoQuestions = localCached.questions;
-                    } else {
-                        const decrypted = await fetchAndDecryptTursoExamBundle(cleanCode, { isPreview: false });
-                        if (decrypted?.errorCode === 'EXAM_IS_DRAFT') {
-                            throw new Error("EXAM_IS_DRAFT");
-                        }
-                        if (decrypted?.bundle) {
-                            metaData = {
-                                code: decrypted.bundle.code,
-                                authorId: decrypted.bundle.authorId,
-                                authorName: decrypted.bundle.authorName || 'Pengajar',
-                                authorSchool: decrypted.bundle.authorSchool,
-                                config: decrypted.bundle.config,
-                                status: decrypted.bundle.status as 'DRAFT' | 'PUBLISHED',
-                                version: decrypted.bundle.version,
-                            };
-                            preloadedTursoQuestions = decrypted.bundle.questions;
-                            await offlineService.saveLocalProgress(`edge_bundle_${cleanCode}`, {
-                                version: decrypted.bundle.version,
-                                config: decrypted.bundle.config,
-                                questions: decrypted.bundle.questions,
-                                savedAt: Date.now(),
-                            });
-                        }
                     }
                 }
-            } catch (tursoErr: any) {
-                if (tursoErr?.message === 'EXAM_IS_DRAFT') {
-                    throw tursoErr;
-                }
+            } catch {
+                /* fall through to Edge meta */
             }
         }
 
@@ -1338,6 +1446,9 @@ export class ExamService {
             if (!isPreview && (await ensureTursoClientReady(cleanCode))) {
                 try {
                     const decrypted = await fetchAndDecryptTursoExamBundle(cleanCode, { isPreview: false });
+                    if (decrypted?.errorCode === 'EXAM_NOT_STARTED_YET') {
+                        throw new Error('EXAM_NOT_STARTED_YET');
+                    }
                     if (decrypted?.bundle && Array.isArray(decrypted.bundle.questions) && decrypted.bundle.questions.length > 0) {
                         loadedQuestions = decrypted.bundle.questions;
                         if (decrypted.bundle.config) {
@@ -1350,29 +1461,54 @@ export class ExamService {
                             savedAt: Date.now()
                         });
                     }
-                } catch { /* fall through to Vercel Edge */ }
+                } catch (tursoErr: any) {
+                    if (tursoErr?.message === 'EXAM_NOT_STARTED_YET') {
+                        throw tursoErr;
+                    }
+                }
             }
 
             if (loadedQuestions.length === 0) {
                 try {
-                    const response = await fetch(`/api/exam-content/${cleanCode}/test?v=${examVersion}&preview=${isPreview}`);
-                const contentType = response.headers.get('content-type') || '';
-                if (response.ok && contentType.includes('application/json')) {
-                    const json = await response.json();
-                    if (json.success && Array.isArray(json.questions)) {
-                        loadedQuestions = json.questions;
-                        if (json.config) {
-                            resolvedConfig = json.config as ExamConfig;
+                    const testHeaders: Record<string, string> = {};
+                    if (isPreview) {
+                        try {
+                            const { data: sessionData } = await supabase.auth.getSession();
+                            const bearer = sessionData?.session?.access_token;
+                            if (bearer) {
+                                testHeaders['Authorization'] = `Bearer ${bearer}`;
+                            }
+                        } catch {
+                            /* ignore */
                         }
-                        await offlineService.saveLocalProgress(localCacheKey, {
-                            version: examVersion,
-                            config: resolvedConfig,
-                            questions: loadedQuestions,
-                            savedAt: Date.now()
-                        });
                     }
+                    const response = await fetch(
+                        `/api/exam-content/${cleanCode}/test?v=${examVersion}&preview=${isPreview}`,
+                        Object.keys(testHeaders).length > 0 ? { headers: testHeaders } : undefined
+                    );
+                    const contentType = response.headers.get('content-type') || '';
+                    if (contentType.includes('application/json')) {
+                        const json = await response.json();
+                        if (response.status === 403 && json?.error === 'EXAM_NOT_STARTED_YET') {
+                            throw new Error('EXAM_NOT_STARTED_YET');
+                        }
+                        if (response.ok && json.success && Array.isArray(json.questions)) {
+                            loadedQuestions = json.questions;
+                            if (json.config) {
+                                resolvedConfig = json.config as ExamConfig;
+                            }
+                            await offlineService.saveLocalProgress(localCacheKey, {
+                                version: examVersion,
+                                config: resolvedConfig,
+                                questions: loadedQuestions,
+                                savedAt: Date.now()
+                            });
+                        }
                     }
-                } catch (edgeErr) {
+                } catch (edgeErr: any) {
+                    if (edgeErr?.message === 'EXAM_NOT_STARTED_YET') {
+                        throw edgeErr;
+                    }
                     console.warn("Edge CDN fetch error, checking fallback caches:", edgeErr);
                 }
             }
@@ -1390,6 +1526,12 @@ export class ExamService {
                         if (directExam.status === 'DRAFT' && !isPreview) {
                             throw new Error("EXAM_IS_DRAFT");
                         }
+                        if (!isPreview) {
+                            const gate = evaluateExamContentScheduleGate(resolvedConfig, directExam.status);
+                            if (!gate.allowed) {
+                                throw new Error(gate.reason || "EXAM_NOT_STARTED_YET");
+                            }
+                        }
                         const rawQs = directExam.questions as Question[];
                         loadedQuestions = isPreview
                             ? rawQs
@@ -1405,7 +1547,10 @@ export class ExamService {
                         }
                     }
                 } catch (directFallbackErr: any) {
-                    if (directFallbackErr?.message === 'EXAM_IS_DRAFT') {
+                    if (
+                        directFallbackErr?.message === 'EXAM_IS_DRAFT' ||
+                        directFallbackErr?.message === 'EXAM_NOT_STARTED_YET'
+                    ) {
                         throw directFallbackErr;
                     }
                     console.warn("Supabase direct fallback error, checking local caches:", directFallbackErr);
@@ -1700,6 +1845,14 @@ export class ExamService {
 
     async getExamConfig(code: string): Promise<ExamConfig | null> {
         const cleanCode = (code || '').trim().toUpperCase();
+        if (await hydrateTursoClientConnectionConfig()) {
+            const pubMeta = await fetchTursoPublicExamMeta(cleanCode);
+            if (pubMeta) {
+                return pubMeta.status === 'closed'
+                    ? { ...pubMeta.config, isFinished: true }
+                    : pubMeta.config;
+            }
+        }
         const edgeMeta = await this.fetchEdgeMeta(cleanCode, false);
         if (edgeMeta.ok && edgeMeta.data?.config) {
             return edgeMeta.data.config;
@@ -1716,36 +1869,20 @@ export class ExamService {
             return { config: offlineExam?.config || null, isNetworkError: true };
         }
         try {
-            // 1. Primary: Turso Read-Only encrypted bundle (0 Vercel polling cost, 0 Supabase egress)
-            if (await ensureTursoClientReady(cleanCode)) {
-                const tursoMeta = await fetchTursoExamMeta(cleanCode);
-                if (tursoMeta) {
-                    if (tursoMeta.status === 'closed') {
-                        return { config: { isFinished: true } as ExamConfig, isNetworkError: false };
-                    }
-                    const localCached = await offlineService.getLocalProgress(`edge_bundle_${cleanCode}`) as {
-                        version?: number;
-                        config?: ExamConfig;
-                    } | null;
-                    if (localCached && localCached.version === tursoMeta.version && localCached.config) {
-                        return { config: localCached.config, isNetworkError: false };
-                    }
-                    const decrypted = await fetchAndDecryptTursoExamBundle(cleanCode, { isPreview: false });
-                    if (decrypted?.isClosed) {
-                        return { config: { isFinished: true } as ExamConfig, isNetworkError: false };
-                    }
-                    if (decrypted?.errorCode === 'EXAM_IS_DRAFT') {
-                        return { config: null, isNetworkError: false };
-                    }
-                    if (decrypted?.bundle?.config) {
-                        await offlineService.saveLocalProgress(`edge_bundle_${cleanCode}`, {
-                            version: decrypted.bundle.version,
-                            config: decrypted.bundle.config,
-                            questions: decrypted.bundle.questions,
-                            savedAt: Date.now(),
-                        });
-                        return { config: decrypted.bundle.config, isNetworkError: false };
-                    }
+            // 1. Primary: Read-Only `turso_exam_kisi_kisi` metadata (zero /key request, zero decryption, zero questions)
+            if (await hydrateTursoClientConnectionConfig()) {
+                const pubMeta = await fetchTursoPublicExamMeta(cleanCode);
+                if (pubMeta) {
+                    const resolvedConfig: ExamConfig =
+                        pubMeta.status === 'closed'
+                            ? { ...pubMeta.config, isFinished: true }
+                            : pubMeta.config;
+                    return { config: resolvedConfig, isNetworkError: false };
+                }
+
+                const legacyMeta = await fetchTursoExamMeta(cleanCode);
+                if (legacyMeta?.status === 'closed') {
+                    return { config: { isFinished: true } as ExamConfig, isNetworkError: false };
                 }
             }
 
@@ -1945,10 +2082,17 @@ export class ExamService {
                     }),
                 ]);
 
-                await Promise.allSettled([
+                const warmGets: Array<Promise<Response>> = [
                     fetch(`/api/exam-content/${cleanCode}/meta?preview=false`, { method: 'GET' }),
-                    fetch(`/api/exam-content/${cleanCode}/test?v=${version}&preview=false`, { method: 'GET' }),
-                ]);
+                    fetch(`/api/exam-content/${cleanCode}/kisi-kisi?preview=false`, { method: 'GET' }),
+                ];
+                const examConfigForGate = typeof examOrCode === 'string' ? undefined : examOrCode?.config;
+                if (!examConfigForGate || evaluateExamContentScheduleGate(examConfigForGate, status).allowed) {
+                    warmGets.push(
+                        fetch(`/api/exam-content/${cleanCode}/test?v=${version}&preview=false`, { method: 'GET' })
+                    );
+                }
+                await Promise.allSettled(warmGets);
             })();
 
             await Promise.race([
@@ -2536,7 +2680,10 @@ export class ExamService {
                 const version = (metaRow.config as any)?.version || 1;
                 let fetchedQuestions: Question[] = [];
                 try {
-                    const edgeRes = await fetch(`/api/exam-content/${cleanCode}/test?v=${version}&preview=${metaRow.status === 'DRAFT'}`);
+                    const edgeRes = await fetch(
+                        `/api/exam-content/${cleanCode}/test?v=${version}&preview=${metaRow.status === 'DRAFT'}`,
+                        { headers: { 'X-Proctor-Token': token } }
+                    );
                     const ct = edgeRes.headers.get('content-type') || '';
                     if (edgeRes.ok && ct.includes('application/json')) {
                         const json = await edgeRes.json();

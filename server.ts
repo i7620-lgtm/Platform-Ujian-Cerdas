@@ -4,6 +4,7 @@ import cors from "cors";
 import {
   getTursoServerDiagnostics,
   handleExamKeyRequest,
+  handleExamKisiKisiRequest,
   handleExamMetaRequest,
   handleExamTestRequest,
   handleExamSolutionsRequest,
@@ -84,6 +85,18 @@ async function startServer() {
     }
   });
 
+  app.get("/api/exam-content/:code/kisi-kisi", async (req, res) => {
+    try {
+      const code = (req.params.code || "").trim().toUpperCase();
+      const isPreview = req.query.preview === "true" || req.query.isPreview === "true";
+      const fresh = req.query.fresh === "1" || req.query.fresh === "true";
+      const result = await handleExamKisiKisiRequest({ code, isPreview, fresh });
+      return sendExamContentResponse(res, result);
+    } catch (error: any) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
   app.post(["/api/exam-content/:code/register-school", "/api/exam-content/register-school"], async (req, res) => {
     try {
       const code = (((req.params as any).code || req.query.code || req.body?.code) as string || "").trim().toUpperCase();
@@ -106,12 +119,16 @@ async function startServer() {
       const versionNum = Number.isFinite(parsedVersion) ? parsedVersion : undefined;
       const isPreview = req.query.preview === "true" || req.query.isPreview === "true";
       const ifNoneMatch = typeof req.headers["if-none-match"] === "string" ? req.headers["if-none-match"] : undefined;
+      const bearerToken = extractBearerToken(req.headers);
+      const proctorToken = (req.headers["x-proctor-token"] as string) || (req.query.token as string) || "";
 
       const result = await handleExamTestRequest({
         code,
         versionNum,
         isPreview,
         ifNoneMatch,
+        bearerToken,
+        proctorToken,
       });
       return sendExamContentResponse(res, result);
     } catch (error: any) {
@@ -162,7 +179,9 @@ async function startServer() {
     try {
       const code = (req.params.code || "").trim().toUpperCase();
       const isPreview = req.query.preview === "true" || req.query.isPreview === "true";
-      const result = await handleExamKeyRequest({ code, isPreview });
+      const bearerToken = extractBearerToken(req.headers);
+      const proctorToken = (req.headers["x-proctor-token"] as string) || (req.query.token as string) || "";
+      const result = await handleExamKeyRequest({ code, isPreview, bearerToken, proctorToken });
       return sendExamContentResponse(res, result);
     } catch (error: any) {
       res.status(500).json({ success: false, error: error.message });

@@ -34,6 +34,23 @@ interface CachedSolutionsBundle {
   timestamp: number;
 }
 
+interface KisiKisiItem {
+  id: string;
+  questionType: string;
+  level: string;
+  category: string;
+  kisiKisi: string;
+}
+
+interface CachedKisiKisiBundle {
+  code: string;
+  status: string;
+  version: number;
+  subject: string;
+  items: KisiKisiItem[];
+  timestamp: number;
+}
+
 interface SolutionOwnershipProof {
   deviceId?: string;
   resultId?: string | number;
@@ -63,13 +80,16 @@ const ENVELOPE_PREFIX = 'v1';
 const memoryMetaCache = new Map<string, CachedMetaBundle>();
 const memoryBundleCache = new Map<string, CachedQuestionBundle>();
 const memorySolutionsCache = new Map<string, CachedSolutionsBundle>();
+const memoryKisiKisiCache = new Map<string, CachedKisiKisiBundle>();
 
 const META_CACHE_TTL_MS = 10 * 1000;
 const BUNDLE_CACHE_TTL_MS = 10 * 60 * 1000;
 const SOLUTIONS_CACHE_TTL_MS = 60 * 1000;
+const KISI_KISI_CACHE_TTL_MS = 60 * 1000;
 const MAX_META_CACHE_SIZE = 200;
 const MAX_BUNDLE_CACHE_SIZE = 150;
 const MAX_SOLUTIONS_CACHE_SIZE = 100;
+const MAX_KISI_KISI_CACHE_SIZE = 200;
 
 let schemaInitPromise: Promise<void> | null = null;
 let schoolTableInitPromise: Promise<void> | null = null;
@@ -164,6 +184,9 @@ function invalidateExamCache(rawCode: string) {
   for (const k of Array.from(memoryBundleCache.keys())) {
     if (k.startsWith(prefix)) memoryBundleCache.delete(k);
   }
+  for (const k of Array.from(memoryKisiKisiCache.keys())) {
+    if (k.startsWith(prefix)) memoryKisiKisiCache.delete(k);
+  }
 }
 
 function sanitizeConfigForStudent(config: any, status?: string): Record<string, any> {
@@ -223,6 +246,222 @@ function stripAnswersFromQuestion<T extends Record<string, any>>(q: T): T {
   return sanitizedQ as T;
 }
 
+const INFO_QUESTION_TYPES = new Set(['INFO', 'KETERANGAN', 'INFORMASI']);
+
+function extractSafeKisiKisiItems(questions: any[]): KisiKisiItem[] {
+  if (!Array.isArray(questions)) return [];
+  const items: KisiKisiItem[] = [];
+  for (let idx = 0; idx < questions.length; idx++) {
+    const q = questions[idx];
+    if (!q || typeof q !== 'object') continue;
+    const rawType = String(q.questionType || q.type || 'MULTIPLE_CHOICE').trim();
+    if (INFO_QUESTION_TYPES.has(rawType.toUpperCase())) continue;
+    items.push({
+      id: String(q.id || `kisi_${idx + 1}`),
+      questionType: rawType || 'MULTIPLE_CHOICE',
+      level: String(q.level || ''),
+      category: String(q.category || ''),
+      kisiKisi: String(q.kisiKisi || ''),
+    });
+  }
+  return items;
+}
+
+async function getExamKisiKisiBundle(
+  rawCode: string,
+  isPreview = false,
+  options?: { fresh?: boolean }
+) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) {
+    return { success: false as const, status: 400, error: 'EXAM_CODE_REQUIRED' };
+  }
+
+  const forceFresh = Boolean(options?.fresh);
+  const cacheKey = `${code}:${isPreview ? 'preview' : 'std'}`;
+
+  if (!forceFresh) {
+    const cached = memoryKisiKisiCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < KISI_KISI_CACHE_TTL_MS) {
+      return {
+        success: true as const,
+        code: cached.code,
+        status: cached.status,
+        version: cached.version,
+        subject: cached.subject,
+        items: cached.items,
+        source: 'memory_edge_kisi',
+      };
+    }
+
+    if (!isPreview) {
+      const warmedBundle = memoryBundleCache.get(`${code}:latest:std`);
+      if (warmedBundle && Date.now() - warmedBundle.timestamp < BUNDLE_CACHE_TTL_MS) {
+        const items = extractSafeKisiKisiItems(warmedBundle.questions);
+        return {
+          success: true as const,
+          code: warmedBundle.code,
+          status: warmedBundle.status,
+          version: warmedBundle.version,
+          subject: String(warmedBundle.config?.subject || ''),
+          items,
+          source: 'memory_edge_bundle',
+        };
+      }
+    }
+  }
+
+  if (!isPreview) {
+    const tursoPublicRow = await fetchTursoPublicKisiKisiRow(code).catch(() => null);
+    if (tursoPublicRow) {
+      const items = extractSafeKisiKisiItems(tursoPublicRow.items);
+      const entry: CachedKisiKisiBundle = {
+        code: tursoPublicRow.code,
+        status: tursoPublicRow.status,
+        version: tursoPublicRow.version,
+        subject: tursoPublicRow.subject,
+        items,
+        timestamp: Date.now(),
+      };
+      setBoundedCache(memoryKisiKisiCache, cacheKey, entry, MAX_KISI_KISI_CACHE_SIZE, KISI_KISI_CACHE_TTL_MS);
+      return {
+        success: true as const,
+        code: entry.code,
+        status: entry.status,
+        version: entry.version,
+        subject: entry.subject,
+        items: entry.items,
+        source: 'turso_public_kisi_kisi',
+      };
+    }
+
+    const tursoBundle = await fetchDecryptedExamBundleFromTursoServer(code).catch(() => null);
+    if (tursoBundle) {
+      const items = extractSafeKisiKisiItems(tursoBundle.questions);
+      const entry: CachedKisiKisiBundle = {
+        code: tursoBundle.code,
+        status: tursoBundle.status,
+        version: tursoBundle.version,
+        subject: String(tursoBundle.config?.subject || ''),
+        items,
+        timestamp: Date.now(),
+      };
+      setBoundedCache(memoryKisiKisiCache, cacheKey, entry, MAX_KISI_KISI_CACHE_SIZE, KISI_KISI_CACHE_TTL_MS);
+      return {
+        success: true as const,
+        code: entry.code,
+        status: entry.status,
+        version: entry.version,
+        subject: entry.subject,
+        items: entry.items,
+        source: 'turso_encrypted_server',
+      };
+    }
+  }
+
+  const { primaryDb, fallbackDb, isServiceRole } = getServerSupabase();
+  let { data, error } = await primaryDb
+    .from('exams')
+    .select('code, status, config, questions')
+    .eq('code', code)
+    .maybeSingle();
+
+  if ((error || !data) && isServiceRole) {
+    const retryRes = await fallbackDb
+      .from('exams')
+      .select('code, status, config, questions')
+      .eq('code', code)
+      .maybeSingle();
+    if (!retryRes.error && retryRes.data) {
+      data = retryRes.data;
+      error = null;
+    }
+  }
+
+  if (data) {
+    if (data.status === 'DRAFT' && !isPreview) {
+      return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
+    }
+    const cfg = (data.config && typeof data.config === 'object' ? data.config : {}) as Record<string, any>;
+    const items = extractSafeKisiKisiItems(Array.isArray(data.questions) ? data.questions : []);
+    const version = typeof cfg.version === 'number' ? cfg.version : 1;
+    const entry: CachedKisiKisiBundle = {
+      code: data.code,
+      status: data.status,
+      version,
+      subject: String(cfg.subject || ''),
+      items,
+      timestamp: Date.now(),
+    };
+    setBoundedCache(memoryKisiKisiCache, cacheKey, entry, MAX_KISI_KISI_CACHE_SIZE, KISI_KISI_CACHE_TTL_MS);
+    return {
+      success: true as const,
+      code: entry.code,
+      status: entry.status,
+      version: entry.version,
+      subject: entry.subject,
+      items: entry.items,
+      source: 'origin_database',
+    };
+  }
+
+  // Fallback when running without SUPABASE_SERVICE_ROLE_KEY (anon SELECT on `questions` is revoked)
+  const { data: rpcData, error: rpcError } = await fallbackDb.rpc('get_exam_kisi_kisi', {
+    p_exam_code: code,
+  });
+  if (!rpcError && rpcData && (rpcData as any).success) {
+    const rpcPayload = rpcData as Record<string, any>;
+    const items = extractSafeKisiKisiItems(Array.isArray(rpcPayload.items) ? rpcPayload.items : []);
+    const entry: CachedKisiKisiBundle = {
+      code,
+      status: String(rpcPayload.status || 'PUBLISHED'),
+      version: typeof rpcPayload.version === 'number' ? rpcPayload.version : 1,
+      subject: String(rpcPayload.subject || ''),
+      items,
+      timestamp: Date.now(),
+    };
+    setBoundedCache(memoryKisiKisiCache, cacheKey, entry, MAX_KISI_KISI_CACHE_SIZE, KISI_KISI_CACHE_TTL_MS);
+    return {
+      success: true as const,
+      code: entry.code,
+      status: entry.status,
+      version: entry.version,
+      subject: entry.subject,
+      items: entry.items,
+      source: 'supabase_rpc',
+    };
+  }
+
+  const rpcErrCode = String((rpcData as any)?.error || '');
+  if (rpcErrCode === 'EXAM_IS_DRAFT' && !isPreview) {
+    return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
+  }
+  if (rpcErrCode === 'EXAM_NOT_FOUND') {
+    return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
+  }
+
+  if (error && String(error.message || '').toLowerCase().includes('permission denied')) {
+    const { data: safeRow } = await fallbackDb
+      .from('exams')
+      .select('code, status')
+      .eq('code', code)
+      .maybeSingle();
+    if (!safeRow) {
+      return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
+    }
+    if (safeRow.status === 'DRAFT' && !isPreview) {
+      return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
+    }
+    return { success: false as const, status: 404, error: 'KISI_KISI_UNAVAILABLE' };
+  }
+
+  return {
+    success: false as const,
+    status: error ? 500 : 404,
+    error: error?.message || 'EXAM_NOT_FOUND',
+  };
+}
+
 async function getExamMetaBundle(
   rawCode: string,
   isPreview = false,
@@ -267,6 +506,51 @@ async function getExamMetaBundle(
           source: 'memory_edge_bundle',
         };
       }
+    }
+  }
+
+  if (!isPreview && !forceFresh) {
+    const [tursoPublicRow, tursoRegs] = await Promise.all([
+      fetchTursoPublicKisiKisiRow(code).catch(() => null),
+      fetchTursoSchoolRegistrations(code).catch(() => []),
+    ]);
+
+    if (tursoPublicRow && tursoPublicRow.status !== 'DRAFT') {
+      const mergedConfig = mergeSupplementalSchoolDataIntoConfig(
+        tursoPublicRow.config,
+        tursoRegs,
+        []
+      );
+      const sanitizedConfig = sanitizeConfigForStudent(mergedConfig, tursoPublicRow.status);
+      const version =
+        typeof sanitizedConfig.version === 'number'
+          ? sanitizedConfig.version
+          : tursoPublicRow.version || 1;
+      const authorName = String(sanitizedConfig.authorName || 'Pengajar');
+
+      const entry: CachedMetaBundle = {
+        code: tursoPublicRow.code,
+        authorName,
+        authorSchool: String(sanitizedConfig.authorSchool || ''),
+        status: tursoPublicRow.status,
+        version,
+        config: sanitizedConfig,
+        timestamp: Date.now(),
+      };
+
+      setBoundedCache(memoryMetaCache, metaCacheKey, entry, MAX_META_CACHE_SIZE, META_CACHE_TTL_MS);
+
+      return {
+        success: true as const,
+        code: entry.code,
+        authorId: entry.authorId,
+        authorName: entry.authorName,
+        authorSchool: entry.authorSchool,
+        status: entry.status,
+        version: entry.version,
+        config: entry.config,
+        source: 'turso_public_meta',
+      };
     }
   }
 
@@ -933,6 +1217,17 @@ async function ensureTursoSchema(url: string, authToken: string): Promise<void> 
           version INTEGER NOT NULL,
           updated_at INTEGER NOT NULL,
           encrypted_payload TEXT
+        )`,
+      },
+      {
+        sql: `CREATE TABLE IF NOT EXISTS turso_exam_kisi_kisi (
+          code TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          subject TEXT NOT NULL,
+          config_json TEXT NOT NULL,
+          kisi_kisi_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
         )`,
       },
     ])
@@ -1718,47 +2013,229 @@ async function syncUpdatedConfigIntoTursoExamBundle(
   nextVersion: number
 ): Promise<boolean> {
   const cfg = getServerTursoConfig();
-  if (!cfg.isSyncConfigured) return false;
+  if (!cfg.url || !cfg.authToken) return false;
   const code = String(examCode || '').trim().toUpperCase();
   if (!code) return false;
 
   try {
-    const res = await executeTursoPipeline(cfg.url, cfg.authToken, [
+    await ensureTursoSchema(cfg.url, cfg.authToken);
+
+    if (cfg.examSecret) {
+      const res = await executeTursoPipeline(cfg.url, cfg.authToken, [
+        {
+          sql: 'SELECT status, encrypted_payload FROM turso_exams WHERE code = ? LIMIT 1',
+          args: [code],
+        },
+      ]);
+      const row = res?.[0]?.response?.result?.rows?.[0];
+      if (row) {
+        const status = String(decodeTursoCellValue(row[0]) || 'PUBLISHED');
+        const encryptedPayload = decodeTursoCellValue(row[1]);
+        if (status !== 'PUBLISHED' || typeof encryptedPayload !== 'string' || !encryptedPayload) return false;
+
+        const examKey = deriveTursoExamKeyBase64Url(cfg.examSecret, code);
+        const decrypted = decryptTursoBundlePayloadServer<Record<string, any>>(examKey, encryptedPayload);
+        if (!decrypted || typeof decrypted !== 'object') return false;
+
+        const nextConfig = sanitizeConfigForTurso(updatedConfig, status);
+        nextConfig.version = nextVersion;
+        const subject = String(nextConfig.subject || decrypted.config?.subject || '');
+        const safeKisi = extractSafeKisiKisiItems(
+          Array.isArray(decrypted.questions) ? decrypted.questions : []
+        );
+        const now = Date.now();
+
+        const nextEncrypted = encryptTursoBundlePayload(cfg.examSecret, code, {
+          ...decrypted,
+          version: nextVersion,
+          config: nextConfig,
+        });
+
+        await executeTursoPipeline(cfg.url, cfg.authToken, [
+          {
+            sql: 'UPDATE turso_exams SET version = ?, updated_at = ?, encrypted_payload = ? WHERE code = ?',
+            args: [nextVersion, now, nextEncrypted, code],
+          },
+          {
+            sql: `INSERT INTO turso_exam_kisi_kisi (code, status, version, subject, config_json, kisi_kisi_json, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(code) DO UPDATE SET
+                    status = excluded.status,
+                    version = excluded.version,
+                    subject = excluded.subject,
+                    config_json = excluded.config_json,
+                    kisi_kisi_json = excluded.kisi_kisi_json,
+                    updated_at = excluded.updated_at`,
+            args: [
+              code,
+              status,
+              nextVersion,
+              subject,
+              JSON.stringify(nextConfig),
+              JSON.stringify(safeKisi),
+              now,
+            ],
+          },
+        ]);
+        return true;
+      }
+    }
+
+    const kisiRes = await executeTursoPipeline(cfg.url, cfg.authToken, [
       {
-        sql: 'SELECT status, encrypted_payload FROM turso_exams WHERE code = ? LIMIT 1',
+        sql: 'SELECT status FROM turso_exam_kisi_kisi WHERE code = ? LIMIT 1',
         args: [code],
       },
     ]);
-    const row = res?.[0]?.response?.result?.rows?.[0];
-    if (!row) return false;
+    const kisiRow = kisiRes?.[0]?.response?.result?.rows?.[0];
+    if (!kisiRow) return false;
 
-    const status = String(decodeTursoCellValue(row[0]) || 'PUBLISHED');
-    const encryptedPayload = decodeTursoCellValue(row[1]);
-    if (status !== 'PUBLISHED' || typeof encryptedPayload !== 'string' || !encryptedPayload) return false;
+    const kisiStatus = String(decodeTursoCellValue(kisiRow[0]) || 'PUBLISHED');
+    if (kisiStatus !== 'PUBLISHED') return false;
 
-    const examKey = deriveTursoExamKeyBase64Url(cfg.examSecret, code);
-    const decrypted = decryptTursoBundlePayloadServer<Record<string, any>>(examKey, encryptedPayload);
-    if (!decrypted || typeof decrypted !== 'object') return false;
-
-    const nextConfig = sanitizeConfigForTurso(updatedConfig, status);
+    const nextConfig = sanitizeConfigForTurso(updatedConfig, kisiStatus);
     nextConfig.version = nextVersion;
-
-    const nextEncrypted = encryptTursoBundlePayload(cfg.examSecret, code, {
-      ...decrypted,
-      version: nextVersion,
-      config: nextConfig,
-    });
+    const subject = String(nextConfig.subject || '');
 
     await executeTursoPipeline(cfg.url, cfg.authToken, [
       {
-        sql: 'UPDATE turso_exams SET version = ?, updated_at = ?, encrypted_payload = ? WHERE code = ?',
-        args: [nextVersion, Date.now(), nextEncrypted, code],
+        sql: 'UPDATE turso_exam_kisi_kisi SET version = ?, subject = ?, config_json = ?, updated_at = ? WHERE code = ?',
+        args: [nextVersion, subject, JSON.stringify(nextConfig), Date.now(), code],
       },
     ]);
     return true;
   } catch (err) {
     console.warn('syncUpdatedConfigIntoTursoExamBundle failed:', err);
     return false;
+  }
+}
+
+async function fetchTursoPublicKisiKisiRow(rawCode: string): Promise<{
+  code: string;
+  status: string;
+  version: number;
+  subject: string;
+  config: Record<string, any>;
+  items: any[];
+} | null> {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return null;
+
+  const cfg = getServerTursoConfig();
+  const url =
+    cfg.url ||
+    normalizeTursoHttpUrl(String(process.env.VITE_TURSO_DB_URL || ''));
+  const authOrReadToken =
+    cfg.authToken ||
+    String(process.env.TURSO_READ_TOKEN || process.env.VITE_TURSO_READ_TOKEN || '').trim();
+
+  if (!url || !authOrReadToken) return null;
+
+  try {
+    const res = await executeTursoPipeline(url, authOrReadToken, [
+      {
+        sql: 'SELECT code, status, version, subject, config_json, kisi_kisi_json FROM turso_exam_kisi_kisi WHERE code = ? LIMIT 1',
+        args: [code],
+      },
+    ]);
+    const row = res?.[0]?.response?.result?.rows?.[0];
+    if (!row) return null;
+
+    const status = String(decodeTursoCellValue(row[1]) || 'PUBLISHED');
+    if (status === 'DRAFT') return null;
+
+    const version = Number(decodeTursoCellValue(row[2])) || 1;
+    const subject = String(decodeTursoCellValue(row[3]) || '');
+    const rawConfigJson = decodeTursoCellValue(row[4]);
+    const rawKisiJson = decodeTursoCellValue(row[5]);
+
+    let config: Record<string, any> = {};
+    if (typeof rawConfigJson === 'string' && rawConfigJson) {
+      const parsedCfg = JSON.parse(rawConfigJson);
+      if (parsedCfg && typeof parsedCfg === 'object') {
+        config = parsedCfg;
+      }
+    }
+
+    let items: any[] = [];
+    if (typeof rawKisiJson === 'string' && rawKisiJson) {
+      const parsedItems = JSON.parse(rawKisiJson);
+      if (Array.isArray(parsedItems)) {
+        items = parsedItems;
+      }
+    }
+
+    return {
+      code: String(decodeTursoCellValue(row[0]) || code),
+      status,
+      version,
+      subject: subject || String(config.subject || ''),
+      config,
+      items,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchDecryptedExamBundleFromTursoServer(rawCode: string): Promise<{
+  code: string;
+  status: string;
+  version: number;
+  config: Record<string, any>;
+  questions: any[];
+} | null> {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return null;
+
+  const cfg = getServerTursoConfig();
+  const url =
+    cfg.url ||
+    normalizeTursoHttpUrl(String(process.env.VITE_TURSO_DB_URL || ''));
+  const authOrReadToken =
+    cfg.authToken ||
+    String(process.env.TURSO_READ_TOKEN || process.env.VITE_TURSO_READ_TOKEN || '').trim();
+  const examSecret = cfg.examSecret;
+
+  if (!url || !authOrReadToken || !examSecret) return null;
+
+  try {
+    const res = await executeTursoPipeline(url, authOrReadToken, [
+      {
+        sql: 'SELECT code, status, version, encrypted_payload FROM turso_exams WHERE code = ? LIMIT 1',
+        args: [code],
+      },
+    ]);
+    const row = res?.[0]?.response?.result?.rows?.[0];
+    if (!row) return null;
+
+    const status = String(decodeTursoCellValue(row[1]) || 'PUBLISHED');
+    if (status === 'DRAFT' || status === 'closed') {
+      return null;
+    }
+
+    const encryptedPayload = decodeTursoCellValue(row[3]);
+    if (typeof encryptedPayload !== 'string' || !encryptedPayload) {
+      return null;
+    }
+
+    const examKey = deriveTursoExamKeyBase64Url(examSecret, code);
+    const decrypted = decryptTursoBundlePayloadServer<Record<string, any>>(examKey, encryptedPayload);
+    if (!decrypted || typeof decrypted !== 'object') {
+      return null;
+    }
+
+    const rowVersion = Number(decodeTursoCellValue(row[2])) || Number(decrypted.version) || 1;
+    return {
+      code: String(decodeTursoCellValue(row[0]) || code),
+      status,
+      version: rowVersion,
+      config: decrypted.config && typeof decrypted.config === 'object' ? decrypted.config : {},
+      questions: Array.isArray(decrypted.questions) ? decrypted.questions : [],
+    };
+  } catch (err) {
+    console.warn('fetchDecryptedExamBundleFromTursoServer failed:', err);
+    return null;
   }
 }
 
@@ -2001,7 +2478,81 @@ async function handleExamMetaRequest(params: {
     headers['Vercel-CDN-Cache-Control'] = 'public, s-maxage=10';
   }
 
-  return { status: 200, headers, body: meta };
+  let tursoPublicConn: { tursoUrl?: string; tursoReadToken?: string } = {};
+  if (!isPreview) {
+    try {
+      const tursoCfg = getServerTursoConfig();
+      const rawRoToken = String(
+        process.env.VITE_TURSO_READ_TOKEN || process.env.TURSO_READ_TOKEN || ''
+      ).trim();
+      const safeRoToken = inspectTursoJwtRole(rawRoToken) === 'ro' ? rawRoToken : undefined;
+      if (tursoCfg.url && safeRoToken) {
+        tursoPublicConn = { tursoUrl: tursoCfg.url, tursoReadToken: safeRoToken };
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return { status: 200, headers, body: { ...meta, ...tursoPublicConn } };
+}
+
+async function handleExamKisiKisiRequest(params: {
+  code: string;
+  isPreview?: boolean;
+  fresh?: boolean;
+}): Promise<ExamContentHttpResult> {
+  const code = String(params.code || '').trim().toUpperCase();
+  if (!code) {
+    return {
+      status: 400,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      body: { success: false, error: 'Exam code is required' },
+    };
+  }
+
+  const isPreview = Boolean(params.isPreview);
+  const isFresh = Boolean(params.fresh);
+  const kisi = await getExamKisiKisiBundle(code, isPreview, { fresh: isFresh });
+
+  if (!kisi.success) {
+    const failed = kisi as { status?: number };
+    return {
+      status: Number(failed.status) || 500,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      body: kisi,
+    };
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+
+  if (isPreview || isFresh) {
+    headers['Cache-Control'] = 'no-store';
+  } else {
+    headers['Cache-Control'] = 'public, max-age=0, s-maxage=60, stale-while-revalidate=300';
+    headers['CDN-Cache-Control'] = 'public, s-maxage=60';
+    headers['Vercel-CDN-Cache-Control'] = 'public, s-maxage=60';
+  }
+
+  let tursoPublicConn: { tursoUrl?: string; tursoReadToken?: string } = {};
+  if (!isPreview) {
+    try {
+      const tursoCfg = getServerTursoConfig();
+      const rawRoToken = String(
+        process.env.VITE_TURSO_READ_TOKEN || process.env.TURSO_READ_TOKEN || ''
+      ).trim();
+      const safeRoToken = inspectTursoJwtRole(rawRoToken) === 'ro' ? rawRoToken : undefined;
+      if (tursoCfg.url && safeRoToken) {
+        tursoPublicConn = { tursoUrl: tursoCfg.url, tursoReadToken: safeRoToken };
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return { status: 200, headers, body: { ...kisi, ...tursoPublicConn } };
 }
 
 async function handleRegisterSchoolRequest(params: {
@@ -2159,11 +2710,161 @@ async function handleRegisterSchoolRequest(params: {
   };
 }
 
+function getGateTzOffsetHours(rawTz?: unknown): number {
+  const upper = String(rawTz || 'WIB').trim().toUpperCase();
+  if (upper === 'WIT') return 9;
+  if (upper === 'WITA') return 8;
+  return 7;
+}
+
+function normalizeGateDateStr(rawDate?: unknown): string {
+  const trimmed = String(rawDate || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('T')) {
+    const part = trimmed.split('T')[0];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(part)) return part;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getUTCFullYear();
+    const m = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getUTCDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return '';
+}
+
+function parseGateTimeParts(rawTime?: unknown): { hh: string; mm: string; minutes: number } {
+  const trimmed = String(rawTime || '00:00').trim();
+  const [hStr, mStr] = trimmed.split(':');
+  const h = Math.max(0, Math.min(23, parseInt(hStr || '0', 10) || 0));
+  const m = Math.max(0, Math.min(59, parseInt(mStr || '0', 10) || 0));
+  return { hh: String(h).padStart(2, '0'), mm: String(m).padStart(2, '0'), minutes: h * 60 + m };
+}
+
+function toGateUtcTimestampMs(dateStr: string, timeStr: unknown, tz: unknown): number | null {
+  const cleanDate = normalizeGateDateStr(dateStr);
+  if (!cleanDate) return null;
+  const { hh, mm } = parseGateTimeParts(timeStr);
+  const offsetHours = getGateTzOffsetHours(tz);
+  const offsetStr = `+${String(offsetHours).padStart(2, '0')}:00`;
+  const ms = Date.parse(`${cleanDate}T${hh}:${mm}:00${offsetStr}`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function evaluateExamContentScheduleGate(
+  config: Record<string, any> | null | undefined,
+  status?: string,
+  nowMs: number = Date.now()
+): { allowed: boolean; reason?: 'EXAM_NOT_STARTED_YET'; startsAt?: number } {
+  const cfg = config && typeof config === 'object' ? config : {};
+  if (String(cfg.examMode || '').trim().toUpperCase() === 'PR') return { allowed: true };
+  if (String(status || '').trim() === 'closed' || Boolean(cfg.isFinished)) return { allowed: true };
+
+  const tz = cfg.timezone || 'WIB';
+  const rawStartDate = normalizeGateDateStr(cfg.startDate || cfg.date);
+  const globalStartMs = rawStartDate ? toGateUtcTimestampMs(rawStartDate, cfg.startTime || '00:00', tz) : null;
+  if (globalStartMs !== null && nowMs < globalStartMs) {
+    return { allowed: false, reason: 'EXAM_NOT_STARTED_YET', startsAt: globalStartMs };
+  }
+
+  if (cfg.enableDailyWindow && Array.isArray(cfg.dailySessions) && cfg.dailySessions.length > 0) {
+    const specificStarts: number[] = [];
+    let hasAllDaysSession = false;
+    let earliestAllDaysMinutes = Infinity;
+
+    for (const session of cfg.dailySessions) {
+      if (!session || typeof session !== 'object') continue;
+      if (session.dateMode === 'SPECIFIC_DATE' && session.date) {
+        const ms = toGateUtcTimestampMs(String(session.date), session.startTime || '00:00', tz);
+        if (ms !== null) specificStarts.push(ms);
+      } else {
+        hasAllDaysSession = true;
+        const { minutes } = parseGateTimeParts(session.startTime || '00:00');
+        if (minutes < earliestAllDaysMinutes) earliestAllDaysMinutes = minutes;
+      }
+    }
+
+    if (!hasAllDaysSession && specificStarts.length > 0) {
+      const earliestSpecificStart = Math.min(...specificStarts);
+      if (nowMs < earliestSpecificStart) {
+        return { allowed: false, reason: 'EXAM_NOT_STARTED_YET', startsAt: earliestSpecificStart };
+      }
+    } else if (hasAllDaysSession && rawStartDate && earliestAllDaysMinutes < Infinity) {
+      const hh = String(Math.floor(earliestAllDaysMinutes / 60)).padStart(2, '0');
+      const mm = String(earliestAllDaysMinutes % 60).padStart(2, '0');
+      const dayOneFirstStartMs = toGateUtcTimestampMs(rawStartDate, `${hh}:${mm}`, tz);
+      if (dayOneFirstStartMs !== null && nowMs < dayOneFirstStartMs) {
+        return { allowed: false, reason: 'EXAM_NOT_STARTED_YET', startsAt: dayOneFirstStartMs };
+      }
+    }
+  }
+
+  return { allowed: true };
+}
+
+async function verifyTeacherOrProctorBypass(params: {
+  code: string;
+  bearerToken?: string;
+  proctorToken?: string;
+}): Promise<boolean> {
+  const proctorToken = String(params.proctorToken || '').trim();
+  const bearer = String(params.bearerToken || '').trim();
+  if (!proctorToken && !bearer) return false;
+
+  const { data: examRow } = await fetchAuthoritativeExamRow(params.code, bearer);
+  if (!examRow) return false;
+
+  if (proctorToken) {
+    const collaborators = Array.isArray((examRow.config as any)?.collaborators)
+      ? (examRow.config as any).collaborators
+      : [];
+    const hasCollab = collaborators.some(
+      (c: any) =>
+        c?.token === proctorToken &&
+        (c?.role === 'editor' || c?.role === 'viewer' || c?.role === 'public')
+    );
+    if (hasCollab) return true;
+  }
+
+  if (!bearer) return false;
+
+  try {
+    const { primaryDb } = getServerSupabase();
+    const { data: userData, error: userErr } = await primaryDb.auth.getUser(bearer);
+    if (userErr || !userData?.user?.id) return false;
+    const userId = userData.user.id;
+    if (examRow.author_id && examRow.author_id === userId) return true;
+
+    const { data: profile } = await primaryDb
+      .from('profiles')
+      .select('role, school')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (profile?.role === 'super_admin') return true;
+    if (
+      profile?.role === 'admin_sekolah' &&
+      profile?.school &&
+      examRow.school &&
+      String(profile.school).trim().toLowerCase() === String(examRow.school).trim().toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function handleExamTestRequest(params: {
   code: string;
   versionNum?: number;
   isPreview?: boolean;
   ifNoneMatch?: string;
+  bearerToken?: string;
+  proctorToken?: string;
 }): Promise<ExamContentHttpResult> {
   const code = String(params.code || '').trim().toUpperCase();
   if (!code) {
@@ -2174,8 +2875,14 @@ async function handleExamTestRequest(params: {
     };
   }
 
-  const isPreview = Boolean(params.isPreview);
-  const bundle = await getStudentQuestionBundle(code, params.versionNum, isPreview);
+  const hasStaffAuth = await verifyTeacherOrProctorBypass({
+    code,
+    bearerToken: params.bearerToken,
+    proctorToken: params.proctorToken,
+  });
+
+  const effectivePreview = Boolean(params.isPreview && hasStaffAuth);
+  const bundle = await getStudentQuestionBundle(code, params.versionNum, effectivePreview);
 
   if (!bundle.success) {
     const failed = bundle as { status?: number };
@@ -2186,7 +2893,22 @@ async function handleExamTestRequest(params: {
     };
   }
 
-  if (!isPreview) {
+  if (!hasStaffAuth) {
+    const gate = evaluateExamContentScheduleGate(bundle.config, bundle.status);
+    if (!gate.allowed) {
+      return {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        body: {
+          success: false,
+          error: gate.reason || 'EXAM_NOT_STARTED_YET',
+          startsAt: gate.startsAt,
+        },
+      };
+    }
+  }
+
+  if (!effectivePreview) {
     const etag = `"${code}-v${bundle.version}"`;
     const cacheHeaders: Record<string, string> = {
       ETag: etag,
@@ -2416,6 +3138,7 @@ async function handleExamTursoSyncRequest(params: {
     if (isDraft) {
       await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
         { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
+        { sql: 'DELETE FROM turso_exam_kisi_kisi WHERE code = ?', args: [code] },
       ]);
       await reconcileTursoSchoolRegistrationsWithExamConfig(code, { dailySessions: [] }).catch(() => false);
       invalidateExamCache(code);
@@ -2425,6 +3148,11 @@ async function handleExamTursoSyncRequest(params: {
         body: { success: true, tursoSynced: true, action: 'deleted_draft', version },
       };
     }
+
+    const safePublicConfig = sanitizeConfigForTurso(rawConfig, isClosed ? 'closed' : 'PUBLISHED');
+    safePublicConfig.version = version;
+    const safeKisiItems = extractSafeKisiKisiItems(resolvedQuestions);
+    const subjectStr = String(safePublicConfig.subject || '');
 
     if (isClosed) {
       await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
@@ -2437,6 +3165,25 @@ async function handleExamTursoSyncRequest(params: {
                   updated_at = excluded.updated_at,
                   encrypted_payload = NULL`,
           args: [code, version, nowMs],
+        },
+        {
+          sql: `INSERT INTO turso_exam_kisi_kisi (code, status, version, subject, config_json, kisi_kisi_json, updated_at)
+                VALUES (?, 'closed', ?, ?, ?, ?, ?)
+                ON CONFLICT(code) DO UPDATE SET
+                  status = 'closed',
+                  version = excluded.version,
+                  subject = excluded.subject,
+                  config_json = excluded.config_json,
+                  kisi_kisi_json = excluded.kisi_kisi_json,
+                  updated_at = excluded.updated_at`,
+          args: [
+            code,
+            version,
+            subjectStr,
+            JSON.stringify(safePublicConfig),
+            JSON.stringify(safeKisiItems),
+            nowMs,
+          ],
         },
       ]);
       await reconcileTursoSchoolRegistrationsWithExamConfig(code, { dailySessions: [] }).catch(() => false);
@@ -2472,6 +3219,25 @@ async function handleExamTursoSyncRequest(params: {
                 encrypted_payload = excluded.encrypted_payload`,
         args: [code, version, nowMs, encryptedPayload],
       },
+      {
+        sql: `INSERT INTO turso_exam_kisi_kisi (code, status, version, subject, config_json, kisi_kisi_json, updated_at)
+              VALUES (?, 'PUBLISHED', ?, ?, ?, ?, ?)
+              ON CONFLICT(code) DO UPDATE SET
+                status = excluded.status,
+                version = excluded.version,
+                subject = excluded.subject,
+                config_json = excluded.config_json,
+                kisi_kisi_json = excluded.kisi_kisi_json,
+                updated_at = excluded.updated_at`,
+        args: [
+          code,
+          version,
+          subjectStr,
+          JSON.stringify(safePublicConfig),
+          JSON.stringify(safeKisiItems),
+          nowMs,
+        ],
+      },
     ]);
 
     await reconcileTursoSchoolRegistrationsWithExamConfig(code, rawConfig).catch(() => false);
@@ -2486,6 +3252,7 @@ async function handleExamTursoSyncRequest(params: {
         action: 'upserted_encrypted',
         version,
         questionCount: safeBundle.questions.length,
+        kisiKisiCount: safeKisiItems.length,
       },
     };
   } catch (err: any) {
@@ -2542,6 +3309,7 @@ async function handleExamTursoDeleteRequest(params: {
     await ensureTursoSchema(tursoCfg.url, tursoCfg.authToken);
     await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
       { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
+      { sql: 'DELETE FROM turso_exam_kisi_kisi WHERE code = ?', args: [code] },
     ]);
     invalidateExamCache(code);
     return {
@@ -2562,6 +3330,8 @@ async function handleExamTursoDeleteRequest(params: {
 async function handleExamKeyRequest(params: {
   code: string;
   isPreview?: boolean;
+  bearerToken?: string;
+  proctorToken?: string;
 }): Promise<ExamContentHttpResult> {
   const code = String(params.code || '').trim().toUpperCase();
   const headers: Record<string, string> = {
@@ -2573,7 +3343,13 @@ async function handleExamKeyRequest(params: {
     return { status: 400, headers, body: { success: false, error: 'EXAM_CODE_REQUIRED' } };
   }
 
-  const meta = await getExamMetaBundle(code, Boolean(params.isPreview));
+  const hasStaffAuth = await verifyTeacherOrProctorBypass({
+    code,
+    bearerToken: params.bearerToken,
+    proctorToken: params.proctorToken,
+  });
+
+  const meta = await getExamMetaBundle(code, Boolean(params.isPreview && hasStaffAuth));
   if (!meta.success) {
     const failed = meta as { status?: number; error?: string };
     return {
@@ -2597,6 +3373,21 @@ async function handleExamKeyRequest(params: {
         isClosed: true,
       },
     };
+  }
+
+  if (!hasStaffAuth) {
+    const gate = evaluateExamContentScheduleGate(meta.config, meta.status);
+    if (!gate.allowed) {
+      return {
+        status: 403,
+        headers,
+        body: {
+          success: false,
+          error: gate.reason || 'EXAM_NOT_STARTED_YET',
+          startsAt: gate.startsAt,
+        },
+      };
+    }
   }
 
   const tursoCfg = getServerTursoConfig();
@@ -2680,8 +3471,8 @@ export default async function handler(req: any, res: any) {
   const reqPathname = reqUrl.pathname.replace(/\/+$/, '');
 
   const routeMatch =
-    reqPathname.match(/\/api\/exam-content\/([^/]+)\/(meta|test|solutions|warm|key|sync-turso|delete-turso|register-school)/) ||
-    invokePathname.match(/\/api\/exam-content\/([^/]+)\/(meta|test|solutions|warm|key|sync-turso|delete-turso|register-school)/);
+    reqPathname.match(/\/api\/exam-content\/([^/]+)\/(meta|kisi-kisi|test|solutions|warm|key|sync-turso|delete-turso|register-school)/) ||
+    invokePathname.match(/\/api\/exam-content\/([^/]+)\/(meta|kisi-kisi|test|solutions|warm|key|sync-turso|delete-turso|register-school)/);
 
   let parsedBody: any = req.body;
   if (Buffer.isBuffer(parsedBody)) {
@@ -2708,9 +3499,11 @@ export default async function handler(req: any, res: any) {
       reqUrl.searchParams.get('type') ||
       (reqPathname.endsWith('/warm') || invokePathname.endsWith('/warm')
         ? 'warm'
-        : reqPathname.endsWith('/register-school') || invokePathname.endsWith('/register-school')
-          ? 'register-school'
-          : 'test');
+        : reqPathname.endsWith('/kisi-kisi') || invokePathname.endsWith('/kisi-kisi')
+          ? 'kisi-kisi'
+          : reqPathname.endsWith('/register-school') || invokePathname.endsWith('/register-school')
+            ? 'register-school'
+            : 'test');
 
   const versionParam = req.query?.v || reqUrl.searchParams.get('v');
   const parsedVersion = versionParam ? parseInt(String(versionParam), 10) : NaN;
@@ -2739,6 +3532,11 @@ export default async function handler(req: any, res: any) {
       return sendExamContentResponse(res, result);
     }
 
+    if (action === 'kisi-kisi') {
+      const result = await handleExamKisiKisiRequest({ code, isPreview, fresh: isFresh });
+      return sendExamContentResponse(res, result);
+    }
+
     if (action === 'register-school') {
       const bearerToken = extractBearerToken(req);
       const result = await handleRegisterSchoolRequest({
@@ -2754,11 +3552,19 @@ export default async function handler(req: any, res: any) {
         req.headers && typeof req.headers['if-none-match'] === 'string'
           ? req.headers['if-none-match']
           : undefined;
+      const bearerToken = extractBearerToken(req);
+      const proctorToken =
+        (req.headers && req.headers['x-proctor-token']) ||
+        req.query?.token ||
+        reqUrl.searchParams.get('token') ||
+        '';
       const result = await handleExamTestRequest({
         code,
         versionNum,
         isPreview,
         ifNoneMatch,
+        bearerToken,
+        proctorToken: String(proctorToken),
       });
       return sendExamContentResponse(res, result);
     }
@@ -2793,7 +3599,18 @@ export default async function handler(req: any, res: any) {
     }
 
     if (action === 'key') {
-      const result = await handleExamKeyRequest({ code, isPreview });
+      const bearerToken = extractBearerToken(req);
+      const proctorToken =
+        (req.headers && req.headers['x-proctor-token']) ||
+        req.query?.token ||
+        reqUrl.searchParams.get('token') ||
+        '';
+      const result = await handleExamKeyRequest({
+        code,
+        isPreview,
+        bearerToken,
+        proctorToken: String(proctorToken),
+      });
       return sendExamContentResponse(res, result);
     }
 

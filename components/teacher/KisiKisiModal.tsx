@@ -133,85 +133,128 @@ export const KisiKisiModal: React.FC<{
             <XMarkIcon className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-6 overflow-y-auto overscroll-contain custom-scrollbar bg-white dark:bg-slate-900">
-          <div className="overflow-x-auto custom-scrollbar">
-            <table className="w-full text-sm text-left border-collapse min-w-[600px]">
-              <thead>
-                <tr className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
-                  <th className="p-3 font-bold text-slate-600 dark:text-slate-300 w-12 text-center">
-                    No
-                  </th>
-                  <th className="p-3 font-bold text-slate-600 dark:text-slate-300 w-32">
-                    Tipe Soal
-                  </th>
-                  <th className="p-3 font-bold text-slate-600 dark:text-slate-300 w-24">
-                    Level
-                  </th>
-                  <th className="p-3 font-bold text-slate-600 dark:text-slate-300 w-32">
-                    Materi
-                  </th>
-                  <th className="p-3 font-bold text-slate-600 dark:text-slate-300">
-                    Indikator Soal (Kisi-Kisi)
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {isLoading && kisiRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="p-8 text-center text-slate-500 dark:text-slate-400">
-                      <div className="inline-flex items-center gap-2 text-xs font-medium">
-                        <span className="w-4 h-4 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
-                        <span>Memuat kisi-kisi materi...</span>
+        <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain custom-scrollbar bg-white dark:bg-slate-900">
+          {isLoading && kisiRows.length === 0 ? (
+            <div className="w-full py-10 px-4 text-center">
+              <div className="inline-flex items-center justify-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+                <span className="w-4 h-4 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin shrink-0" />
+                <span>Memuat kisi-kisi materi...</span>
+              </div>
+            </div>
+          ) : kisiRows.length === 0 ? (
+            <div className="w-full py-10 px-4 text-center">
+              <p className="text-sm text-slate-400 italic">
+                Belum ada soal yang dibuat.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* Mobile stacked card view (< sm) so all columns including Indikator Soal are readable without horizontal clipping */}
+              <div className="sm:hidden space-y-2.5">
+                {kisiRows.map((row) => (
+                  <div
+                    key={row.id}
+                    className="p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="inline-flex items-center justify-center min-w-[1.5rem] h-5 px-1.5 rounded bg-slate-200/80 dark:bg-slate-700 text-[11px] font-mono font-bold text-slate-700 dark:text-slate-200">
+                          #{row.index}
+                        </span>
+                        <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                          {row.typeLabel}
+                        </span>
                       </div>
-                    </td>
-                  </tr>
-                ) : kisiRows.length > 0 ? (
-                  kisiRows.map((row) => (
-                    <tr
-                      key={row.id}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                    >
-                      <td className="p-3 text-center text-slate-500 dark:text-slate-400 font-mono">
-                        {row.index}
-                      </td>
-                      <td className="p-3 text-slate-700 dark:text-slate-300 font-medium">
-                        {row.typeLabel}
-                      </td>
-                      <td className="p-3 text-slate-600 dark:text-slate-400">
-                        {row.level}
-                      </td>
-                      <td className="p-3 text-slate-600 dark:text-slate-400">
-                        {row.category}
-                      </td>
-                      <td className="p-3 text-slate-800 dark:text-slate-200 leading-relaxed">
-                        {row.renderedKisiHtml ? (
-                          <div
-                            className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed break-words [&_p]:my-0.5 [&_p]:leading-relaxed"
-                            dangerouslySetInnerHTML={{
-                              __html: row.renderedKisiHtml,
-                            }}
-                          />
-                        ) : (
-                          <span className="text-slate-400 italic">
-                            Tidak ada indikator
-                          </span>
-                        )}
-                      </td>
+                      {row.level && row.level !== "-" && (
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/70 dark:border-indigo-800/60 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 uppercase">
+                          {row.level}
+                        </span>
+                      )}
+                    </div>
+                    {row.category && row.category !== "-" && (
+                      <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        Materi: <span className="text-slate-700 dark:text-slate-200">{row.category}</span>
+                      </p>
+                    )}
+                    <div className="pt-1 border-t border-slate-200/70 dark:border-slate-700/60">
+                      {row.renderedKisiHtml ? (
+                        <div
+                          className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed break-words [&_p]:my-0.5 [&_p]:leading-relaxed"
+                          dangerouslySetInnerHTML={{
+                            __html: row.renderedKisiHtml,
+                          }}
+                        />
+                      ) : (
+                        <span className="text-xs text-slate-400 italic">
+                          Tidak ada indikator
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Tablet & Desktop table view (>= sm) */}
+              <div className="hidden sm:block overflow-x-auto custom-scrollbar">
+                <table className="w-full text-sm text-left border-collapse min-w-[600px]">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
+                      <th className="p-3 font-bold text-slate-600 dark:text-slate-300 w-12 text-center">
+                        No
+                      </th>
+                      <th className="p-3 font-bold text-slate-600 dark:text-slate-300 w-32">
+                        Tipe Soal
+                      </th>
+                      <th className="p-3 font-bold text-slate-600 dark:text-slate-300 w-24">
+                        Level
+                      </th>
+                      <th className="p-3 font-bold text-slate-600 dark:text-slate-300 w-32">
+                        Materi
+                      </th>
+                      <th className="p-3 font-bold text-slate-600 dark:text-slate-300">
+                        Indikator Soal (Kisi-Kisi)
+                      </th>
                     </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className="p-8 text-center text-slate-400 italic"
-                    >
-                      Belum ada soal yang dibuat.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {kisiRows.map((row) => (
+                      <tr
+                        key={row.id}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                      >
+                        <td className="p-3 text-center text-slate-500 dark:text-slate-400 font-mono">
+                          {row.index}
+                        </td>
+                        <td className="p-3 text-slate-700 dark:text-slate-300 font-medium">
+                          {row.typeLabel}
+                        </td>
+                        <td className="p-3 text-slate-600 dark:text-slate-400">
+                          {row.level}
+                        </td>
+                        <td className="p-3 text-slate-600 dark:text-slate-400">
+                          {row.category}
+                        </td>
+                        <td className="p-3 text-slate-800 dark:text-slate-200 leading-relaxed">
+                          {row.renderedKisiHtml ? (
+                            <div
+                              className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed break-words [&_p]:my-0.5 [&_p]:leading-relaxed"
+                              dangerouslySetInnerHTML={{
+                                __html: row.renderedKisiHtml,
+                              }}
+                            />
+                          ) : (
+                            <span className="text-slate-400 italic">
+                              Tidak ada indikator
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </div>
         <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex flex-wrap justify-between items-center gap-2">
           {/* Tombol Pengalihan Tampilan Kop: Default vs Kop Sekolah */}

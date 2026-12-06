@@ -1778,4 +1778,69 @@ $uc_func$;
 
 GRANT EXECUTE ON FUNCTION public.register_school_for_exam(TEXT, TEXT, TEXT[], JSONB, JSONB) TO anon, authenticated;
 
+-- ====================================================================
+-- RPC Publik: Mengambil daftar Kisi-Kisi Materi aman (tanpa naskah soal/kunci jawaban)
+-- Memungkinkan siswa, guru lain, maupun tamu membaca kisi-kisi pada undangan ujian.
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public.get_exam_kisi_kisi(p_exam_code TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_exam RECORD;
+    v_items JSONB := '[]'::jsonb;
+    v_q JSONB;
+    v_idx INT := 0;
+BEGIN
+    IF v_code = '' THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'EXAM_CODE_REQUIRED');
+    END IF;
+
+    SELECT code, status, config, questions
+    INTO v_exam
+    FROM public.exams
+    WHERE code = v_code;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'EXAM_NOT_FOUND');
+    END IF;
+
+    IF v_exam.status = 'DRAFT' THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'EXAM_IS_DRAFT');
+    END IF;
+
+    FOR v_q IN
+        SELECT * FROM jsonb_array_elements(COALESCE(v_exam.questions, '[]'::jsonb))
+    LOOP
+        v_idx := v_idx + 1;
+        IF COALESCE(v_q->>'questionType', '') <> 'INFO' THEN
+            v_items := v_items || jsonb_build_array(
+                jsonb_build_object(
+                    'id', COALESCE(NULLIF(v_q->>'id', ''), 'kisi_' || v_idx::TEXT),
+                    'questionType', COALESCE(NULLIF(v_q->>'questionType', ''), 'MULTIPLE_CHOICE'),
+                    'level', COALESCE(v_q->>'level', ''),
+                    'category', COALESCE(v_q->>'category', ''),
+                    'kisiKisi', COALESCE(v_q->>'kisiKisi', '')
+                )
+            );
+        END IF;
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'success', TRUE,
+        'code', v_exam.code,
+        'status', v_exam.status,
+        'version', COALESCE((v_exam.config->>'version')::INT, 1),
+        'subject', COALESCE(v_exam.config->>'subject', ''),
+        'items', v_items
+    );
+END;
+$uc_func$;
+
+GRANT EXECUTE ON FUNCTION public.get_exam_kisi_kisi(TEXT) TO anon, authenticated;
+
+
 

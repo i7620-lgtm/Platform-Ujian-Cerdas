@@ -221,18 +221,53 @@ export const useOngoingExamModal = ({
     hydratedCodeRef.current = displayExam.code;
     storageService
       .ensureExamQuestions(displayExam)
-      .then((hydrated) => {
+      .then(async (hydrated) => {
         if (cancelled) return;
-        setDisplayExam((prev) =>
-          prev && prev.code === hydrated.code
-            ? { ...hydrated, config: prev.config || hydrated.config }
-            : prev,
-        );
-      })
-      .catch(() => {
-        if (!cancelled) {
-          hydratedCodeRef.current = null;
+        if (Array.isArray(hydrated.questions) && hydrated.questions.length > 0) {
+          setDisplayExam((prev) =>
+            prev && prev.code === hydrated.code
+              ? { ...hydrated, config: prev.config || hydrated.config }
+              : prev,
+          );
+          return;
         }
+        if (isKisiKisiModalOpen && !isPrintModalOpen) {
+          const kisiItems = await storageService.getExamKisiKisi(
+            displayExam.code,
+            displayExam.status === "DRAFT",
+            hydrated,
+          );
+          if (!cancelled && kisiItems.length > 0) {
+            setDisplayExam((prev) =>
+              prev && prev.code === hydrated.code
+                ? { ...prev, questions: kisiItems }
+                : prev,
+            );
+          }
+        }
+      })
+      .catch(async () => {
+        if (cancelled) return;
+        if (isKisiKisiModalOpen && !isPrintModalOpen) {
+          try {
+            const kisiItems = await storageService.getExamKisiKisi(
+              displayExam.code,
+              displayExam.status === "DRAFT",
+              displayExam,
+            );
+            if (!cancelled && kisiItems.length > 0) {
+              setDisplayExam((prev) =>
+                prev && prev.code === displayExam.code
+                  ? { ...prev, questions: kisiItems }
+                  : prev,
+              );
+              return;
+            }
+          } catch {
+            /* fall through */
+          }
+        }
+        hydratedCodeRef.current = null;
       });
 
     return () => {

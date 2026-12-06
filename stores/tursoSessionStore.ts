@@ -17,6 +17,7 @@ interface TursoSessionState {
   setTursoReadToken: (token: string) => void;
   setExamKey: (code: string, examKey: string) => void;
   getExamKey: (code: string) => string | null;
+  hydrateTursoConnection: () => Promise<{ tursoUrl: string | null; tursoReadToken: string | null }>;
   hydrateExamKey: (code: string) => Promise<string | null>;
   clearExamKey: (code: string) => Promise<void>;
   setTursoMeta: (code: string, meta: Omit<TursoMetaEntry, 'checkedAt'>) => void;
@@ -80,10 +81,7 @@ export const useTursoSessionStore = create<TursoSessionState>((set, get) => ({
     return get().examKeys[code] || null;
   },
 
-  hydrateExamKey: async (rawCode) => {
-    const code = normalizeCode(rawCode);
-    if (!code) return null;
-
+  hydrateTursoConnection: async () => {
     if (!get().tursoUrl || !get().tursoReadToken) {
       try {
         const [storedUrl, storedToken] = await Promise.all([
@@ -104,6 +102,17 @@ export const useTursoSessionStore = create<TursoSessionState>((set, get) => ({
         /* ignore */
       }
     }
+    return {
+      tursoUrl: get().tursoUrl,
+      tursoReadToken: get().tursoReadToken,
+    };
+  },
+
+  hydrateExamKey: async (rawCode) => {
+    const code = normalizeCode(rawCode);
+    if (!code) return null;
+
+    await get().hydrateTursoConnection();
 
     const existing = get().examKeys[code];
     if (existing) return existing;

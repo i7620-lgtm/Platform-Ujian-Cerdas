@@ -1,4 +1,5 @@
 import {
+  extractSafeKisiKisiItems,
   getExamMetaBundle,
   getServerSupabase,
   getUserScopedSupabase,
@@ -6,10 +7,12 @@ import {
   storeWarmBundleInMemory,
   type ExamContentHttpResult,
 } from './examContentCore.ts';
+import { evaluateExamContentScheduleGate } from './examScheduleGate.ts';
 import {
   buildTursoSafeBundle,
   deriveTursoExamKeyBase64Url,
   encryptTursoBundlePayload,
+  sanitizeConfigForTurso,
 } from './tursoCryptoCore.ts';
 
 export interface TursoSqlArg {
@@ -151,6 +154,17 @@ async function ensureTursoSchema(url: string, authToken: string): Promise<void> 
           version INTEGER NOT NULL,
           updated_at INTEGER NOT NULL,
           encrypted_payload TEXT
+        )`,
+      },
+      {
+        sql: `CREATE TABLE IF NOT EXISTS turso_exam_kisi_kisi (
+          code TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          subject TEXT NOT NULL,
+          config_json TEXT NOT NULL,
+          kisi_kisi_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
         )`,
       },
     ])
@@ -437,6 +451,7 @@ export async function handleExamTursoSyncRequest(params: {
     if (isDraft) {
       await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
         { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
+        { sql: 'DELETE FROM turso_exam_kisi_kisi WHERE code = ?', args: [code] },
       ]);
       await tryReconcileSchools();
       invalidateExamCache(code);
@@ -446,6 +461,11 @@ export async function handleExamTursoSyncRequest(params: {
         body: { success: true, tursoSynced: true, action: 'deleted_draft', version },
       };
     }
+
+    const safePublicConfig = sanitizeConfigForTurso(rawConfig, isClosed ? 'closed' : 'PUBLISHED');
+    safePublicConfig.version = version;
+    const safeKisiItems = extractSafeKisiKisiItems(resolvedQuestions);
+    const subjectStr = String(safePublicConfig.subject || '');
 
     if (isClosed) {
       await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
@@ -458,6 +478,25 @@ export async function handleExamTursoSyncRequest(params: {
                   updated_at = excluded.updated_at,
                   encrypted_payload = NULL`,
           args: [code, version, nowMs],
+        },
+        {
+          sql: `INSERT INTO turso_exam_kisi_kisi (code, status, version, subject, config_json, kisi_kisi_json, updated_at)
+                VALUES (?, 'closed', ?, ?, ?, ?, ?)
+                ON CONFLICT(code) DO UPDATE SET
+                  status = 'closed',
+                  version = excluded.version,
+                  subject = excluded.subject,
+                  config_json = excluded.config_json,
+                  kisi_kisi_json = excluded.kisi_kisi_json,
+                  updated_at = excluded.updated_at`,
+          args: [
+            code,
+            version,
+            subjectStr,
+            JSON.stringify(safePublicConfig),
+            JSON.stringify(safeKisiItems),
+            nowMs,
+          ],
         },
       ]);
       await tryReconcileSchools();
@@ -493,6 +532,25 @@ export async function handleExamTursoSyncRequest(params: {
                 encrypted_payload = excluded.encrypted_payload`,
         args: [code, version, nowMs, encryptedPayload],
       },
+      {
+        sql: `INSERT INTO turso_exam_kisi_kisi (code, status, version, subject, config_json, kisi_kisi_json, updated_at)
+              VALUES (?, 'PUBLISHED', ?, ?, ?, ?, ?)
+              ON CONFLICT(code) DO UPDATE SET
+                status = excluded.status,
+                version = excluded.version,
+                subject = excluded.subject,
+                config_json = excluded.config_json,
+                kisi_kisi_json = excluded.kisi_kisi_json,
+                updated_at = excluded.updated_at`,
+        args: [
+          code,
+          version,
+          subjectStr,
+          JSON.stringify(safePublicConfig),
+          JSON.stringify(safeKisiItems),
+          nowMs,
+        ],
+      },
     ]);
 
     // Keep registered school sessions in Turso synchronized with author's active exam dailySessions
@@ -508,6 +566,7 @@ export async function handleExamTursoSyncRequest(params: {
         action: 'upserted_encrypted',
         version,
         questionCount: safeBundle.questions.length,
+        kisiKisiCount: safeKisiItems.length,
       },
     };
   } catch (err: any) {
@@ -563,6 +622,7 @@ export async function handleExamTursoDeleteRequest(params: {
     await ensureTursoSchema(tursoCfg.url, tursoCfg.authToken);
     await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
       { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
+      { sql: 'DELETE FROM turso_exam_kisi_kisi WHERE code = ?', args: [code] },
     ]);
     invalidateExamCache(code);
     return {
@@ -580,9 +640,65 @@ export async function handleExamTursoDeleteRequest(params: {
   }
 }
 
+export async function verifyTeacherOrProctorBypass(params: {
+  code: string;
+  bearerToken?: string;
+  proctorToken?: string;
+}): Promise<boolean> {
+  const proctorToken = String(params.proctorToken || '').trim();
+  const bearer = String(params.bearerToken || '').trim();
+  if (!proctorToken && !bearer) return false;
+
+  const { data: examRow } = await fetchAuthoritativeExamRow(params.code, bearer);
+  if (!examRow) return false;
+
+  if (proctorToken) {
+    const collaborators = Array.isArray((examRow.config as any)?.collaborators)
+      ? (examRow.config as any).collaborators
+      : [];
+    const hasCollab = collaborators.some(
+      (c: any) =>
+        c?.token === proctorToken &&
+        (c?.role === 'editor' || c?.role === 'viewer' || c?.role === 'public')
+    );
+    if (hasCollab) return true;
+  }
+
+  if (!bearer) return false;
+
+  try {
+    const { primaryDb } = getServerSupabase();
+    const { data: userData, error: userErr } = await primaryDb.auth.getUser(bearer);
+    if (userErr || !userData?.user?.id) return false;
+    const userId = userData.user.id;
+    if (examRow.author_id && examRow.author_id === userId) return true;
+
+    const { data: profile } = await primaryDb
+      .from('profiles')
+      .select('role, school')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (profile?.role === 'super_admin') return true;
+    if (
+      profile?.role === 'admin_sekolah' &&
+      profile?.school &&
+      examRow.school &&
+      String(profile.school).trim().toLowerCase() === String(examRow.school).trim().toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function handleExamKeyRequest(params: {
   code: string;
   isPreview?: boolean;
+  bearerToken?: string;
+  proctorToken?: string;
 }): Promise<ExamContentHttpResult> {
   const code = String(params.code || '').trim().toUpperCase();
   const headers: Record<string, string> = {
@@ -594,7 +710,13 @@ export async function handleExamKeyRequest(params: {
     return { status: 400, headers, body: { success: false, error: 'EXAM_CODE_REQUIRED' } };
   }
 
-  const meta = await getExamMetaBundle(code, Boolean(params.isPreview));
+  const hasStaffAuth = await verifyTeacherOrProctorBypass({
+    code,
+    bearerToken: params.bearerToken,
+    proctorToken: params.proctorToken,
+  });
+
+  const meta = await getExamMetaBundle(code, Boolean(params.isPreview && hasStaffAuth));
   if (!meta.success) {
     return {
       status: meta.status || 404,
@@ -617,6 +739,21 @@ export async function handleExamKeyRequest(params: {
         isClosed: true,
       },
     };
+  }
+
+  if (!hasStaffAuth) {
+    const gate = evaluateExamContentScheduleGate(meta.config, meta.status);
+    if (!gate.allowed) {
+      return {
+        status: 403,
+        headers,
+        body: {
+          success: false,
+          error: gate.reason || 'EXAM_NOT_STARTED_YET',
+          startsAt: gate.startsAt,
+        },
+      };
+    }
   }
 
   const tursoCfg = getServerTursoConfig();
