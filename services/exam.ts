@@ -29,6 +29,7 @@ import {
 import { useTursoSessionStore } from '../stores/tursoSessionStore';
 import { extractSafeKisiKisiItems, type KisiKisiItem } from '../shared/kisiKisiUtils';
 import { evaluateExamContentScheduleGate } from '../shared/examScheduleGate';
+import { safeLocalStorage } from '../utils/legacyPolyfills';
 
 export { ModerationError };
 
@@ -557,7 +558,7 @@ export class ExamService {
         let orderMap: { qOrder: string[]; optOrders: Record<string, string[]> } | null = null;
         
         try {
-            const stored = localStorage.getItem(STORAGE_KEY_ORDER);
+            const stored = safeLocalStorage.getItem(STORAGE_KEY_ORDER);
             if (stored) orderMap = JSON.parse(stored);
         } catch { /* ignore */ }
 
@@ -579,7 +580,7 @@ export class ExamService {
             });
 
             orderMap = { qOrder, optOrders };
-            try { localStorage.setItem(STORAGE_KEY_ORDER, JSON.stringify(orderMap)); } catch { /* ignore */ }
+            try { safeLocalStorage.setItem(STORAGE_KEY_ORDER, JSON.stringify(orderMap)); } catch { /* ignore */ }
         }
 
         const questionMap = new Map(exam.questions.map(q => [q.id, q]));
@@ -634,7 +635,7 @@ export class ExamService {
                     updatedAt: Date.now()
                 };
             });
-            localStorage.setItem(ExamService.TEACHER_EXAM_INDEX_KEY, JSON.stringify(index));
+            safeLocalStorage.setItem(ExamService.TEACHER_EXAM_INDEX_KEY, JSON.stringify(index));
         } catch (e) {
             console.warn("Failed to write lightweight teacher exam index:", e);
         }
@@ -643,7 +644,7 @@ export class ExamService {
     private migrateLegacyLocalStorageCache(): Record<string, Exam> {
         try {
             if (typeof window === 'undefined') return {};
-            const raw = localStorage.getItem(ExamService.LEGACY_TEACHER_EXAMS_KEY);
+            const raw = safeLocalStorage.getItem(ExamService.LEGACY_TEACHER_EXAMS_KEY);
             if (!raw) return {};
             const parsed = JSON.parse(raw) as Record<string, Exam>;
             if (parsed && typeof parsed === 'object') {
@@ -654,7 +655,7 @@ export class ExamService {
                     }
                 });
                 this.writeTeacherExamIndex(this.teacherExamsMemoryCache);
-                localStorage.removeItem(ExamService.LEGACY_TEACHER_EXAMS_KEY);
+                safeLocalStorage.removeItem(ExamService.LEGACY_TEACHER_EXAMS_KEY);
                 return parsed;
             }
         } catch {
@@ -998,7 +999,7 @@ export class ExamService {
         // 1. Check local preview/teacher/cached bundles first
         try {
             if (isPreview && typeof window !== 'undefined') {
-                const rawPreview = localStorage.getItem(`ujiancerdas_preview_exam_${cleanCode}`);
+                const rawPreview = safeLocalStorage.getItem(`ujiancerdas_preview_exam_${cleanCode}`);
                 if (rawPreview) {
                     const parsed = JSON.parse(rawPreview) as Exam;
                     if (Array.isArray(parsed?.questions) && parsed.questions.length > 0) {
@@ -1193,7 +1194,7 @@ export class ExamService {
             try {
                 if (typeof window !== 'undefined') {
                     const previewCacheKey = `ujiancerdas_preview_exam_${cleanCode}`;
-                    const rawPreview = localStorage.getItem(previewCacheKey);
+                    const rawPreview = safeLocalStorage.getItem(previewCacheKey);
                     if (rawPreview) {
                         const parsed = JSON.parse(rawPreview) as Exam;
                         if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
@@ -1220,6 +1221,7 @@ export class ExamService {
                         return {
                             code: pubMeta.code,
                             authorName: (pubMeta.config as any)?.authorName || 'Pengajar',
+                            authorSchool: (pubMeta.config as any)?.authorSchool || undefined,
                             config: pubMeta.config,
                             questions: [],
                             questionsDeferred: true,
@@ -1320,6 +1322,7 @@ export class ExamService {
                     metaData = {
                         code: pubMeta.code,
                         authorName: (pubMeta.config as any)?.authorName || 'Pengajar',
+                        authorSchool: (pubMeta.config as any)?.authorSchool || undefined,
                         config: pubMeta.config,
                         status: pubMeta.status as 'DRAFT' | 'PUBLISHED',
                         version: pubMeta.version,
@@ -1386,7 +1389,7 @@ export class ExamService {
         if (!metaData) {
             try {
                 if (typeof window !== 'undefined') {
-                    const rawPreview = localStorage.getItem(`ujiancerdas_preview_exam_${cleanCode}`);
+                    const rawPreview = safeLocalStorage.getItem(`ujiancerdas_preview_exam_${cleanCode}`);
                     if (rawPreview) {
                         const parsed = JSON.parse(rawPreview) as Exam;
                         return this.sanitizeExamForStudent(parsed, studentId, isPreview);
@@ -1726,6 +1729,8 @@ export class ExamService {
                     .select('id, status, device_id, answers')
                     .eq('exam_code', cleanCode)
                     .eq('student_id', studentId)
+                    .order('id', { ascending: false })
+                    .limit(1)
                     .maybeSingle();
 
                 if (resultRow && (resultRow.status === 'completed' || resultRow.status === 'force_closed')) {

@@ -1,4 +1,5 @@
 /// <reference types="vite-plugin-pwa/client" />
+import './utils/legacyPolyfills';
 if (typeof window !== 'undefined') {
   (window as any).global = window;
   (window as any).process = { env: {} };

@@ -26,18 +26,36 @@ export const ManualEditStudentModal: React.FC<ManualEditStudentModalProps> = ({
   const [localStudent, setLocalStudent] = useState<EditingStudentData | null>(
     student,
   );
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    if (student && student.id !== localStudent?.id) {
+    if (isOpen && student) {
       setLocalStudent({ ...student });
+      setIsSaving(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [student]);
+  }, [isOpen, student]);
 
   if (!isOpen || !localStudent) return null;
 
+  const isFormValid =
+    localStudent.fullName.trim().length > 0 &&
+    localStudent.class.trim().length > 0 &&
+    localStudent.absentNumber.trim().length > 0;
+
   const handleSubmit = async () => {
-    await onSave(localStudent);
+    if (isSaving || !isFormValid) return;
+    setIsSaving(true);
+    try {
+      await onSave({
+        ...localStudent,
+        fullName: localStudent.fullName.trim(),
+        schoolName: (localStudent.schoolName || "").trim(),
+        class: localStudent.class.trim(),
+        absentNumber: localStudent.absentNumber.trim(),
+      });
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -48,8 +66,11 @@ export const ManualEditStudentModal: React.FC<ManualEditStudentModalProps> = ({
             Edit Data Siswa
           </h3>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-full transition-colors"
+            disabled={isSaving}
+            aria-label="Tutup modal edit siswa"
+            className="p-2 text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-full transition-colors disabled:opacity-50"
           >
             <XMarkIcon className="w-5 h-5" />
           </button>
@@ -99,7 +120,7 @@ export const ManualEditStudentModal: React.FC<ManualEditStudentModalProps> = ({
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase mb-1">
-                No. Absen
+                Nomor
               </label>
               <input
                 type="text"
@@ -118,16 +139,20 @@ export const ManualEditStudentModal: React.FC<ManualEditStudentModalProps> = ({
 
         <div className="mt-6 flex gap-3">
           <button
+            type="button"
             onClick={onClose}
-            className="flex-1 py-3 text-slate-500 font-bold hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl transition-colors"
+            disabled={isSaving}
+            className="flex-1 py-3 text-slate-500 font-bold hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl transition-colors disabled:opacity-50"
           >
             Batal
           </button>
           <button
+            type="button"
             onClick={handleSubmit}
-            className="flex-1 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-lg shadow-indigo-200 dark:shadow-indigo-900/30"
+            disabled={isSaving || !isFormValid}
+            className="flex-1 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-colors shadow-lg shadow-indigo-200 dark:shadow-indigo-900/30 disabled:opacity-50"
           >
-            Simpan
+            {isSaving ? "Menyimpan..." : "Simpan"}
           </button>
         </div>
       </div>

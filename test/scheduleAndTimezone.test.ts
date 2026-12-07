@@ -8,9 +8,17 @@ import {
   isClassMatch,
   parseClassTargetTag,
 } from "../utils/scheduleUtils";
-import { stripClassCapacity } from "../utils/studentIdentity";
+import {
+  buildAbsentSelectOptions,
+  dedupeRegisteredStudentRecords,
+  extractCleanClassLabel,
+  stripClassCapacity,
+} from "../utils/studentIdentity";
 import {
   convertTimeBetweenTimezones,
+  formatDateInIndonesianTimezone,
+  formatTimeInIndonesianTimezone,
+  getDateBadgeInIndonesianTimezone,
   toAbsoluteUtcTimestamp,
 } from "../utils/timezoneUtils";
 import type { DailyExamSession, ExamConfig } from "../types";
@@ -254,5 +262,55 @@ describe("Schedule Access Control & Indonesian Timezones", () => {
     expect(canStudentResumeInOvertime(overtimeConfig, "in_progress", startMs, checkAt)).toBe(true);
     expect(canStudentResumeInOvertime(overtimeConfig, "completed", startMs, checkAt)).toBe(false);
     expect(canStudentResumeInOvertime(strictConfig, "in_progress", startMs, checkAt)).toBe(false);
+  });
+
+  it("deduplicates registered student rows and produces unique absent select option keys", () => {
+    const duplicatedRows = [
+      { id: 1, school_name: "SDN 2", class_name: "6A", student_name: "Siswa A", absent_number: "01" },
+      { id: "cfg-0", schoolName: "sdn 2", className: "Kelas 6A", fullName: "Siswa A", absentNumber: "1" },
+      { id: 2, school_name: "SDN 1", class_name: "6A", student_name: "Siswa B", absent_number: "01" },
+      { id: 3, school_name: "SDN 2", class_name: "6A", student_name: "Siswa C", absent_number: "02" },
+      { id: 4, school_name: "SDN 1", class_name: "6A", student_name: "Siswa D", absent_number: "02" },
+      { id: 5, school_name: "SDN 2", class_name: "6A", student_name: "Siswa E", absent_number: "10" },
+    ];
+
+    const deduped = dedupeRegisteredStudentRecords(duplicatedRows);
+    expect(deduped).toHaveLength(5);
+
+    const options = buildAbsentSelectOptions(deduped);
+    expect(options.map((o) => o.value)).toEqual(["01", "02", "10"]);
+    expect(new Set(options.map((o) => o.value)).size).toBe(options.length);
+
+    const fallbackOptions = buildAbsentSelectOptions([], 10);
+    expect(fallbackOptions).toHaveLength(10);
+    expect(new Set(fallbackOptions.map((o) => o.value)).size).toBe(10);
+  });
+
+  it("formats dates, times, and card badges accurately in WIB/WITA/WIT independent of browser timezone", () => {
+    const utcEveningMs = Date.parse("2026-11-26T17:30:00.000Z");
+
+    expect(formatDateInIndonesianTimezone(utcEveningMs, "WIB")).toBe("2026-11-27");
+    expect(formatTimeInIndonesianTimezone(utcEveningMs, "WIB")).toBe("00:30");
+    expect(formatTimeInIndonesianTimezone(utcEveningMs, "WITA")).toBe("01:30");
+    expect(formatTimeInIndonesianTimezone(utcEveningMs, "WIT")).toBe("02:30");
+
+    expect(getDateBadgeInIndonesianTimezone(utcEveningMs, "WIB")).toEqual({
+      day: 27,
+      monthShort: "Nov",
+    });
+
+    const stillPrevDayWibMs = Date.parse("2026-11-26T16:30:00.000Z");
+    expect(formatDateInIndonesianTimezone(stillPrevDayWibMs, "WIB")).toBe("2026-11-26");
+    expect(formatDateInIndonesianTimezone(stillPrevDayWibMs, "WITA")).toBe("2026-11-27");
+  });
+
+  it("strips both parenthesized and colon capacity tags consistently with extractCleanClassLabel", () => {
+    expect(stripClassCapacity("6A:30")).toEqual({
+      schoolName: "",
+      className: "6A",
+      limit: 30,
+    });
+    expect(extractCleanClassLabel("SDN 1::6A (32)", "SDN 1")).toBe("6A");
+    expect(extractCleanClassLabel("6A", "SDN 1")).toBe("6A");
   });
 });

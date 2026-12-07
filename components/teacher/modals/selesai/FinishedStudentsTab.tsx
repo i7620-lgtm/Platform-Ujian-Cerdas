@@ -185,7 +185,17 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
                 <option value="ALL">Semua Kelas ({results.length})</option>
                 {uniqueClasses.map((c) => (
                   <option key={c} value={c}>
-                    {c} ({results.filter((r) => r.student.class === c).length})
+                    {c} (
+                    {
+                      results.filter(
+                        (r) =>
+                          (extractCleanClassLabel(
+                            r.student.class,
+                            r.student.schoolName,
+                          ) || "Lainnya") === c,
+                      ).length
+                    }
+                    )
                   </option>
                 ))}
               </select>

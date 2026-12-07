@@ -23,6 +23,7 @@ import {
   type StudentIdentityCandidate,
 } from "../../../../utils/studentIdentity";
 import { analyzeExamSubmissionDrainState } from "../../../../utils/syncQueueUtils";
+import { formatTimeInIndonesianTimezone } from "../../../../utils/timezoneUtils";
 
 interface UseOngoingExamModalProps {
   exam: Exam | null;
@@ -1200,7 +1201,10 @@ export const useOngoingExamModal = ({
         setIsRefreshing(true);
         const now = new Date();
         const isoNow = now.toISOString();
-        const timeNow = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+        const timeNow = formatTimeInIndonesianTimezone(
+          now,
+          displayExam.config?.timezone || "WIB",
+        );
 
         const finishedExam: Exam = {
           ...displayExam,

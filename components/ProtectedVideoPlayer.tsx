@@ -150,6 +150,16 @@ export const ProtectedVideoPlayer: React.FC<ProtectedVideoPlayerProps> = ({
   useEffect(() => {
     if (!isYT || !isPlayLimited) return;
     const handleMessage = (event: MessageEvent) => {
+      const iframeWindow = iframeRef.current?.contentWindow;
+      if (!iframeWindow || event.source !== iframeWindow) return;
+      if (
+        event.origin &&
+        !/^https:\/\/(?:www\.|m\.)?(?:youtube\.com|youtube-nocookie\.com)$/i.test(
+          event.origin,
+        )
+      ) {
+        return;
+      }
       if (typeof event.data !== "string") return;
       try {
         const payload = JSON.parse(event.data) as {

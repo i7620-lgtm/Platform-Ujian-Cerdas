@@ -203,3 +203,70 @@ export const getStudentTimezoneNotice = (
 
   return `Setara pukul ${localStart} - ${localEnd} ${studentTz} di perangkat Anda`;
 };
+
+const getShiftedDateForTimezone = (
+  epochMs: number,
+  tz: IndonesianTimezone = "WIB",
+): Date => {
+  const offsetMs = getTimezoneOffsetHours(tz) * 3600_000;
+  return new Date(epochMs + offsetMs);
+};
+
+const ID_MONTHS_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des",
+];
+
+/**
+ * Menghasilkan tanggal YYYY-MM-DD sesuai zona waktu Indonesia target (tanpa bias timezone lokal perangkat).
+ */
+export const formatDateInIndonesianTimezone = (
+  dateInput: Date | number = Date.now(),
+  tz: IndonesianTimezone = "WIB",
+): string => {
+  const ms = typeof dateInput === "number" ? dateInput : dateInput.getTime();
+  const d = getShiftedDateForTimezone(ms, tz);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+};
+
+/**
+ * Menghasilkan jam HH:mm sesuai zona waktu Indonesia target (tanpa bias timezone lokal perangkat).
+ */
+export const formatTimeInIndonesianTimezone = (
+  dateInput: Date | number = Date.now(),
+  tz: IndonesianTimezone = "WIB",
+): string => {
+  const ms = typeof dateInput === "number" ? dateInput : dateInput.getTime();
+  const d = getShiftedDateForTimezone(ms, tz);
+  const h = String(d.getUTCHours()).padStart(2, "0");
+  const m = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${h}:${m}`;
+};
+
+/**
+ * Mengambil bagian tanggal (hari & bulan singkat Indonesia) dalam zona waktu ujian.
+ */
+export const getDateBadgeInIndonesianTimezone = (
+  epochMs: number,
+  tz: IndonesianTimezone = "WIB",
+): { day: number; monthShort: string } => {
+  const d = getShiftedDateForTimezone(epochMs, tz);
+  return {
+    day: d.getUTCDate(),
+    monthShort: ID_MONTHS_SHORT[d.getUTCMonth()] || "Jan",
+  };
+};
+

@@ -71,6 +71,11 @@ export const CollaboratorView: React.FC<CollaboratorViewProps> = ({
                   right: sanitizeHtml(pair.right),
                 }))
               : undefined,
+            explanation: q.explanation ? sanitizeHtml(q.explanation) : undefined,
+            hint: q.hint ? sanitizeHtml(q.hint) : undefined,
+            solutionSteps: q.solutionSteps
+              ? q.solutionSteps.map((step) => sanitizeHtml(step))
+              : undefined,
           };
         });
 

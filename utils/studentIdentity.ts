@@ -262,6 +262,62 @@ export const findLocalCompletedStudent = (
   return entries.find((entry) => isSameStudentIdentity(entry.student, candidate)) || null;
 };
 
+export const filterOutLocalCompletedEntries = (
+  entries: ReadonlyArray<LocalCompletedEntry>,
+  candidate: string | StudentIdentityCandidate,
+  onlyStatuses?: ReadonlyArray<ResultStatus>,
+): { next: LocalCompletedEntry[]; removed: boolean } => {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return { next: [], removed: false };
+  }
+  const candObj: StudentIdentityCandidate =
+    typeof candidate === "string" ? { studentId: candidate } : candidate;
+  const statusSet = onlyStatuses && onlyStatuses.length > 0 ? new Set(onlyStatuses) : null;
+
+  let removed = false;
+  const next = entries.filter((entry) => {
+    const matches =
+      (candObj.studentId && entry?.student?.studentId === candObj.studentId) ||
+      isSameStudentIdentity(entry?.student, candObj);
+    if (!matches) return true;
+    if (statusSet && !statusSet.has(entry.status)) return true;
+    removed = true;
+    return false;
+  });
+
+  return { next, removed };
+};
+
+export const removeLocalCompletedStudent = (
+  examCode: string,
+  candidate: string | StudentIdentityCandidate,
+  options?: { onlyStatuses?: ResultStatus[] },
+): boolean => {
+  const cleanCode = String(examCode || "").trim().toUpperCase();
+  if (!cleanCode || typeof window === "undefined") return false;
+  try {
+    const existing = getLocalCompletedStudents(cleanCode);
+    if (existing.length === 0) return false;
+    const { next, removed } = filterOutLocalCompletedEntries(
+      existing,
+      candidate,
+      options?.onlyStatuses,
+    );
+    if (!removed) return false;
+    if (next.length === 0) {
+      window.localStorage.removeItem(`${COMPLETED_STUDENTS_PREFIX}${cleanCode}`);
+    } else {
+      window.localStorage.setItem(
+        `${COMPLETED_STUDENTS_PREFIX}${cleanCode}`,
+        JSON.stringify(next),
+      );
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const ROMAN_GRADE_MAP: Record<string, number> = {
   i: 1,
   ii: 2,
@@ -537,4 +593,106 @@ export const createAbsentDigitResolver = (
     return totalDigits;
   };
 };
+
+export interface RegisteredStudentRecord {
+  id?: string | number;
+  exam_code?: string;
+  school_name?: string;
+  schoolName?: string;
+  class_name?: string;
+  className?: string;
+  student_name?: string;
+  fullName?: string;
+  absent_number?: string | number | null;
+  absentNumber?: string | number | null;
+  is_active?: boolean;
+}
+
+export interface AbsentSelectOption {
+  value: string;
+  label: string;
+  studentName: string;
+}
+
+export const dedupeRegisteredStudentRecords = <T extends RegisteredStudentRecord>(
+  records: ReadonlyArray<T>,
+): T[] => {
+  const seen = new Set<string>();
+  const result: T[] = [];
+
+  for (const row of records || []) {
+    if (!row || typeof row !== "object") continue;
+    const sName = String(row.student_name || row.fullName || "").trim();
+    const cName = String(row.class_name || row.className || "").trim();
+    const sSchool = String(row.school_name || row.schoolName || "").trim();
+    const rawAbsent = row.absent_number ?? row.absentNumber ?? "";
+    const aStr = rawAbsent != null ? String(rawAbsent).trim() : "";
+
+    const key = [
+      normalizeTextToken(sSchool),
+      normalizeClassToken(cName),
+      normalizeTextToken(sName),
+      normalizeAbsentNumber(aStr),
+    ].join("|");
+
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      ...row,
+      school_name: sSchool,
+      class_name: cName,
+      student_name: sName,
+      absent_number: aStr,
+    });
+  }
+
+  return result;
+};
+
+export const buildAbsentSelectOptions = (
+  filteredStudents: ReadonlyArray<RegisteredStudentRecord>,
+  absentLimit?: number | null,
+): AbsentSelectOption[] => {
+  if (filteredStudents && filteredStudents.length > 0) {
+    const sorted = [...filteredStudents].sort((a, b) => {
+      const aVal = String(a.absent_number ?? a.absentNumber ?? "").trim();
+      const bVal = String(b.absent_number ?? b.absentNumber ?? "").trim();
+      const numA = parseInt(aVal || "0", 10);
+      const numB = parseInt(bVal || "0", 10);
+      if (!isNaN(numA) && !isNaN(numB) && numA !== 0 && numB !== 0 && numA !== numB) {
+        return numA - numB;
+      }
+      return aVal.localeCompare(bVal);
+    });
+
+    const seenValues = new Set<string>();
+    const options: AbsentSelectOption[] = [];
+
+    for (const s of sorted) {
+      const raw = s.absent_number ?? s.absentNumber;
+      if (raw == null) continue;
+      const val = String(raw).trim();
+      if (!val || seenValues.has(val)) continue;
+      seenValues.add(val);
+      options.push({
+        value: val,
+        label: val,
+        studentName: String(s.student_name || s.fullName || "").trim(),
+      });
+    }
+
+    return options;
+  }
+
+  if (absentLimit && absentLimit > 0) {
+    return Array.from({ length: absentLimit }, (_, i) => ({
+      value: String(i + 1),
+      label: String(i + 1),
+      studentName: "",
+    }));
+  }
+
+  return [];
+};
+
 

@@ -6,6 +6,7 @@ import {
   MagnifyingGlassIcon,
 } from "../../Icons";
 import { MobileInfoModalButton } from "../../ui/MobileInfoModalButton";
+import { safeLocalStorage } from "../../../utils/legacyPolyfills";
 
 export interface AppFeedbackItem {
   id: number | string;
@@ -45,7 +46,7 @@ export const StudentFeedbackView: React.FC = () => {
         // Fallback: jika Supabase kosong atau offline, ambil dari LocalStorage
         try {
           const localData = JSON.parse(
-            localStorage.getItem("app_user_feedbacks") || "[]"
+            safeLocalStorage.getItem("app_user_feedbacks") || "[]"
           );
           if (Array.isArray(localData) && localData.length > 0) {
             const mapped = localData.map((item: any, idx: number) => ({
@@ -304,6 +305,7 @@ export const StudentFeedbackView: React.FC = () => {
         {/* Filter Bintang */}
         <div className="flex items-center gap-1.5 w-full md:w-auto overflow-x-auto pb-1 md:pb-0">
           <button
+            type="button"
             onClick={() => setStarFilter("ALL")}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
               starFilter === "ALL"
@@ -315,6 +317,7 @@ export const StudentFeedbackView: React.FC = () => {
           </button>
           {[5, 4, 3, 2, 1].map((s) => (
             <button
+              type="button"
               key={s}
               onClick={() => setStarFilter(s)}
               className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 whitespace-nowrap ${

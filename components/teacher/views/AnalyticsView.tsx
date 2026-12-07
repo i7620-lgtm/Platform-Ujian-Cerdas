@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { showAlertModal } from '../../../stores/feedbackStore';
 import { MobileInfoModalButton } from '../../ui/MobileInfoModalButton';
+import { saveBlobCrossPlatform } from '../../../utils/platformUtils';
 
 interface AnalyticsViewProps {
   exams: Record<string, Exam>;
@@ -115,20 +116,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const totalPages = Math.ceil(filteredResults.length / pageSize) || 1;
 
   // 4. Handler Ekspor Data CSV
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     try {
       setIsExporting(true);
       const csvData = analyticsService.exportToCsv(filteredResults, exams);
       const blob = new Blob([csvData], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
       const timestamp = new Date().toISOString().slice(0, 10);
-      link.setAttribute('href', url);
-      link.setAttribute('download', `statistik_penggunaan_${timestamp}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      const fileName = `statistik_penggunaan_${timestamp}.csv`;
+      await saveBlobCrossPlatform({
+        blob,
+        fileName,
+        title: fileName,
+        preferShareOnIOS: true,
+      });
     } catch (err) {
       console.error('Gagal mengekspor CSV:', err);
       void showAlertModal({

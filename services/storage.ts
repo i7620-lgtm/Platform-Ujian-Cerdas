@@ -231,6 +231,10 @@ class StorageService {
       return offlineService.retryQueuedSubmission(examCode, studentId, studentHint);
   }
 
+  async discardQueuedForceClosed(examCode: string, studentOrId: string | StudentIdentityCandidate, studentHint?: StudentIdentityCandidate): Promise<boolean> {
+      return offlineService.discardQueuedForceClosed(examCode, studentOrId, studentHint);
+  }
+
   async getStudentResult(examCode: string, studentId: string, studentHint?: StudentIdentityCandidate): Promise<Result | null> {
       return resultService.getStudentResult(examCode, studentId, studentHint);
   }

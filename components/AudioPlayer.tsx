@@ -23,8 +23,10 @@ import {
 const splitSpeechChunks = (text: string, maxLen = 175): string[] => {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (!normalized) return [];
+  // Split on sentence terminators without regex lookbehind for older browser compatibility
   const rawSentences = normalized
-    .split(/(?<=[.!?;])\s+/)
+    .replace(/([.!?;])\s+/g, "$1\n")
+    .split("\n")
     .map((s) => s.trim())
     .filter(Boolean);
 
@@ -75,6 +77,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const audioRef = useRef<HTMLAudioElement>(null);
   const speechSessionRef = useRef(0);
   const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
@@ -170,9 +174,14 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     speechChunksRef.current = splitSpeechChunks((script || "").trim());
     return () => {
       speechSessionRef.current += 1;
+      activeUtteranceRef.current = null;
       if (speechTimerRef.current) {
         clearTimeout(speechTimerRef.current);
         speechTimerRef.current = null;
+      }
+      if (speechWatchdogRef.current) {
+        clearTimeout(speechWatchdogRef.current);
+        speechWatchdogRef.current = null;
       }
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
@@ -182,9 +191,14 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   const stopSpeechPlayback = (resetIndex = false) => {
     speechSessionRef.current += 1;
+    activeUtteranceRef.current = null;
     if (speechTimerRef.current) {
       clearTimeout(speechTimerRef.current);
       speechTimerRef.current = null;
+    }
+    if (speechWatchdogRef.current) {
+      clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
     }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -251,8 +265,13 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       setIsPlaying(true);
 
       const speakChunkAt = (index: number) => {
+        if (speechWatchdogRef.current) {
+          clearTimeout(speechWatchdogRef.current);
+          speechWatchdogRef.current = null;
+        }
         if (speechSessionRef.current !== sessionId || index >= chunks.length) {
           if (speechSessionRef.current === sessionId) {
+            activeUtteranceRef.current = null;
             setIsPlaying(false);
             speechNextIndexRef.current = 0;
             if (isPlayLimited) {
@@ -265,18 +284,24 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
         speechNextIndexRef.current = index;
         const utterance = new SpeechSynthesisUtterance(chunks[index]);
+        activeUtteranceRef.current = utterance;
         utterance.lang = targetLang;
         if (matchedVoice) utterance.voice = matchedVoice;
         utterance.rate = 0.95;
         utterance.pitch = 1.0;
 
-        utterance.onstart = () => {
-          if (speechSessionRef.current === sessionId) {
-            setIsPlaying(true);
+        let started = false;
+        const clearWatchdog = () => {
+          if (speechWatchdogRef.current) {
+            clearTimeout(speechWatchdogRef.current);
+            speechWatchdogRef.current = null;
           }
         };
-        utterance.onend = () => {
+
+        const advanceToNextOrFinish = () => {
+          clearWatchdog();
           if (speechSessionRef.current !== sessionId) return;
+          activeUtteranceRef.current = null;
           if (index + 1 < chunks.length) {
             speechNextIndexRef.current = index + 1;
             const delay = isIOSWebKit() ? 60 : 20;
@@ -290,16 +315,48 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
             }
           }
         };
-        utterance.onerror = () => {
+
+        utterance.onstart = () => {
+          started = true;
+          clearWatchdog();
           if (speechSessionRef.current === sessionId) {
+            setIsPlaying(true);
+            // Failsafe max chunk duration watchdog if legacy WebView silently drops onend
+            const estMs = Math.max(12000, Math.min(45000, chunks[index].length * 140));
+            speechWatchdogRef.current = setTimeout(() => {
+              if (speechSessionRef.current === sessionId) {
+                advanceToNextOrFinish();
+              }
+            }, estMs);
+          }
+        };
+        utterance.onend = advanceToNextOrFinish;
+        utterance.onerror = () => {
+          clearWatchdog();
+          if (speechSessionRef.current === sessionId) {
+            activeUtteranceRef.current = null;
             setIsPlaying(false);
           }
         };
 
         try {
           window.speechSynthesis.speak(utterance);
+          // Startup stall watchdog: if old browser never fires onstart or freezes queue
+          speechWatchdogRef.current = setTimeout(() => {
+            if (!started && speechSessionRef.current === sessionId) {
+              try {
+                window.speechSynthesis.cancel();
+              } catch {
+                /* ignore */
+              }
+              activeUtteranceRef.current = null;
+              setIsPlaying(false);
+            }
+          }, 4500);
         } catch {
+          clearWatchdog();
           if (speechSessionRef.current === sessionId) {
+            activeUtteranceRef.current = null;
             setIsPlaying(false);
           }
         }

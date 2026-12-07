@@ -127,8 +127,10 @@ export const normalizeLatex = (latex: string): string => {
   // Fix Unicode degree symbol
   clean = clean.replace(/°/g, "^{\\circ}");
 
-  // Auto-escape '%' to avoid KaTeX treating it as a LaTeX line comment
-  clean = clean.replace(/(?<!\\)%/g, "\\%");
+  // Auto-escape '%' to avoid KaTeX treating it as a LaTeX line comment (without regex lookbehind for older browser compatibility)
+  clean = clean.replace(/(\\*)%/g, (match, slashes) =>
+    slashes.length % 2 === 0 ? slashes + "\\%" : match,
+  );
 
   // Fix common unit formatting issues like \text{ cm}^3 or \text{cm}^3
   clean = clean.replace(/\\text\{\s*cm\s*\}\^([23])/g, "\\text{ cm}^$1");
@@ -506,7 +508,7 @@ export const hydrateMathInContainer = (container: Element | Document = document)
     }
     if (tc.innerHTML.includes("$") || tc.innerHTML.includes("\\(") || tc.innerHTML.includes("\\[")) {
       // If it contains raw dollar or latex delimiters outside of .math-visual, re-render
-      const hasUnrenderedMath = /(?:\$[^$\n]+\$|\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|\\[[\s\S]+?\\])/.test(
+      const hasUnrenderedMath = /(?:\$[^$\n]+\$|\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])/.test(
         tc.innerHTML,
       );
       if (hasUnrenderedMath) {

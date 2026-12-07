@@ -4,6 +4,8 @@ import { storageService } from '../services/storage';
 import { computeStudentExamDeadline } from '../utils/scheduleUtils';
 import { getAntiCheatBlurThresholds } from '../utils/platformUtils';
 import {
+    AI_EXTENSION_PATTERN,
+    BENIGN_EXTENSION_PATTERN,
     captureViewportBaseline,
     detectViewportShrinkAnomaly,
     enterExamKioskMode,
@@ -32,6 +34,7 @@ interface UseExamAntiCheatProps {
     onBeforeFlush?: () => void;
     isSubmitting: boolean;
     isIntroOpen?: boolean;
+    permissionGraceUntilRef?: React.MutableRefObject<number>;
 }
 
 export const useExamAntiCheat = ({
@@ -47,6 +50,7 @@ export const useExamAntiCheat = ({
     onBeforeFlush,
     isSubmitting,
     isIntroOpen = false,
+    permissionGraceUntilRef,
 }: UseExamAntiCheatProps) => {
     const isSubmittingRef = useRef(isSubmitting);
     const [deadline, setDeadline] = useState<number>(0);
@@ -74,6 +78,9 @@ export const useExamAntiCheat = ({
     const lastKioskLogAtRef = useRef<Record<string, number>>({});
     const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const baselineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const kioskEscalationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const activeOverlayReasonRef = useRef<KioskViolationOverlayState['reason'] | null>(null);
+    const lastInputFocusAtRef = useRef(0);
 
     const getTimeLeft = useCallback(() => timeLeftRef.current, [timeLeftRef]);
 
@@ -84,10 +91,20 @@ export const useExamAntiCheat = ({
         };
     }, []);
 
+    const clearKioskEscalationTimer = useCallback(() => {
+        if (kioskEscalationTimerRef.current) {
+            clearTimeout(kioskEscalationTimerRef.current);
+            kioskEscalationTimerRef.current = null;
+        }
+    }, []);
+
     // Keep dynamic isSubmitting status synchronized in real-time ref
     useEffect(() => {
         isSubmittingRef.current = isSubmitting;
-    }, [isSubmitting]);
+        if (isSubmitting) {
+            clearKioskEscalationTimer();
+        }
+    }, [isSubmitting, clearKioskEscalationTimer]);
 
     // Helper to log violation events
     const addViolationLog = useCallback((reason: string) => {
@@ -222,6 +239,12 @@ export const useExamAntiCheat = ({
     const isKioskMonitoringActive =
         student.class !== 'PREVIEW' && !isPRMode && detectBehavior;
 
+    const isWithinAntiCheatGrace = useCallback(() => {
+        const now = Date.now();
+        const permGrace = permissionGraceUntilRef?.current || 0;
+        return now < kioskGraceUntilRef.current || now < permGrace;
+    }, [permissionGraceUntilRef]);
+
     const showStatusNotice = useCallback((message: string) => {
         if (noticeTimerRef.current) {
             clearTimeout(noticeTimerRef.current);
@@ -241,14 +264,30 @@ export const useExamAntiCheat = ({
         setKioskStatusNotice(null);
     }, []);
 
+    const clearRecoveryOverlayForReason = useCallback(
+        (reason: KioskViolationOverlayState['reason']) => {
+            if (activeOverlayReasonRef.current === reason) {
+                activeOverlayReasonRef.current = null;
+                clearKioskEscalationTimer();
+                setKioskViolationOverlay(null);
+            }
+        },
+        [clearKioskEscalationTimer],
+    );
+
     const triggerKioskSecurityEvent = useCallback(
         (
             category: 'fullscreen' | 'viewport' | 'extension' | 'translate',
             logReason: string,
-            overlayPayload?: KioskViolationOverlayState,
-            noticeMessage?: string,
+            options?: {
+                overlayPayload?: KioskViolationOverlayState;
+                noticeMessage?: string;
+                enforceLock?: boolean;
+            },
         ) => {
             if (isSubmittingRef.current || !isKioskMonitoringActive) return;
+
+            const { overlayPayload, noticeMessage, enforceLock = false } = options || {};
 
             const now = Date.now();
             const lastAt = lastKioskLogAtRef.current[category] || 0;
@@ -257,25 +296,48 @@ export const useExamAntiCheat = ({
                 addViolationLog(logReason);
             }
 
-            if (continueWithPermission) {
-                onForceSubmitRef.current(true, 'force_closed');
+            if (overlayPayload) {
+                activeOverlayReasonRef.current = overlayPayload.reason;
+                setKioskViolationOverlay(overlayPayload);
+
+                // Show recovery overlay first; only lock if still unrecovered after 8 seconds
+                if (continueWithPermission && !kioskEscalationTimerRef.current) {
+                    kioskEscalationTimerRef.current = setTimeout(() => {
+                        kioskEscalationTimerRef.current = null;
+                        if (isSubmittingRef.current || !isKioskMonitoringActive) return;
+                        onForceSubmitRef.current(true, 'force_closed');
+                    }, 8000);
+                }
                 return;
             }
 
-            if (overlayPayload) {
-                setKioskViolationOverlay(overlayPayload);
-            }
             if (noticeMessage) {
                 showStatusNotice(noticeMessage);
             }
+
+            if (enforceLock && continueWithPermission) {
+                onForceSubmitRef.current(true, 'force_closed');
+            }
         },
-        [addViolationLog, continueWithPermission, isKioskMonitoringActive, showStatusNotice],
+        [
+            addViolationLog,
+            continueWithPermission,
+            isKioskMonitoringActive,
+            showStatusNotice,
+        ],
     );
 
     const activateKioskSession = useCallback(async () => {
         if (!isKioskMonitoringActive) return;
 
-        kioskGraceUntilRef.current = Date.now() + 1800;
+        kioskGraceUntilRef.current = Math.max(
+            kioskGraceUntilRef.current,
+            Date.now() + 3500,
+        );
+        clearKioskEscalationTimer();
+        activeOverlayReasonRef.current = null;
+        setKioskViolationOverlay(null);
+
         const result = await enterExamKioskMode();
         if (result.wakeLockSentinel) {
             wakeLockRef.current = result.wakeLockSentinel;
@@ -283,7 +345,6 @@ export const useExamAntiCheat = ({
         if (result.fullscreenActive) {
             enteredFullscreenRef.current = true;
         }
-        setKioskViolationOverlay(null);
 
         if (baselineTimerRef.current) {
             clearTimeout(baselineTimerRef.current);
@@ -291,42 +352,111 @@ export const useExamAntiCheat = ({
         baselineTimerRef.current = setTimeout(() => {
             baselineTimerRef.current = null;
             baselineViewportRef.current = captureViewportBaseline();
-        }, 450);
-    }, [isKioskMonitoringActive]);
+        }, 700);
+    }, [clearKioskEscalationTimer, isKioskMonitoringActive]);
 
     const reenterKioskFullscreen = useCallback(async () => {
         await activateKioskSession();
         if (baselineViewportRef.current) {
+            const recentTyping = Date.now() - lastInputFocusAtRef.current < 1500;
             const anomaly = detectViewportShrinkAnomaly(
                 baselineViewportRef.current,
                 enteredFullscreenRef.current,
+                recentTyping,
             );
             if (!anomaly.isSuspicious) {
+                activeOverlayReasonRef.current = null;
+                clearKioskEscalationTimer();
                 setKioskViolationOverlay(null);
             }
         }
-    }, [activateKioskSession]);
+    }, [activateKioskSession, clearKioskEscalationTimer]);
+
+    // Startup / Post-Unlock Resume Stabilization Grace
+    // Runs even when showConfigIntro === false (e.g. student just resumed after entering 4-digit unlock token)
+    useEffect(() => {
+        if (!isKioskMonitoringActive || isIntroOpen || isSubmitting) {
+            clearKioskEscalationTimer();
+            activeOverlayReasonRef.current = null;
+            return;
+        }
+
+        kioskGraceUntilRef.current = Math.max(
+            kioskGraceUntilRef.current,
+            Date.now() + 3500,
+        );
+
+        let cancelled = false;
+        if (!wakeLockRef.current || wakeLockRef.current.released) {
+            requestExamWakeLock().then((sentinel) => {
+                if (!cancelled && sentinel) {
+                    wakeLockRef.current = sentinel;
+                }
+            });
+        }
+
+        if (baselineTimerRef.current) {
+            clearTimeout(baselineTimerRef.current);
+        }
+        baselineTimerRef.current = setTimeout(() => {
+            baselineTimerRef.current = null;
+            if (!cancelled && !isSubmittingRef.current) {
+                baselineViewportRef.current = captureViewportBaseline();
+            }
+        }, 900);
+
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        isKioskMonitoringActive,
+        isIntroOpen,
+        isSubmitting,
+        clearKioskEscalationTimer,
+    ]);
 
     // Release Kiosk locks cleanly when submitting or leaving exam page
     useEffect(() => {
         if (!isSubmitting && isKioskMonitoringActive) return;
 
+        clearKioskEscalationTimer();
         const sentinel = wakeLockRef.current;
         wakeLockRef.current = null;
         enteredFullscreenRef.current = false;
         releaseExamKioskMode(sentinel);
-    }, [isSubmitting, isKioskMonitoringActive]);
+    }, [isSubmitting, isKioskMonitoringActive, clearKioskEscalationTimer]);
 
     useEffect(() => {
         return () => {
             if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
             if (baselineTimerRef.current) clearTimeout(baselineTimerRef.current);
+            clearKioskEscalationTimer();
             const sentinel = wakeLockRef.current;
             wakeLockRef.current = null;
             enteredFullscreenRef.current = false;
             releaseExamKioskMode(sentinel);
         };
-    }, []);
+    }, [clearKioskEscalationTimer]);
+
+    // Track recent input focus for mobile soft-keyboard resize heuristics
+    useEffect(() => {
+        if (!isKioskMonitoringActive || isIntroOpen || isSubmitting) return;
+        const handleFocusIn = (e: FocusEvent) => {
+            const target = e.target as HTMLElement | null;
+            if (!target) return;
+            const tag = target.tagName;
+            if (
+                tag === 'INPUT' ||
+                tag === 'TEXTAREA' ||
+                tag === 'SELECT' ||
+                target.isContentEditable
+            ) {
+                lastInputFocusAtRef.current = Date.now();
+            }
+        };
+        document.addEventListener('focusin', handleFocusIn, true);
+        return () => document.removeEventListener('focusin', handleFocusIn, true);
+    }, [isKioskMonitoringActive, isIntroOpen, isSubmitting]);
 
     // Re-acquire Screen Wake Lock when tab becomes visible again
     useEffect(() => {
@@ -362,25 +492,22 @@ export const useExamAntiCheat = ({
 
         const handleFullscreenChange = () => {
             if (isSubmittingRef.current) return;
-            if (Date.now() < kioskGraceUntilRef.current) return;
 
             if (isDocumentInFullscreen()) {
                 enteredFullscreenRef.current = true;
                 baselineViewportRef.current = captureViewportBaseline();
-                setKioskViolationOverlay((prev) =>
-                    prev?.reason === 'fullscreen_exit' ? null : prev,
-                );
+                clearRecoveryOverlayForReason('fullscreen_exit');
                 return;
             }
 
-            if (!enteredFullscreenRef.current) return;
+            if (isWithinAntiCheatGrace() || !enteredFullscreenRef.current) return;
 
             if (fsDebounce) clearTimeout(fsDebounce);
             fsDebounce = setTimeout(() => {
                 if (
                     isSubmittingRef.current ||
                     isDocumentInFullscreen() ||
-                    Date.now() < kioskGraceUntilRef.current
+                    isWithinAntiCheatGrace()
                 ) {
                     return;
                 }
@@ -388,21 +515,29 @@ export const useExamAntiCheat = ({
                     'fullscreen',
                     'Keluar dari mode layar penuh (Kiosk)',
                     {
-                        active: true,
-                        reason: 'fullscreen_exit',
-                        message:
-                            'Ujian ini mewajibkan mode layar penuh (Kiosk) selama pengerjaan berlangsung.',
+                        overlayPayload: {
+                            active: true,
+                            reason: 'fullscreen_exit',
+                            message: continueWithPermission
+                                ? 'Ujian ini mewajibkan mode layar penuh (Kiosk). Ketuk "Kembali ke Layar Penuh" dalam 8 detik agar sesi tidak terkunci otomatis.'
+                                : 'Ujian ini mewajibkan mode layar penuh (Kiosk) selama pengerjaan berlangsung.',
+                        },
                     },
                 );
-            }, 250);
+            }, 350);
         };
 
         const evaluateViewportSize = () => {
-            if (isSubmittingRef.current || Date.now() < kioskGraceUntilRef.current) {
+            if (isSubmittingRef.current || isWithinAntiCheatGrace()) {
                 return;
             }
             const base = baselineViewportRef.current || captureViewportBaseline();
-            const anomaly = detectViewportShrinkAnomaly(base, enteredFullscreenRef.current);
+            const recentTyping = Date.now() - lastInputFocusAtRef.current < 1500;
+            const anomaly = detectViewportShrinkAnomaly(
+                base,
+                enteredFullscreenRef.current,
+                recentTyping,
+            );
 
             if (anomaly.isSuspicious) {
                 triggerKioskSecurityEvent(
@@ -410,22 +545,23 @@ export const useExamAntiCheat = ({
                     anomaly.detail ||
                         'Terdeteksi layar terbelah (split-screen) atau jendela melayang',
                     {
-                        active: true,
-                        reason: 'window_resized',
-                        message:
-                            'Ukuran layar menyusut secara tidak wajar (split-screen atau jendela melayang). Kembalikan jendela ke tampilan penuh.',
+                        overlayPayload: {
+                            active: true,
+                            reason: 'window_resized',
+                            message: continueWithPermission
+                                ? 'Ukuran layar menyusut (split-screen atau jendela melayang). Kembalikan ke layar penuh dalam 8 detik agar sesi tidak terkunci otomatis.'
+                                : 'Ukuran layar menyusut secara tidak wajar (split-screen atau jendela melayang). Kembalikan jendela ke tampilan penuh.',
+                        },
                     },
                 );
             } else {
-                setKioskViolationOverlay((prev) =>
-                    prev?.reason === 'window_resized' ? null : prev,
-                );
+                clearRecoveryOverlayForReason('window_resized');
             }
         };
 
         const handleResize = () => {
             if (resizeDebounce) clearTimeout(resizeDebounce);
-            resizeDebounce = setTimeout(evaluateViewportSize, 350);
+            resizeDebounce = setTimeout(evaluateViewportSize, 450);
         };
 
         document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -441,13 +577,21 @@ export const useExamAntiCheat = ({
             window.removeEventListener('resize', handleResize);
             window.visualViewport?.removeEventListener('resize', handleResize);
         };
-    }, [isKioskMonitoringActive, isIntroOpen, isSubmitting, triggerKioskSecurityEvent]);
+    }, [
+        isKioskMonitoringActive,
+        isIntroOpen,
+        isSubmitting,
+        continueWithPermission,
+        isWithinAntiCheatGrace,
+        clearRecoveryOverlayForReason,
+        triggerKioskSecurityEvent,
+    ]);
 
     // MutationObserver Anti Floating AI Extension & Anti-Translate Guard
     useEffect(() => {
         if (!isKioskMonitoringActive || isIntroOpen || isSubmitting) return;
 
-        // Sweep any extension widgets already present before exam started
+        // Wait until page stabilization before sweeping DOM outside #root
         const initialSweepTimer = setTimeout(() => {
             if (isSubmittingRef.current) return;
             const initialSweep = sweepForeignRootOverlays();
@@ -455,11 +599,15 @@ export const useExamAntiCheat = ({
                 triggerKioskSecurityEvent(
                     initialSweep.kind === 'translate_extension' ? 'translate' : 'extension',
                     initialSweep.label || 'Terdeteksi ekstensi / elemen asing pada halaman ujian',
-                    undefined,
-                    'Ekstensi atau elemen melayang terdeteksi dan diblokir oleh sistem ujian.',
+                    {
+                        noticeMessage: initialSweep.enforceLock
+                            ? 'Ekstensi AI terdeteksi dan diblokir oleh sistem ujian.'
+                            : 'Elemen tambahan terdeteksi dan dinetralkan dari layar ujian.',
+                        enforceLock: initialSweep.enforceLock,
+                    },
                 );
             }
-        }, 0);
+        }, 1200);
 
         const handleMutations = (mutations: MutationRecord[]) => {
             if (isSubmittingRef.current) return;
@@ -475,8 +623,11 @@ export const useExamAntiCheat = ({
                         triggerKioskSecurityEvent(
                             'translate',
                             'Terdeteksi upaya terjemahan halaman otomatis',
-                            undefined,
-                            'Fitur terjemahan otomatis diblokir selama ujian berlangsung.',
+                            {
+                                noticeMessage:
+                                    'Fitur terjemahan otomatis dinonaktifkan selama ujian berlangsung.',
+                                enforceLock: false,
+                            },
                         );
                     }
                     continue;
@@ -493,8 +644,11 @@ export const useExamAntiCheat = ({
                     if (!(node instanceof HTMLElement)) continue;
 
                     if (isInsideReactRoot) {
-                        // Only check for Google Translate <font> wrappers or explicit extension widgets injected inside #root
                         const cls = typeof node.className === 'string' ? node.className : '';
+                        const insideDescriptor = `${node.id || ''} ${cls} ${node.tagName}`;
+                        if (BENIGN_EXTENSION_PATTERN.test(insideDescriptor)) {
+                            continue;
+                        }
                         if (
                             node.tagName === 'FONT' ||
                             /goog-te|skiptranslate|translated-(ltr|rtl)/i.test(cls)
@@ -502,14 +656,12 @@ export const useExamAntiCheat = ({
                             triggerKioskSecurityEvent(
                                 'translate',
                                 'Terdeteksi upaya terjemahan teks soal otomatis',
-                                undefined,
-                                'Terjemahan otomatis dilarang selama ujian.',
+                                {
+                                    noticeMessage: 'Terjemahan otomatis dilarang selama ujian.',
+                                    enforceLock: false,
+                                },
                             );
-                        } else if (
-                            /monica|sider|liner|harpa|chatgpt|perplexity|merlin|maxai|questionai|gauth/i.test(
-                                `${node.id || ''} ${cls}`,
-                            )
-                        ) {
+                        } else if (AI_EXTENSION_PATTERN.test(insideDescriptor)) {
                             try {
                                 node.style.setProperty('display', 'none', 'important');
                                 node.remove();
@@ -519,8 +671,10 @@ export const useExamAntiCheat = ({
                             triggerKioskSecurityEvent(
                                 'extension',
                                 'Terdeteksi ekstensi AI disuntikkan ke halaman ujian',
-                                undefined,
-                                'Ekstensi AI terdeteksi dan dinetralkan oleh sistem.',
+                                {
+                                    noticeMessage: 'Ekstensi AI terdeteksi dan dinetralkan oleh sistem.',
+                                    enforceLock: true,
+                                },
                             );
                         }
                         continue;
@@ -531,10 +685,15 @@ export const useExamAntiCheat = ({
                         triggerKioskSecurityEvent(
                             scan.kind === 'translate_extension' ? 'translate' : 'extension',
                             scan.label || 'Terdeteksi ekstensi AI / elemen asing pada halaman ujian',
-                            undefined,
-                            scan.kind === 'translate_extension'
-                                ? 'Pengaya penerjemah diblokir selama ujian.'
-                                : 'Ekstensi AI atau jendela asing terdeteksi dan ditutup oleh sistem.',
+                            {
+                                noticeMessage:
+                                    scan.kind === 'translate_extension'
+                                        ? 'Pengaya penerjemah dinetralkan selama ujian.'
+                                        : scan.enforceLock
+                                          ? 'Ekstensi AI terdeteksi dan ditutup oleh sistem.'
+                                          : 'Elemen melayang eksternal dinetralkan dari layar ujian.',
+                                enforceLock: scan.enforceLock,
+                            },
                         );
                     }
                 }
@@ -572,7 +731,7 @@ export const useExamAntiCheat = ({
 
         const handleViolation = (type: 'soft' | 'hard', reason: string) => {
             const currentIsPR = (examMode || '').trim().toUpperCase() === 'PR';
-            if (isSubmittingRef.current || currentIsPR) return;
+            if (isSubmittingRef.current || currentIsPR || isWithinAntiCheatGrace()) return;
 
             const timestamp = new Date().toLocaleTimeString();
             logRef.current.push(`[${timestamp}] Pelanggaran: ${reason}`);
@@ -588,7 +747,7 @@ export const useExamAntiCheat = ({
         };
 
         const handleVisibilityChange = () => {
-            if (document.hidden && !isSubmittingRef.current) {
+            if (document.hidden && !isSubmittingRef.current && !isWithinAntiCheatGrace()) {
                 handleViolation('hard', 'Meninggalkan halaman / beralih aplikasi');
             }
         };
@@ -602,7 +761,7 @@ export const useExamAntiCheat = ({
         };
 
         const handleBlur = () => {
-            if (isSubmittingRef.current) return;
+            if (isSubmittingRef.current || isWithinAntiCheatGrace()) return;
 
             const activeEl = document.activeElement;
             const isTypingField =
@@ -618,16 +777,18 @@ export const useExamAntiCheat = ({
 
             if (blurTimeout) clearTimeout(blurTimeout);
             blurTimeout = setTimeout(() => {
-                if (document.hidden && !isSubmittingRef.current) {
+                if (isSubmittingRef.current || isWithinAntiCheatGrace()) return;
+                if (document.hidden) {
                     handleViolation('hard', 'Meninggalkan halaman ujian');
-                } else if (!document.hasFocus() && !isSubmittingRef.current) {
+                } else if (!document.hasFocus()) {
                     handleViolation('soft', 'Kehilangan fokus sementara / notifikasi');
                 }
             }, softLogDelayMs);
 
             if (notifLockTimeout) clearTimeout(notifLockTimeout);
             notifLockTimeout = setTimeout(() => {
-                if (!isSubmittingRef.current && (!document.hasFocus() || document.hidden)) {
+                if (isSubmittingRef.current || isWithinAntiCheatGrace()) return;
+                if (!document.hasFocus() || document.hidden) {
                     handleViolation(
                         'hard',
                         `Melihat notifikasi / kehilangan fokus lebih dari ${Math.round(hardLockDelayMs / 1000)} detik`,
@@ -660,7 +821,17 @@ export const useExamAntiCheat = ({
             window.removeEventListener('blur', handleBlur);
             window.removeEventListener('focus', handleFocus);
         };
-    }, [examMode, detectBehavior, continueWithPermission, student.class, storageKey, answersRef, logRef, isIntroOpen]);
+    }, [
+        examMode,
+        detectBehavior,
+        continueWithPermission,
+        student.class,
+        storageKey,
+        answersRef,
+        logRef,
+        isIntroOpen,
+        isWithinAntiCheatGrace,
+    ]);
 
     // Handle Exam Force Stopped by Teacher
     useEffect(() => {

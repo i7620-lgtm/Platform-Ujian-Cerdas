@@ -82,7 +82,8 @@ export const CertificateDOM: React.FC<CertificateDOMProps> = ({
   const classLevelPlaceholder = classLevel || "Semester 1";
   const datePlaceholder = date || new Date().toISOString();
 
-  const d = new Date(datePlaceholder);
+  const parsedDate = new Date(datePlaceholder);
+  const d = isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
   const day = d.toLocaleDateString("id-ID", { weekday: "long" });
   const dateStr = d.toLocaleDateString("id-ID", {
     year: "numeric",

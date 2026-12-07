@@ -1200,6 +1200,8 @@ BEGIN
         UPDATE public.results
         SET status = 'in_progress',
             unlock_token = NULL,
+            device_id = NULL,
+            answers = COALESCE(answers, '{}'::jsonb) - '_deviceId',
             activity_log = v_log,
             updated_at = NOW()
         WHERE id = v_row.id;
