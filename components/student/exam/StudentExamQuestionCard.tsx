@@ -61,8 +61,17 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
       ? buildMediaUsageKey(examCode, studentId, q.id, "video")
       : undefined;
 
-  const safeAudioUrl = useMemo(() => getSafeAudioUrl(q.audioUrl), [q.audioUrl]);
-  const safeVideoUrl = useMemo(() => getSafeVideoUrl(q.videoUrl), [q.videoUrl]);
+  const rawAudio = q.audioUrl || (q as any).audio_url || (q as any).audio;
+  const rawScript =
+    q.listeningScript ||
+    (q as any).listening_script ||
+    (q as any).script ||
+    (q as any).transcript ||
+    (q as any).audio_script;
+  const rawVideo = q.videoUrl || (q as any).video_url;
+
+  const safeAudioUrl = useMemo(() => getSafeAudioUrl(rawAudio), [rawAudio]);
+  const safeVideoUrl = useMemo(() => getSafeVideoUrl(rawVideo), [rawVideo]);
 
   const renderedStimulus = useMemo(
     () =>
@@ -70,7 +79,7 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
         q.questionText,
         q.chartData,
         safeAudioUrl,
-        q.listeningScript,
+        rawScript,
         optimizeHtml,
         isPreview ? undefined : q.maxMediaPlays,
         audioUsageKey,
@@ -80,7 +89,7 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
       q.questionText,
       q.chartData,
       safeAudioUrl,
-      q.listeningScript,
+      rawScript,
       optimizeHtml,
       isPreview,
       q.maxMediaPlays,
@@ -168,11 +177,11 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
             </h2>
           </div>
           <div className="flex-1 min-w-0">
-            {(safeAudioUrl || q.listeningScript) && !hasInlineAudioMarker && (
+            {(safeAudioUrl || rawScript) && !hasInlineAudioMarker && (
               <div className="mb-4">
                 <AudioPlayer
                   src={safeAudioUrl}
-                  script={q.listeningScript}
+                  script={rawScript}
                   isTeacher={Boolean(isPreview)}
                   maxPlays={q.maxMediaPlays}
                   usageKey={audioUsageKey}

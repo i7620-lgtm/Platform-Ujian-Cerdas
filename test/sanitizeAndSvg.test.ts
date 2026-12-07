@@ -6,13 +6,17 @@ import {
   repairAndSanitizeAiSvgInHtml,
   sanitizeSvgElementInDom,
 } from "../utils/svgRepair";
+import { renderToStaticMarkup } from "react-dom/server";
+import { renderQuestionTextWithChart } from "../components/student/exam/QuestionStimulusRenderer";
 import {
+  getSafeAudioUrl,
   isBlockedSvgDataUrl,
   isExternalRehostableImageUrl,
   isWhitelistedAudioUrl,
   isWhitelistedImageUrl,
   isWhitelistedVideoUrl,
 } from "../utils/mediaWhitelist";
+import { sanitizeQuestionForTurso } from "../shared/tursoCryptoCore";
 import { insertSvgIntoQuestionText } from "../components/teacher/views/externalAiParser";
 
 describe("HTML, SMIL 2D SVG & Media Whitelist Security", () => {
@@ -174,6 +178,85 @@ describe("HTML, SMIL 2D SVG & Media Whitelist Security", () => {
       const result = insertSvgIntoQuestionText(text, sampleSvg);
 
       expect(result.indexOf("Berapakah hasil")).toBeLessThan(result.indexOf("<svg"));
+    });
+  });
+
+  describe("Listening Audio & Stimulus Script Validation", () => {
+    it("converts Google Drive view URL to direct streaming audio URL", () => {
+      const driveUrl = "https://drive.google.com/file/d/1a2B3c4D5e6F7g/view?usp=sharing";
+      const safe = getSafeAudioUrl(driveUrl);
+      expect(safe).toBe("https://drive.google.com/uc?export=download&id=1a2B3c4D5e6F7g");
+    });
+
+    it("converts Dropbox share URL to direct raw audio stream URL", () => {
+      const dropboxUrl = "https://www.dropbox.com/s/xyz123/conversation.mp3?dl=0";
+      const safe = getSafeAudioUrl(dropboxUrl);
+      expect(safe).toBe("https://www.dropbox.com/s/xyz123/conversation.mp3?raw=1");
+    });
+
+    it("permits safe audio data URLs including m4a iOS voice recordings", () => {
+      const m4aData = "data:audio/m4a;base64,AAAAHGZ0eXBtcDQyAAAAAWlzb20=";
+      expect(isWhitelistedAudioUrl(m4aData)).toBe(true);
+      expect(getSafeAudioUrl(m4aData)).toBe(m4aData);
+    });
+
+    it("preserves listeningScript when sanitizing questions for Turso/student delivery", () => {
+      const fullQuestion = {
+        id: "q-listening-1",
+        questionText: "Dengarkan percakapan berikut!\n\n[AUDIO_STIMULUS]\n\nWhat time does Mina wake up?",
+        questionType: "MULTIPLE_CHOICE",
+        options: ["At 5", "At 6"],
+        correctAnswer: "At 5",
+        solutionSteps: "Mina mentions waking at 5.",
+        explanation: "Clear from audio.",
+        listeningScript: "Man: What time do you wake up? Woman: At five o'clock.",
+      };
+
+      const sanitized = sanitizeQuestionForTurso(fullQuestion);
+
+      expect(sanitized.listeningScript).toBe("Man: What time do you wake up? Woman: At five o'clock.");
+      expect(sanitized.correctAnswer).toBeUndefined();
+      expect(sanitized.solutionSteps).toBeUndefined();
+      expect(sanitized.explanation).toBeUndefined();
+    });
+
+    it("renders AudioPlayer at [AUDIO_STIMULUS] and never leaks raw [AUDIO_STIMULUS] string", () => {
+      const qText = "Dengarkan percakapan berikut dengan saksama!\n\n[AUDIO_STIMULUS]\n\nWhat time does Mina get up on Saturday?";
+      const script = "Man: What time do you usually get up on Saturday, Mina? Woman: At half past five.";
+
+      const renderedNode = renderQuestionTextWithChart(
+        qText,
+        undefined,
+        undefined,
+        script,
+        (h) => h,
+      );
+
+      const htmlOutput = renderToStaticMarkup(renderedNode as React.ReactElement);
+
+      expect(htmlOutput).not.toContain("[AUDIO_STIMULUS]");
+      expect(htmlOutput).toContain("Audio Listening Soal");
+      expect(htmlOutput).toContain("Dengarkan percakapan berikut dengan saksama!");
+      expect(htmlOutput).toContain("What time does Mina get up on Saturday?");
+    });
+
+    it("renders friendly listening prompt and never leaks raw [AUDIO_STIMULUS] when audio/script is absent", () => {
+      const qText = "Dengarkan pengumuman berikut dengan saksama!\n\n[AUDIO_STIMULUS]\n\nWhat will the Grade 6 students do tomorrow?";
+
+      const renderedNode = renderQuestionTextWithChart(
+        qText,
+        undefined,
+        undefined,
+        undefined,
+        (h) => h,
+      );
+
+      const htmlOutput = renderToStaticMarkup(renderedNode as React.ReactElement);
+
+      expect(htmlOutput).not.toContain("[AUDIO_STIMULUS]");
+      expect(htmlOutput).toContain("Stimulus Audio Menyimak");
+      expect(htmlOutput).toContain("Dengarkan pengumuman berikut dengan saksama!");
+      expect(htmlOutput).toContain("What will the Grade 6 students do tomorrow?");
     });
   });
 });

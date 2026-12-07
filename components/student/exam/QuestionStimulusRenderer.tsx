@@ -1,4 +1,5 @@
 import React from "react";
+import { Volume2 } from "lucide-react";
 import type { ChartData, Scene3DSpec } from "../../../types";
 import { AudioPlayer } from "../../AudioPlayer";
 import { ChartRenderer } from "../../ChartRenderer";
@@ -31,17 +32,22 @@ export const renderQuestionTextWithChart = (
 
   const hasAudio = Boolean(audioUrl || listeningScript);
   const hasInlineAudioMarker =
-    hasAudio &&
-    (/\[AUDIO_STIMULUS\]/i.test(optimized) || /data-audio="true"/i.test(optimized));
+    /\[AUDIO_STIMULUS\]/i.test(optimized) || /data-audio="true"/i.test(optimized);
 
   if (hasInlineAudioMarker) {
     optimized = optimized.replace(
-      /(?:<p[^>]*>)?\s*(?:\[AUDIO_STIMULUS\]|<span[^>]*data-audio="true"[^>]*><\/span>)\s*(?:<\/p>)?/gi,
+      /(?:<p[^>]*>)?\s*(?:\\?\[AUDIO_STIMULUS\\?\]|<span[^>]*data-audio="true"[^>]*><\/span>)\s*(?:<\/p>)?/gi,
       '<span data-audio-marker="true"></span>',
     );
   }
 
-  if (!chartData && !hasInlineAudioMarker) {
+  // Fallback purge for any stray audio stimulus markers so raw bracket text never displays
+  optimized = optimized.replace(
+    /(?:<p[^>]*>)?\s*\\?\[AUDIO_STIMULUS\\?\]\s*(?:<\/p>)?/gi,
+    hasAudio ? '<span data-audio-marker="true"></span>' : "",
+  );
+
+  if (!chartData && !hasInlineAudioMarker && !hasAudio) {
     return (
       <SafeHtmlStimulus
         html={optimized}
@@ -57,7 +63,7 @@ export const renderQuestionTextWithChart = (
   const chartNode = doc.querySelector('[data-chart="true"]');
   const audioNode = doc.querySelector('[data-audio-marker="true"]');
 
-  if (!chartNode && !hasInlineAudioMarker) {
+  if (!chartNode && !audioNode) {
     return (
       <>
         <SafeHtmlStimulus
@@ -108,13 +114,32 @@ export const renderQuestionTextWithChart = (
             ))}
             {aIdx < audioParts.length - 1 && (
               <div className="my-4">
-                <AudioPlayer
-                  src={audioUrl}
-                  script={listeningScript}
-                  isTeacher={false}
-                  maxPlays={maxMediaPlays}
-                  usageKey={audioUsageKey}
-                />
+                {hasAudio ? (
+                  <AudioPlayer
+                    src={audioUrl}
+                    script={listeningScript}
+                    isTeacher={false}
+                    maxPlays={maxMediaPlays}
+                    usageKey={audioUsageKey}
+                  />
+                ) : (
+                  <div className="bg-slate-50 dark:bg-slate-900/90 border border-indigo-100 dark:border-indigo-950/60 rounded-2xl p-3.5 shadow-sm w-full max-w-xl flex items-center gap-3">
+                    <div
+                      aria-hidden="true"
+                      className="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-900/50 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        Stimulus Audio Menyimak
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Dengarkan materi audio atau naskah percakapan yang dibacakan oleh guru/pengawas ruang ujian.
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </React.Fragment>

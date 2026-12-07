@@ -16,6 +16,7 @@ import {
 } from "./server/examContent.ts";
 import { moderateExamContentOnServer } from "./server/contentModeration.ts";
 import { handleMediaProxyRequest } from "./server/mediaProxy.ts";
+import finalizeExpiredExamsHandler from "./api/cron/finalize-expired-exams.ts";
 
 function extractBearerToken(headers: Record<string, any>): string {
   const raw = String(headers?.authorization || headers?.Authorization || "").trim();
@@ -46,6 +47,10 @@ async function startServer() {
   });
 
   app.post("/api/media-proxy", handleMediaProxyRequest);
+
+  app.all("/api/cron/finalize-expired-exams", async (req, res) => {
+    await finalizeExpiredExamsHandler(req, res);
+  });
 
   app.post("/api/moderate-content", async (req, res) => {
     try {

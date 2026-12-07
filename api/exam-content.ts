@@ -1003,7 +1003,7 @@ function sanitizeQuestionForTurso<T extends Record<string, any>>(q: T): T {
   delete clean.optionWeights;
   delete clean.imagePrompt;
   delete clean.svgPrompt;
-  delete clean.listeningScript;
+  // clean.listeningScript is required for student audio player text-to-speech stimulus
 
   if (Array.isArray(clean.trueFalseRows)) {
     clean.trueFalseRows = clean.trueFalseRows.map((row: any) => {

@@ -763,12 +763,37 @@ export class ResultService {
       });
   }
 
-  async finishAllExams(examCode: string): Promise<void> {
+  async finishAllExams(examCode: string, proctorToken?: string): Promise<void> {
+      const cleanCode = (examCode || '').trim().toUpperCase();
+      if (!cleanCode) return;
+
       try {
+          const { error: rpcError } = await supabase.rpc('teacher_finish_all_exams', {
+              p_exam_code: cleanCode,
+              p_proctor_token: proctorToken || null,
+          });
+
+          if (!rpcError) {
+              return;
+          }
+
+          const errCode = String((rpcError as { code?: string })?.code || '');
+          const errMsg = String(rpcError.message || '').toLowerCase();
+          const isMissingRpc =
+              errCode === '42883' ||
+              errCode === 'PGRST202' ||
+              errMsg.includes('could not find the function') ||
+              errMsg.includes('does not exist');
+
+          if (!isMissingRpc) {
+              console.warn("finishAllExams RPC warning:", rpcError);
+              return;
+          }
+
           const { error } = await supabase
               .from('results')
               .update({ status: 'completed' })
-              .eq('exam_code', examCode)
+              .eq('exam_code', cleanCode)
               .in('status', ['in_progress', 'force_closed']);
           if (error) {
               console.warn("finishAllExams update warning:", error);

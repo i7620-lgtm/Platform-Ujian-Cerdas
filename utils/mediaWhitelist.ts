@@ -26,7 +26,20 @@ const SAFE_RASTER_IMAGE_DATA_URL_REGEX =
   /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif)(?:;[a-z0-9=+-]+)*(?:;base64)?,[a-z0-9+/=\s%_-]+$/i;
 
 const SAFE_AUDIO_DATA_URL_REGEX =
-  /^data:audio\/(?:mpeg|mp3|wav|x-wav|ogg|webm|aac|mp4|x-m4a|flac|opus)(?:;[a-z0-9=+-]+)*(?:;base64)?,[a-z0-9+/=\s%_-]+$/i;
+  /^data:audio\/(?:mpeg|mp3|wav|wave|x-wav|ogg|webm|aac|mp4|m4a|x-m4a|flac|opus|3gpp|3gpp2|amr)(?:;[a-z0-9=+-]+)*(?:;base64)?,[a-z0-9+/=\s%_-]+$/i;
+
+const TRUSTED_AUDIO_HOSTS = new Set<string>([
+  'drive.google.com',
+  'docs.google.com',
+  'dropbox.com',
+  'www.dropbox.com',
+  'dl.dropboxusercontent.com',
+  'upload.wikimedia.org',
+  'commons.wikimedia.org',
+  'archive.org',
+  'raw.githubusercontent.com',
+  'firebasestorage.googleapis.com',
+]);
 
 const SAFE_VIDEO_DATA_URL_REGEX =
   /^data:video\/(?:mp4|webm|ogg|quicktime)(?:;[a-z0-9=+-]+)*(?:;base64)?,[a-z0-9+/=\s%_-]+$/i;
@@ -143,6 +156,14 @@ export function isWhitelistedAudioUrl(raw: unknown): boolean {
     const parsed = new URL(url);
     if (parsed.protocol === 'https:') {
       if (isSameOriginUrl(parsed)) return true;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        TRUSTED_AUDIO_HOSTS.has(host) ||
+        host.endsWith('.archive.org') ||
+        host.endsWith('.wikimedia.org')
+      ) {
+        return true;
+      }
       return isOfficialCdnHostname(parsed.hostname, parsed.pathname);
     }
     if (
@@ -223,6 +244,35 @@ export function getSafeImageUrl(raw: unknown): string | undefined {
 
 export function getSafeAudioUrl(raw: unknown): string | undefined {
   const url = normalizeCandidateUrl(raw);
+  if (!url) return undefined;
+
+  // Convert Google Drive view/share URL to direct streamable audio URL
+  if (/^https?:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=)/i.test(url)) {
+    const fileIdMatch =
+      url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+    if (fileIdMatch && fileIdMatch[1]) {
+      const directStreamUrl = `https://drive.google.com/uc?export=download&id=${fileIdMatch[1]}`;
+      if (isWhitelistedAudioUrl(directStreamUrl)) {
+        return directStreamUrl;
+      }
+    }
+  }
+
+  // Convert Dropbox share URL to direct raw streaming URL
+  if (/^https?:\/\/(?:www\.)?dropbox\.com\/s\//i.test(url)) {
+    try {
+      const parsed = new URL(url);
+      parsed.searchParams.delete('dl');
+      parsed.searchParams.set('raw', '1');
+      const rawDropboxUrl = parsed.toString();
+      if (isWhitelistedAudioUrl(rawDropboxUrl)) {
+        return rawDropboxUrl;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   return isWhitelistedAudioUrl(url) ? url : undefined;
 }
 
