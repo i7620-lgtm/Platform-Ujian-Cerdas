@@ -5,6 +5,7 @@ import { OngoingExamModal } from "./teacher/DashboardModals";
 import { storageService } from "../services/storage";
 import { LogoIcon, MoonIcon, SunIcon, LogoutIcon } from "./Icons";
 import { sanitizeHtml, parseList } from "./teacher/examUtils";
+import { sanitizeQuestionsForSave } from "./teacher/questionSaveUtils";
 import { useExamEditorStore } from "../stores/examEditorStore";
 import { showAlertModal, showToast } from "../stores/feedbackStore";
 
@@ -38,46 +39,11 @@ export const CollaboratorView: React.FC<CollaboratorViewProps> = ({
   const handleSave = async () => {
     try {
       if (token) {
-        const sanitizedQuestions = questions.map((q) => {
-          let sanitizedCorrectAnswer = q.correctAnswer;
-          if (q.correctAnswer) {
-            if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-              const parsed = parseList(q.correctAnswer, q.options);
-              sanitizedCorrectAnswer = JSON.stringify(
-                (parsed || []).map((opt) => sanitizeHtml(opt)),
-              );
-            } else {
-              sanitizedCorrectAnswer = sanitizeHtml(q.correctAnswer);
-            }
-          }
-
-          return {
-            ...q,
-            questionText: sanitizeHtml(q.questionText),
-            options: q.options
-              ? q.options.map((opt) => sanitizeHtml(opt))
-              : undefined,
-            correctAnswer: sanitizedCorrectAnswer,
-            trueFalseRows: q.trueFalseRows
-              ? q.trueFalseRows.map((row) => ({
-                  ...row,
-                  text: sanitizeHtml(row.text),
-                }))
-              : undefined,
-            matchingPairs: q.matchingPairs
-              ? q.matchingPairs.map((pair) => ({
-                  ...pair,
-                  left: sanitizeHtml(pair.left),
-                  right: sanitizeHtml(pair.right),
-                }))
-              : undefined,
-            explanation: q.explanation ? sanitizeHtml(q.explanation) : undefined,
-            hint: q.hint ? sanitizeHtml(q.hint) : undefined,
-            solutionSteps: q.solutionSteps
-              ? q.solutionSteps.map((step) => sanitizeHtml(step))
-              : undefined,
-          };
-        });
+        const sanitizedQuestions = sanitizeQuestionsForSave(
+          questions,
+          sanitizeHtml,
+          parseList,
+        );
 
         // Use specialized collaborator save
         await storageService.saveCollaboratorExam(

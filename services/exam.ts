@@ -2058,26 +2058,38 @@ export class ExamService {
                 if (q.questionText) q.questionText = this.sanitizeHtmlString(q.questionText);
                 q.questionText = await processHtmlString(q.questionText, q.id);
 
-                if (q.options) {
+                if (Array.isArray(q.options)) {
                     for (let i = 0; i < q.options.length; i++) {
-                        if (q.options[i]) q.options[i] = this.sanitizeHtmlString(q.options[i]);
-                        q.options[i] = await processHtmlString(q.options[i], `${q.id}_opt_${i}`);
+                        if (typeof q.options[i] === 'string' && q.options[i]) {
+                            q.options[i] = this.sanitizeHtmlString(q.options[i]);
+                        }
+                        if (typeof q.options[i] === 'string') {
+                            q.options[i] = await processHtmlString(q.options[i], `${q.id}_opt_${i}`);
+                        }
                     }
                 }
-                if (q.hint) {
+                if (typeof q.hint === 'string' && q.hint) {
                     q.hint = await processHtmlString(this.sanitizeHtmlString(q.hint), `${q.id}_hint`);
                 }
-                if (q.solutionSteps) {
+                if (typeof q.solutionSteps === 'string' && q.solutionSteps) {
                     q.solutionSteps = await processHtmlString(this.sanitizeHtmlString(q.solutionSteps), `${q.id}_steps`);
+                } else if (Array.isArray(q.solutionSteps)) {
+                    const joinedSteps = (q.solutionSteps as unknown[])
+                        .map((s) => this.sanitizeHtmlString(String(s ?? '')))
+                        .filter((s) => s.trim().length > 0)
+                        .join('<br/>');
+                    q.solutionSteps = joinedSteps
+                        ? await processHtmlString(joinedSteps, `${q.id}_steps`)
+                        : undefined;
                 }
-                if (q.trueFalseRows) {
-                    q.trueFalseRows = q.trueFalseRows.map((r: { text: string; answer?: boolean }) => ({ ...r, text: this.sanitizeHtmlString(r.text) }));
+                if (Array.isArray(q.trueFalseRows)) {
+                    q.trueFalseRows = q.trueFalseRows.map((r: { text: string; answer?: boolean }) => ({ ...r, text: this.sanitizeHtmlString(String(r?.text ?? '')) }));
                 }
                 if (q.categoryLabels && Array.isArray(q.categoryLabels)) {
                     q.categoryLabels = q.categoryLabels.map((l: string) => this.sanitizeHtmlString(String(l))) as [string, string];
                 }
-                if (q.matchingPairs) {
-                    q.matchingPairs = q.matchingPairs.map((p: { left: string; right: string }) => ({ left: this.sanitizeHtmlString(p.left), right: this.sanitizeHtmlString(p.right) }));
+                if (Array.isArray(q.matchingPairs)) {
+                    q.matchingPairs = q.matchingPairs.map((p: { left: string; right: string }) => ({ left: this.sanitizeHtmlString(String(p?.left ?? '')), right: this.sanitizeHtmlString(String(p?.right ?? '')) }));
                 }
                 if (q.correctAnswer && typeof q.correctAnswer === 'string') {
                     if (q.questionType === 'COMPLEX_MULTIPLE_CHOICE') {

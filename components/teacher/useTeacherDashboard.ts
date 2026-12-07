@@ -8,6 +8,7 @@ import type {
   TeacherView,
 } from "../../types";
 import { generateExamCode, sanitizeHtml, parseList } from "./examUtils";
+import { sanitizeQuestionsForSave } from "./questionSaveUtils";
 import { storageService } from "../../services/storage";
 import { useExamEditorStore, DEFAULT_EXAM_CONFIG } from "../../stores/examEditorStore";
 import { useTeacherDashboardStore } from "../../stores/teacherDashboardStore";
@@ -185,59 +186,11 @@ export const useTeacherDashboard = ({
 
     try {
       // Sanitize all questions before saving to ensure no theme-specific styles are stored
-      const sanitizedQuestions = questions.map((q) => {
-        let sanitizedCorrectAnswer = q.correctAnswer;
-        if (q.correctAnswer) {
-          if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-            const parsed = parseList(q.correctAnswer, q.options);
-            sanitizedCorrectAnswer = JSON.stringify(
-              (parsed || []).map((opt) => sanitizeHtml(opt)),
-            );
-          } else if (q.questionType === "MULTIPLE_CHOICE") {
-            try {
-              const parsed = JSON.parse(q.correctAnswer);
-              if (Array.isArray(parsed)) {
-                // If it's an array (e.g. changed from COMPLEX), take first element
-                sanitizedCorrectAnswer =
-                  parsed.length > 0 ? sanitizeHtml(parsed[0]) : "";
-              } else {
-                sanitizedCorrectAnswer = sanitizeHtml(q.correctAnswer);
-              }
-            } catch {
-              sanitizedCorrectAnswer = sanitizeHtml(q.correctAnswer);
-            }
-          } else {
-            sanitizedCorrectAnswer = sanitizeHtml(q.correctAnswer);
-          }
-        }
-
-        return {
-          ...q,
-          questionText: sanitizeHtml(q.questionText),
-          options: q.options
-            ? q.options.map((opt) => sanitizeHtml(opt))
-            : undefined,
-          correctAnswer: sanitizedCorrectAnswer,
-          trueFalseRows: q.trueFalseRows
-            ? q.trueFalseRows.map((row) => ({
-                ...row,
-                text: sanitizeHtml(row.text),
-              }))
-            : undefined,
-          matchingPairs: q.matchingPairs
-            ? q.matchingPairs.map((pair) => ({
-                ...pair,
-                left: sanitizeHtml(pair.left),
-                right: sanitizeHtml(pair.right),
-              }))
-            : undefined,
-          explanation: q.explanation ? sanitizeHtml(q.explanation) : undefined,
-          hint: q.hint ? sanitizeHtml(q.hint) : undefined,
-          solutionSteps: q.solutionSteps
-            ? q.solutionSteps.map((step) => sanitizeHtml(step))
-            : undefined,
-        };
-      });
+      const sanitizedQuestions = sanitizeQuestionsForSave(
+        questions,
+        sanitizeHtml,
+        parseList,
+      );
 
       const code = editingExam ? editingExam.code : (generatedCode || generateExamCode());
       const now = new Date();
