@@ -12,7 +12,12 @@ import { sanitizeHtml } from "../../teacher/examUtils";
 import { AudioPlayer } from "../../AudioPlayer";
 import { ProtectedVideoPlayer } from "../../ProtectedVideoPlayer";
 import { buildMediaUsageKey } from "../../../utils/mediaPlayLimit";
-import { getSafeAudioUrl, getSafeVideoUrl } from "../../../utils/mediaWhitelist";
+import { getSafeVideoUrl } from "../../../utils/mediaWhitelist";
+import {
+  extractAudioUrlFromQuestion,
+  extractListeningScriptFromQuestion,
+  hasInlineAudioStimulusMarker,
+} from "../../../utils/audioStimulusHelper";
 import { MultipleChoiceView } from "../question-types/MultipleChoiceView";
 import { TrueFalseView } from "../question-types/TrueFalseView";
 import { MatchingView } from "../question-types/MatchingView";
@@ -61,16 +66,10 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
       ? buildMediaUsageKey(examCode, studentId, q.id, "video")
       : undefined;
 
-  const rawAudio = q.audioUrl || (q as any).audio_url || (q as any).audio;
-  const rawScript =
-    q.listeningScript ||
-    (q as any).listening_script ||
-    (q as any).script ||
-    (q as any).transcript ||
-    (q as any).audio_script;
+  const safeAudioUrl = useMemo(() => extractAudioUrlFromQuestion(q), [q]);
+  const rawScript = useMemo(() => extractListeningScriptFromQuestion(q), [q]);
   const rawVideo = q.videoUrl || (q as any).video_url;
 
-  const safeAudioUrl = useMemo(() => getSafeAudioUrl(rawAudio), [rawAudio]);
   const safeVideoUrl = useMemo(() => getSafeVideoUrl(rawVideo), [rawVideo]);
 
   const renderedStimulus = useMemo(
@@ -104,9 +103,7 @@ export const StudentExamQuestionCard: React.FC<StudentExamQuestionCardProps> = R
   }, [showHints, isHintExpanded, q.hint, optimizeHtml]);
 
   const hasInlineAudioMarker = useMemo(
-    () =>
-      /\[AUDIO_STIMULUS\]/i.test(q.questionText) ||
-      /data-audio="true"/i.test(q.questionText),
+    () => hasInlineAudioStimulusMarker(q.questionText),
     [q.questionText],
   );
 

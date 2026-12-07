@@ -1456,6 +1456,27 @@ GRANT SELECT (
     answers, activity_log, updated_at, location, device_id
 ) ON public.results TO anon;
 
+-- Helper normalisasi tag target kelas agar format "Sekolah-Kelas", "Sekolah - Kelas", dan "(jumlah)" dianggap setara
+CREATE OR REPLACE FUNCTION public._uc_norm_class_target(raw_text TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+IMMUTABLE
+AS $uc_func$
+DECLARE
+    v_s TEXT;
+BEGIN
+    v_s := TRIM(COALESCE(raw_text, ''));
+    IF v_s = '' THEN
+        RETURN '';
+    END IF;
+    v_s := REGEXP_REPLACE(v_s, '(\s*\(\s*\d+\s*\)|:\s*\d+)\s*$', '', 'g');
+    v_s := REGEXP_REPLACE(v_s, '\s*::\s*', '-', 'g');
+    v_s := REGEXP_REPLACE(v_s, '\s*-\s*', '-', 'g');
+    v_s := REGEXP_REPLACE(v_s, '\s+', ' ', 'g');
+    RETURN LOWER(TRIM(v_s));
+END;
+$uc_func$;
+
 -- ====================================================================
 -- RPC 6: Pendaftaran Sekolah Peserta & Pengaturan Sesi (Tanpa Melemahkan RLS exams)
 -- Mengizinkan guru tamu / pengguna non-author mendaftarkan sekolah, siswa, & sesi
@@ -1602,7 +1623,7 @@ BEGIN
         END LOOP;
     END IF;
 
-    -- Bangun targetClasses tanpa duplikat
+    -- Bangun targetClasses tanpa duplikat (setara meski beda spasi tanda hubung atau kapasitas)
     IF jsonb_typeof(v_config->'targetClasses') = 'array' THEN
         SELECT COALESCE(array_agg(elem), ARRAY[]::TEXT[])
         INTO v_existing_targets
@@ -1611,7 +1632,10 @@ BEGIN
 
     FOREACH v_cls IN ARRAY v_classes LOOP
         v_full_cls := v_school_name || ' - ' || v_cls;
-        IF NOT (v_full_cls = ANY(v_existing_targets)) THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM unnest(v_existing_targets) AS existing_t
+            WHERE public._uc_norm_class_target(existing_t) = public._uc_norm_class_target(v_full_cls)
+        ) THEN
             v_existing_targets := array_append(v_existing_targets, v_full_cls);
         END IF;
     END LOOP;
@@ -1710,8 +1734,14 @@ BEGIN
             FOR v_idx IN 0 .. (jsonb_array_length(v_existing_sessions) - 1) LOOP
                 v_sess := v_existing_sessions->v_idx;
                 IF v_sess->>'id' = v_sess_id THEN
-                    v_sess_targets := COALESCE(v_sess->'targetClasses', '[]'::jsonb);
-                    IF NOT (v_sess_targets ? v_full_cls) THEN
+                    v_sess_targets := CASE
+                        WHEN jsonb_typeof(v_sess->'targetClasses') = 'array' THEN v_sess->'targetClasses'
+                        ELSE '[]'::jsonb
+                    END;
+                    IF NOT EXISTS (
+                        SELECT 1 FROM jsonb_array_elements_text(v_sess_targets) AS st
+                        WHERE public._uc_norm_class_target(st) = public._uc_norm_class_target(v_full_cls)
+                    ) THEN
                         v_sess_targets := v_sess_targets || to_jsonb(v_full_cls);
                         v_sess := jsonb_set(v_sess, '{targetClasses}', v_sess_targets, TRUE);
                         v_existing_sessions := jsonb_set(v_existing_sessions, ARRAY[v_idx::TEXT], v_sess, TRUE);
@@ -1762,8 +1792,14 @@ BEGIN
 
             IF v_found_idx >= 0 THEN
                 v_sess := v_existing_sessions->v_found_idx;
-                v_sess_targets := COALESCE(v_sess->'targetClasses', '[]'::jsonb);
-                IF NOT (v_sess_targets ? v_full_cls) THEN
+                v_sess_targets := CASE
+                    WHEN jsonb_typeof(v_sess->'targetClasses') = 'array' THEN v_sess->'targetClasses'
+                    ELSE '[]'::jsonb
+                END;
+                IF NOT EXISTS (
+                    SELECT 1 FROM jsonb_array_elements_text(v_sess_targets) AS st
+                    WHERE public._uc_norm_class_target(st) = public._uc_norm_class_target(v_full_cls)
+                ) THEN
                     v_sess_targets := v_sess_targets || to_jsonb(v_full_cls);
                     v_sess := jsonb_set(v_sess, '{targetClasses}', v_sess_targets, TRUE);
                     v_existing_sessions := jsonb_set(v_existing_sessions, ARRAY[v_found_idx::TEXT], v_sess, TRUE);

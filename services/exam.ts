@@ -30,6 +30,8 @@ import { useTursoSessionStore } from '../stores/tursoSessionStore';
 import { extractSafeKisiKisiItems, type KisiKisiItem } from '../shared/kisiKisiUtils';
 import { evaluateExamContentScheduleGate } from '../shared/examScheduleGate';
 import { safeLocalStorage } from '../utils/legacyPolyfills';
+import { hasMissingAudioStimulusData } from '../utils/audioStimulusHelper';
+import { isSessionTargetTagEquivalent } from '../components/teacher/dailySessionClassUtils';
 
 export { ModerationError };
 
@@ -903,7 +905,18 @@ export class ExamService {
                     const metaCfg = freshMeta.config as Record<string, any>;
                     const dbTargets = Array.isArray(dbConfig.targetClasses) ? dbConfig.targetClasses : [];
                     const metaTargets = Array.isArray(metaCfg.targetClasses) ? metaCfg.targetClasses : [];
-                    const mergedTargets = Array.from(new Set([...dbTargets, ...metaTargets]));
+                    const mergedTargets = [...dbTargets];
+                    for (const mt of metaTargets) {
+                        const cleanMt = String(mt || '').trim();
+                        if (!cleanMt) continue;
+                        if (
+                            !mergedTargets.some((dt) =>
+                                isSessionTargetTagEquivalent(String(dt || ''), cleanMt, dbConfig.schoolName)
+                            )
+                        ) {
+                            mergedTargets.push(cleanMt);
+                        }
+                    }
 
                     const dbStudents = Array.isArray(dbConfig.registeredStudents) ? dbConfig.registeredStudents : [];
                     const metaStudents = Array.isArray(metaCfg.registeredStudents) ? metaCfg.registeredStudents : [];
@@ -1335,7 +1348,8 @@ export class ExamService {
                         localCached &&
                         localCached.version === pubMeta.version &&
                         Array.isArray(localCached.questions) &&
-                        localCached.questions.length > 0
+                        localCached.questions.length > 0 &&
+                        !hasMissingAudioStimulusData(localCached.questions)
                     ) {
                         preloadedTursoQuestions = localCached.questions;
                     }
@@ -1437,9 +1451,28 @@ export class ExamService {
             questions: Question[];
         } | null;
 
-        if (Array.isArray(preloadedTursoQuestions) && preloadedTursoQuestions.length > 0) {
+        const hasUsableLocalCache = Boolean(
+            localCached &&
+            localCached.version === examVersion &&
+            Array.isArray(localCached.questions) &&
+            localCached.questions.length > 0 &&
+            !hasMissingAudioStimulusData(localCached.questions)
+        );
+        let staleAudioFallback: Question[] | null = null;
+        let forceFreshOrigin = Boolean(
+            localCached &&
+            localCached.version === examVersion &&
+            Array.isArray(localCached.questions) &&
+            hasMissingAudioStimulusData(localCached.questions)
+        );
+
+        if (
+            Array.isArray(preloadedTursoQuestions) &&
+            preloadedTursoQuestions.length > 0 &&
+            !hasMissingAudioStimulusData(preloadedTursoQuestions)
+        ) {
             loadedQuestions = preloadedTursoQuestions;
-        } else if (localCached && localCached.version === examVersion && Array.isArray(localCached.questions) && localCached.questions.length > 0) {
+        } else if (hasUsableLocalCache && localCached) {
             loadedQuestions = localCached.questions;
             if (!resolvedConfig && localCached.config) {
                 resolvedConfig = localCached.config;
@@ -1453,16 +1486,22 @@ export class ExamService {
                         throw new Error('EXAM_NOT_STARTED_YET');
                     }
                     if (decrypted?.bundle && Array.isArray(decrypted.bundle.questions) && decrypted.bundle.questions.length > 0) {
-                        loadedQuestions = decrypted.bundle.questions;
                         if (decrypted.bundle.config) {
                             resolvedConfig = decrypted.bundle.config;
                         }
-                        await offlineService.saveLocalProgress(localCacheKey, {
-                            version: decrypted.bundle.version || examVersion,
-                            config: resolvedConfig,
-                            questions: loadedQuestions,
-                            savedAt: Date.now()
-                        });
+                        if (hasMissingAudioStimulusData(decrypted.bundle.questions)) {
+                            // Stale Turso payload created before listeningScript retention fix: heal from origin /test?fresh=1
+                            staleAudioFallback = decrypted.bundle.questions;
+                            forceFreshOrigin = true;
+                        } else {
+                            loadedQuestions = decrypted.bundle.questions;
+                            await offlineService.saveLocalProgress(localCacheKey, {
+                                version: decrypted.bundle.version || examVersion,
+                                config: resolvedConfig,
+                                questions: loadedQuestions,
+                                savedAt: Date.now()
+                            });
+                        }
                     }
                 } catch (tursoErr: any) {
                     if (tursoErr?.message === 'EXAM_NOT_STARTED_YET') {
@@ -1485,9 +1524,13 @@ export class ExamService {
                             /* ignore */
                         }
                     }
+                    const freshSuffix = forceFreshOrigin ? '&fresh=1' : '';
                     const response = await fetch(
-                        `/api/exam-content/${cleanCode}/test?v=${examVersion}&preview=${isPreview}`,
-                        Object.keys(testHeaders).length > 0 ? { headers: testHeaders } : undefined
+                        `/api/exam-content/${cleanCode}/test?v=${examVersion}&preview=${isPreview}${freshSuffix}`,
+                        {
+                            ...(Object.keys(testHeaders).length > 0 ? { headers: testHeaders } : {}),
+                            ...(forceFreshOrigin ? { cache: 'no-store' as RequestCache } : {}),
+                        }
                     );
                     const contentType = response.headers.get('content-type') || '';
                     if (contentType.includes('application/json')) {
@@ -1565,6 +1608,8 @@ export class ExamService {
                 const localExams = await this.getLocalTeacherExamsAsync();
                 if (localExams[cleanCode] && Array.isArray(localExams[cleanCode].questions) && localExams[cleanCode].questions.length > 0) {
                     loadedQuestions = isPreview ? localExams[cleanCode].questions : localExams[cleanCode].questions.map(q => this.stripAnswersFromQuestion(q));
+                } else if (staleAudioFallback && staleAudioFallback.length > 0) {
+                    loadedQuestions = staleAudioFallback;
                 } else if (localCached && Array.isArray(localCached.questions) && localCached.questions.length > 0) {
                     loadedQuestions = localCached.questions;
                 } else {
@@ -1610,13 +1655,21 @@ export class ExamService {
         const cleanCode = (code || '').trim().toUpperCase();
         if (!cleanCode) return null;
 
+        let staleAudioFallback: Question[] | null = null;
+        let forceFreshOrigin = false;
+
         try {
             const cached = await offlineService.getLocalProgress(`edge_bundle_${cleanCode}`) as {
                 version?: number;
                 questions?: Question[];
             } | null;
             if (cached && cached.version === version && Array.isArray(cached.questions) && cached.questions.length > 0) {
-                return cached.questions;
+                if (hasMissingAudioStimulusData(cached.questions)) {
+                    staleAudioFallback = cached.questions;
+                    forceFreshOrigin = true;
+                } else {
+                    return cached.questions;
+                }
             }
         } catch { /* ignore */ }
 
@@ -1624,13 +1677,18 @@ export class ExamService {
             try {
                 const decrypted = await fetchAndDecryptTursoExamBundle(cleanCode, { isPreview: false });
                 if (decrypted?.bundle && Array.isArray(decrypted.bundle.questions) && decrypted.bundle.questions.length > 0) {
-                    await offlineService.saveLocalProgress(`edge_bundle_${cleanCode}`, {
-                        version: decrypted.bundle.version || version,
-                        config: decrypted.bundle.config,
-                        questions: decrypted.bundle.questions,
-                        savedAt: Date.now(),
-                    });
-                    return decrypted.bundle.questions;
+                    if (hasMissingAudioStimulusData(decrypted.bundle.questions)) {
+                        staleAudioFallback = decrypted.bundle.questions;
+                        forceFreshOrigin = true;
+                    } else {
+                        await offlineService.saveLocalProgress(`edge_bundle_${cleanCode}`, {
+                            version: decrypted.bundle.version || version,
+                            config: decrypted.bundle.config,
+                            questions: decrypted.bundle.questions,
+                            savedAt: Date.now(),
+                        });
+                        return decrypted.bundle.questions;
+                    }
                 }
             } catch {
                 /* fall through to Vercel Edge */
@@ -1638,11 +1696,21 @@ export class ExamService {
         }
 
         try {
-            const response = await fetch(`/api/exam-content/${cleanCode}/test?v=${version}`);
+            const freshSuffix = forceFreshOrigin ? '&fresh=1' : '';
+            const response = await fetch(
+                `/api/exam-content/${cleanCode}/test?v=${version}${freshSuffix}`,
+                forceFreshOrigin ? { cache: 'no-store' } : undefined
+            );
             const contentType = response.headers.get('content-type') || '';
             if (response.ok && contentType.includes('application/json')) {
                 const json = await response.json();
                 if (json.success && Array.isArray(json.questions)) {
+                    await offlineService.saveLocalProgress(`edge_bundle_${cleanCode}`, {
+                        version: json.version || version,
+                        config: json.config,
+                        questions: json.questions,
+                        savedAt: Date.now(),
+                    });
                     return json.questions as Question[];
                 }
             }
@@ -1663,7 +1731,7 @@ export class ExamService {
             // ignore
         }
 
-        return null;
+        return staleAudioFallback;
     }
 
     /**

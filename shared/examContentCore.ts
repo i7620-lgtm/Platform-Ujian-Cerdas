@@ -600,18 +600,21 @@ export async function getExamMetaBundle(
 export async function getStudentQuestionBundle(
   rawCode: string,
   requestedVersion?: number,
-  isPreview = false
+  isPreview = false,
+  options?: { fresh?: boolean }
 ) {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!code) {
     return { success: false as const, status: 400, error: 'EXAM_CODE_REQUIRED' };
   }
 
+  const forceFresh = Boolean(options?.fresh);
   const modeKey = isPreview ? 'preview' : 'std';
   const cacheKey = `${code}:${requestedVersion || 'latest'}:${modeKey}`;
-  const cached =
-    memoryBundleCache.get(cacheKey) ||
-    (!isPreview ? memoryBundleCache.get(`${code}:latest:std`) : undefined);
+  const cached = !forceFresh
+    ? memoryBundleCache.get(cacheKey) ||
+      (!isPreview ? memoryBundleCache.get(`${code}:latest:std`) : undefined)
+    : undefined;
 
   if (
     cached &&
@@ -1041,6 +1044,7 @@ export async function handleExamTestRequest(params: {
   code: string;
   versionNum?: number;
   isPreview?: boolean;
+  fresh?: boolean;
   ifNoneMatch?: string;
   bearerToken?: string;
   proctorToken?: string;
@@ -1065,7 +1069,9 @@ export async function handleExamTestRequest(params: {
   }
 
   const effectivePreview = Boolean(params.isPreview && hasStaffAuth);
-  const bundle = await getStudentQuestionBundle(code, params.versionNum, effectivePreview);
+  const bundle = await getStudentQuestionBundle(code, params.versionNum, effectivePreview, {
+    fresh: params.fresh,
+  });
 
   if (!bundle.success) {
     return {
@@ -1090,7 +1096,7 @@ export async function handleExamTestRequest(params: {
     }
   }
 
-  if (!effectivePreview) {
+  if (!effectivePreview && !params.fresh) {
     const etag = `"${code}-v${bundle.version}"`;
     const cacheHeaders: Record<string, string> = {
       ETag: etag,

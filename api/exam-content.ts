@@ -624,18 +624,21 @@ async function getExamMetaBundle(
 async function getStudentQuestionBundle(
   rawCode: string,
   requestedVersion?: number,
-  isPreview = false
+  isPreview = false,
+  options?: { fresh?: boolean }
 ) {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!code) {
     return { success: false as const, status: 400, error: 'EXAM_CODE_REQUIRED' };
   }
 
+  const forceFresh = Boolean(options?.fresh);
   const modeKey = isPreview ? 'preview' : 'std';
   const cacheKey = `${code}:${requestedVersion || 'latest'}:${modeKey}`;
-  const cached =
-    memoryBundleCache.get(cacheKey) ||
-    (!isPreview ? memoryBundleCache.get(`${code}:latest:std`) : undefined);
+  const cached = !forceFresh
+    ? memoryBundleCache.get(cacheKey) ||
+      (!isPreview ? memoryBundleCache.get(`${code}:latest:std`) : undefined)
+    : undefined;
 
   if (
     cached &&
@@ -1467,6 +1470,35 @@ function validateAndNormalizeSchoolRegistration(raw: any, examConfig?: Record<st
   return { ok: true as const, data: { schoolName, classes, students, assignments } };
 }
 
+function normApiTargetClassKey(raw: string): string {
+  const clean = String(raw || '')
+    .replace(/(?:\s*\(\s*\d+\s*\)|:\s*\d+)\s*$/, '')
+    .trim();
+  if (!clean) return '';
+  const resolved = resolveRegSchoolAndClassFromTag(clean, '');
+  const normSchool = resolved.schoolName
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const normClass = (resolved.className || clean)
+    .toLowerCase()
+    .replace(/^(?:kelas|kls)\s+/i, '')
+    .replace(/[^a-z0-9]/g, '')
+    .trim();
+  if (!normClass) return clean.toLowerCase();
+  return `${normSchool}::${normClass}`;
+}
+
+function pushApiUniqueTargetClass(list: string[], candidate: string): void {
+  const clean = String(candidate || '').trim();
+  if (!clean) return;
+  const candidateKey = normApiTargetClassKey(clean);
+  if (!list.some((item) => normApiTargetClassKey(item) === candidateKey)) {
+    list.push(clean);
+  }
+}
+
 function mergeSchoolRegistrationIntoConfig(currentConfigRaw: Record<string, any> | null | undefined, registration: any) {
   const currentConfig =
     currentConfigRaw && typeof currentConfigRaw === 'object' ? { ...currentConfigRaw } : {};
@@ -1474,8 +1506,13 @@ function mergeSchoolRegistrationIntoConfig(currentConfigRaw: Record<string, any>
   const existingTargetClasses: string[] = Array.isArray(currentConfig.targetClasses)
     ? [...currentConfig.targetClasses]
     : [];
-  const newClassesWithSchool = registration.classes.map((c: string) => `${registration.schoolName} - ${c}`);
-  const updatedTargetClasses = Array.from(new Set([...existingTargetClasses, ...newClassesWithSchool]));
+  const newClassesWithSchool: string[] = [];
+  const updatedTargetClasses = [...existingTargetClasses];
+  for (const c of registration.classes) {
+    const formatted = `${registration.schoolName} - ${c}`;
+    newClassesWithSchool.push(formatted);
+    pushApiUniqueTargetClass(updatedTargetClasses, formatted);
+  }
 
   const existingStudents: any[] = Array.isArray(currentConfig.registeredStudents)
     ? [...currentConfig.registeredStudents]
@@ -1528,7 +1565,7 @@ function mergeSchoolRegistrationIntoConfig(currentConfigRaw: Record<string, any>
       updatedSessions = updatedSessions.map((session) => {
         if (session.id === assignment.existingSessionId) {
           const list = Array.isArray(session.targetClasses) ? [...session.targetClasses] : [];
-          if (!list.includes(fullClassName)) list.push(fullClassName);
+          pushApiUniqueTargetClass(list, fullClassName);
           if (!existingLinkMap.has(session.id)) existingLinkMap.set(session.id, new Set());
           existingLinkMap.get(session.id)!.add(fullClassName);
           return { ...session, targetClasses: list };
@@ -1608,7 +1645,7 @@ function mergeSupplementalSchoolDataIntoConfig(
   registeredStudentRows?: Array<Record<string, any>>
 ): Record<string, any> {
   const baseConfig = baseConfigRaw && typeof baseConfigRaw === 'object' ? { ...baseConfigRaw } : {};
-  const targetClasses = new Set<string>(Array.isArray(baseConfig.targetClasses) ? baseConfig.targetClasses : []);
+  const targetClasses: string[] = Array.isArray(baseConfig.targetClasses) ? [...baseConfig.targetClasses] : [];
 
   const mergedStudents: any[] = Array.isArray(baseConfig.registeredStudents)
     ? [...baseConfig.registeredStudents]
@@ -1671,11 +1708,11 @@ function mergeSupplementalSchoolDataIntoConfig(
 
     if (Array.isArray(rec.targetClasses)) {
       rec.targetClasses.forEach((tc) => {
-        if (tc) targetClasses.add(tc);
+        if (tc) pushApiUniqueTargetClass(targetClasses, tc);
       });
     } else if (Array.isArray(rec.classes)) {
       rec.classes.forEach((c) => {
-        if (c) targetClasses.add(`${rec.schoolName} - ${c}`);
+        if (c) pushApiUniqueTargetClass(targetClasses, `${rec.schoolName} - ${c}`);
       });
     }
 
@@ -1767,7 +1804,7 @@ function mergeSupplementalSchoolDataIntoConfig(
     const sAbsent = cleanRegStr(row.absent_number ?? '', 30);
 
     if (sSchool && sClass) {
-      targetClasses.add(`${sSchool} - ${sClass}`);
+      pushApiUniqueTargetClass(targetClasses, `${sSchool} - ${sClass}`);
     }
     if (sName) {
       const key = regStudentDedupeKey(sSchool, sClass, sName, sAbsent);
@@ -1789,7 +1826,7 @@ function mergeSupplementalSchoolDataIntoConfig(
 
   return {
     ...baseConfig,
-    targetClasses: Array.from(targetClasses),
+    targetClasses,
     registeredStudents: mergedStudents,
     dailySessions: mergedSessions,
     enableDailyWindow: mergedSessions.length > 0 ? true : baseConfig.enableDailyWindow,
@@ -2862,6 +2899,7 @@ async function handleExamTestRequest(params: {
   code: string;
   versionNum?: number;
   isPreview?: boolean;
+  fresh?: boolean;
   ifNoneMatch?: string;
   bearerToken?: string;
   proctorToken?: string;
@@ -2882,7 +2920,9 @@ async function handleExamTestRequest(params: {
   });
 
   const effectivePreview = Boolean(params.isPreview && hasStaffAuth);
-  const bundle = await getStudentQuestionBundle(code, params.versionNum, effectivePreview);
+  const bundle = await getStudentQuestionBundle(code, params.versionNum, effectivePreview, {
+    fresh: params.fresh,
+  });
 
   if (!bundle.success) {
     const failed = bundle as { status?: number };
@@ -2908,7 +2948,7 @@ async function handleExamTestRequest(params: {
     }
   }
 
-  if (!effectivePreview) {
+  if (!effectivePreview && !params.fresh) {
     const etag = `"${code}-v${bundle.version}"`;
     const cacheHeaders: Record<string, string> = {
       ETag: etag,
@@ -3562,6 +3602,7 @@ export default async function handler(req: any, res: any) {
         code,
         versionNum,
         isPreview,
+        fresh: isFresh,
         ifNoneMatch,
         bearerToken,
         proctorToken: String(proctorToken),

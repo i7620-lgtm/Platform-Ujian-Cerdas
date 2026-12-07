@@ -30,10 +30,21 @@ export const formatMinutesToTime = (minutes: number): string => {
 };
 
 const SCHEDULE_GRADE_PREFIX_PATTERN =
-  /^(?:(?:[1-9]|1[0-2])[a-z]?|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i|kelas\s*(?:[1-9]|1[0-2]|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i|\S+))$/i;
+  /^(?:(?:[1-9]|1[0-2])[a-z]?|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i|(?:kelas|kls)\b.*)$/i;
+
+const SCHEDULE_GRADE_WITH_TRACK_PATTERN =
+  /^(?:[1-9]|1[0-2]|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)\s+(?:ipa|ips|mipa|iis|bahasa|agama|umum|reguler|unggulan)\b/i;
 
 const SCHEDULE_SCHOOL_KEYWORD_PATTERN =
-  /^(?:sd|sdn|sdi|sdit|sdk|smp|smpn|smpit|sma|sman|smait|smk|smkn|mi|min|mts|mtsn|ma|man|pkbm|sekolah|madrasah|yayasan|ponpes|bimbel|kursus|univ|universitas|institut|akademi)\d*\b/i;
+  /^(?:tk|paud|kb|ra|slb|sd|sdn|sdi|sdit|sdk|smp|smpn|smpit|sma|sman|smait|smk|smkn|mi|min|mts|mtsn|ma|man|pkbm|sekolah|madrasah|yayasan|ponpes|bimbel|kursus|univ|universitas|institut|akademi)\d*\b/i;
+
+const isGradeTokenSegment = (segment: string): boolean => {
+  const s = segment.trim();
+  return (
+    SCHEDULE_GRADE_PREFIX_PATTERN.test(s) ||
+    SCHEDULE_GRADE_WITH_TRACK_PATTERN.test(s)
+  );
+};
 
 /**
  * Memisahkan tag target kelas seperti "SD Negeri 2 Padangsambian - 6A (30)" atau "SDN2::6A"
@@ -67,7 +78,7 @@ export const parseClassTargetTag = (
     if (
       beforeFirst &&
       afterFirst &&
-      !SCHEDULE_GRADE_PREFIX_PATTERN.test(beforeFirst)
+      !isGradeTokenSegment(beforeFirst)
     ) {
       const lastIdx = working.lastIndexOf(" - ");
       if (lastIdx !== firstIdx) {
@@ -90,18 +101,36 @@ export const parseClassTargetTag = (
       }
     }
   } else if (!schoolName && working.includes("-") && !working.startsWith("-")) {
-    const dashIdx = working.indexOf("-");
-    const before = working.slice(0, dashIdx).trim();
-    const after = working.slice(dashIdx + 1).trim();
-    const looksLikeSchool =
-      !SCHEDULE_GRADE_PREFIX_PATTERN.test(before) &&
-      (SCHEDULE_SCHOOL_KEYWORD_PATTERN.test(before) ||
-        before.includes(" ") ||
-        before.length > 5);
+    const firstIdx = working.indexOf("-");
+    const lastIdx = working.lastIndexOf("-");
+    const beforeFirst = working.slice(0, firstIdx).trim();
+    const afterFirst = working.slice(firstIdx + 1).trim();
+    const beforeLast = working.slice(0, lastIdx).trim();
+    const afterLast = working.slice(lastIdx + 1).trim();
 
-    if (before && after && looksLikeSchool) {
-      schoolName = before;
-      working = after;
+    let chosenBefore = beforeFirst;
+    let chosenAfter = afterFirst;
+
+    if (lastIdx !== firstIdx) {
+      const endsWithGrade =
+        /(?:^|[\s-])(?:kelas\s*\S+|kls\s*\S+|[1-9]|1[0-2]|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)$/i.test(
+          beforeLast,
+        );
+      if (!endsWithGrade && afterLast && !isGradeTokenSegment(beforeLast)) {
+        chosenBefore = beforeLast;
+        chosenAfter = afterLast;
+      }
+    }
+
+    const looksLikeSchool =
+      !isGradeTokenSegment(chosenBefore) &&
+      (SCHEDULE_SCHOOL_KEYWORD_PATTERN.test(chosenBefore) ||
+        chosenBefore.includes(" ") ||
+        chosenBefore.length > 5);
+
+    if (chosenBefore && chosenAfter && looksLikeSchool) {
+      schoolName = chosenBefore;
+      working = chosenAfter;
     }
   }
 

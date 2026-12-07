@@ -5,6 +5,8 @@ import { AudioPlayer } from "../../AudioPlayer";
 import { ChartRenderer } from "../../ChartRenderer";
 import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
 import { Scene3DViewer } from "../../Scene3DViewer";
+import { hasInlineAudioStimulusMarker } from "../../../utils/audioStimulusHelper";
+import { getSafeAudioUrl } from "../../../utils/mediaWhitelist";
 
 export const renderQuestionTextWithChart = (
   html: string,
@@ -23,31 +25,29 @@ export const renderQuestionTextWithChart = (
       "",
     );
   }
-  if (/\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]/i.test(optimized)) {
+  const hasChartMarker = /\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]/i.test(optimized);
+  if (hasChartMarker) {
     optimized = optimized.replace(
       /(?:<p>)?\s*\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]\s*(?:<\/p>)?/gi,
       '<span data-chart="true"></span>',
     );
   }
 
-  const hasAudio = Boolean(audioUrl || listeningScript);
-  const hasInlineAudioMarker =
-    /\[AUDIO_STIMULUS\]/i.test(optimized) || /data-audio="true"/i.test(optimized);
+  let effectiveAudioUrl = getSafeAudioUrl(audioUrl);
+  const cleanScript =
+    typeof listeningScript === "string" && listeningScript.trim().length > 0
+      ? listeningScript.trim()
+      : undefined;
+  const hasInlineAudioMarker = hasInlineAudioStimulusMarker(optimized);
 
   if (hasInlineAudioMarker) {
     optimized = optimized.replace(
-      /(?:<p[^>]*>)?\s*(?:\\?\[AUDIO_STIMULUS\\?\]|<span[^>]*data-audio="true"[^>]*><\/span>)\s*(?:<\/p>)?/gi,
+      /(?:<p[^>]*>)?\s*\\?\[AUDIO_STIMULUS\\?\]\s*(?:<\/p>)?/gi,
       '<span data-audio-marker="true"></span>',
     );
   }
 
-  // Fallback purge for any stray audio stimulus markers so raw bracket text never displays
-  optimized = optimized.replace(
-    /(?:<p[^>]*>)?\s*\\?\[AUDIO_STIMULUS\\?\]\s*(?:<\/p>)?/gi,
-    hasAudio ? '<span data-audio-marker="true"></span>' : "",
-  );
-
-  if (!chartData && !hasInlineAudioMarker && !hasAudio) {
+  if (!chartData && !hasChartMarker && !hasInlineAudioMarker && !effectiveAudioUrl && !cleanScript) {
     return (
       <SafeHtmlStimulus
         html={optimized}
@@ -60,10 +60,34 @@ export const renderQuestionTextWithChart = (
   const parser = new DOMParser();
   const doc = parser.parseFromString(optimized, "text/html");
 
-  const chartNode = doc.querySelector('[data-chart="true"]');
-  const audioNode = doc.querySelector('[data-audio-marker="true"]');
+  const chartNodes = Array.from(doc.querySelectorAll('[data-chart="true"]'));
+  const allAudioMatches = Array.from(
+    doc.querySelectorAll('[data-audio-marker="true"], [data-audio="true"], audio'),
+  );
+  const audioNodes = allAudioMatches.filter(
+    (node) => !allAudioMatches.some((other) => other !== node && other.contains(node)),
+  );
 
-  if (!chartNode && !audioNode) {
+  if (!effectiveAudioUrl && audioNodes.length > 0) {
+    for (const node of audioNodes) {
+      const audioEl = node.tagName === "AUDIO" ? node : node.querySelector("audio");
+      if (audioEl) {
+        const candidate =
+          audioEl.getAttribute("src") ||
+          audioEl.querySelector("source")?.getAttribute("src") ||
+          undefined;
+        const safeSrc = getSafeAudioUrl(candidate);
+        if (safeSrc) {
+          effectiveAudioUrl = safeSrc;
+          break;
+        }
+      }
+    }
+  }
+
+  const hasAudio = Boolean(effectiveAudioUrl || cleanScript);
+
+  if (chartNodes.length === 0 && audioNodes.length === 0) {
     return (
       <>
         <SafeHtmlStimulus
@@ -80,15 +104,15 @@ export const renderQuestionTextWithChart = (
     );
   }
 
-  if (audioNode) {
+  audioNodes.forEach((audioNode) => {
     audioNode.insertAdjacentText("beforebegin", "___AUDIO_MARKER___");
     audioNode.remove();
-  }
+  });
 
-  if (chartNode) {
+  chartNodes.forEach((chartNode) => {
     chartNode.insertAdjacentText("beforebegin", "___CHART_MARKER___");
     chartNode.remove();
-  }
+  });
 
   const newHtml = doc.body.innerHTML;
   const audioParts = newHtml.split("___AUDIO_MARKER___");
@@ -105,7 +129,7 @@ export const renderQuestionTextWithChart = (
                   html={cPart}
                   className="question-content min-w-0"
                 />
-                {cIdx < chartParts.length - 1 && (
+                {cIdx < chartParts.length - 1 && chartData && (
                   <div className="my-6 w-full max-w-3xl mx-auto">
                     <ChartRenderer data={chartData} />
                   </div>
@@ -116,8 +140,8 @@ export const renderQuestionTextWithChart = (
               <div className="my-4">
                 {hasAudio ? (
                   <AudioPlayer
-                    src={audioUrl}
-                    script={listeningScript}
+                    src={effectiveAudioUrl}
+                    script={cleanScript}
                     isTeacher={false}
                     maxPlays={maxMediaPlays}
                     usageKey={audioUsageKey}
@@ -145,7 +169,7 @@ export const renderQuestionTextWithChart = (
           </React.Fragment>
         );
       })}
-      {!chartNode && chartData && (
+      {chartNodes.length === 0 && chartData && (
         <div className="my-6 w-full max-w-3xl mx-auto">
           <ChartRenderer data={chartData} />
         </div>

@@ -1,3 +1,4 @@
+import React from "react";
 import { describe, expect, it } from "vitest";
 import { sanitizeHtml } from "../components/teacher/examUtils";
 import {
@@ -18,6 +19,13 @@ import {
 } from "../utils/mediaWhitelist";
 import { sanitizeQuestionForTurso } from "../shared/tursoCryptoCore";
 import { insertSvgIntoQuestionText } from "../components/teacher/views/externalAiParser";
+import { AudioPlayer } from "../components/AudioPlayer";
+import {
+  extractAudioUrlFromQuestion,
+  extractListeningScriptFromQuestion,
+  hasInlineAudioStimulusMarker,
+  hasMissingAudioStimulusData,
+} from "../utils/audioStimulusHelper";
 
 describe("HTML, SMIL 2D SVG & Media Whitelist Security", () => {
   it("strips dangerous XSS payloads while keeping safe formatting", () => {
@@ -220,7 +228,7 @@ describe("HTML, SMIL 2D SVG & Media Whitelist Security", () => {
       expect(sanitized.explanation).toBeUndefined();
     });
 
-    it("renders AudioPlayer at [AUDIO_STIMULUS] and never leaks raw [AUDIO_STIMULUS] string", () => {
+    it("renders AudioPlayer at [AUDIO_STIMULUS] with full interactive buttons and never auto-plays", () => {
       const qText = "Dengarkan percakapan berikut dengan saksama!\n\n[AUDIO_STIMULUS]\n\nWhat time does Mina get up on Saturday?";
       const script = "Man: What time do you usually get up on Saturday, Mina? Woman: At half past five.";
 
@@ -236,8 +244,113 @@ describe("HTML, SMIL 2D SVG & Media Whitelist Security", () => {
 
       expect(htmlOutput).not.toContain("[AUDIO_STIMULUS]");
       expect(htmlOutput).toContain("Audio Listening Soal");
+      expect(htmlOutput).toContain("Putar");
+      expect(htmlOutput).toContain("Ulangi");
+      expect(htmlOutput).toContain("1x");
+      expect(htmlOutput).toContain("Siap · Tekan Putar untuk memulai");
+      expect(htmlOutput).not.toMatch(/\bautoplay\b/i);
       expect(htmlOutput).toContain("Dengarkan percakapan berikut dengan saksama!");
       expect(htmlOutput).toContain("What time does Mina get up on Saturday?");
+    });
+
+    it("replaces Wysiwyg div[data-audio=true] placeholder cleanly with AudioPlayer", () => {
+      const qText =
+        '<p>Listen carefully!</p><div class="audio-placeholder-wrapper" data-audio="true"><div class="audio-placeholder-text">🔊 Stimulus Audio Listening (Klik \'Kelola Audio\' di toolbar untuk mengkonfigurasi)</div></div><p>Question 1</p>';
+      const script = "Speaker A: Good morning. Speaker B: Good morning.";
+
+      const renderedNode = renderQuestionTextWithChart(
+        qText,
+        undefined,
+        undefined,
+        script,
+        (h) => h,
+      );
+      const htmlOutput = renderToStaticMarkup(renderedNode as React.ReactElement);
+
+      expect(htmlOutput).not.toContain("Kelola Audio");
+      expect(htmlOutput).not.toContain("audio-placeholder-wrapper");
+      expect(htmlOutput).toContain("Audio Listening Soal");
+      expect(htmlOutput).toContain("Putar");
+      expect(htmlOutput).toContain("Ulangi");
+      expect(htmlOutput).toContain("Listen carefully!");
+      expect(htmlOutput).toContain("Question 1");
+    });
+
+    it("extracts safe inline <audio src> into AudioPlayer without autoplay", () => {
+      const qText =
+        '<p>Dengarkan rekaman berikut:</p><audio src="https://res.cloudinary.com/demo/video/upload/test.mp3" controls autoplay></audio>';
+
+      const renderedNode = renderQuestionTextWithChart(
+        qText,
+        undefined,
+        undefined,
+        undefined,
+        (h) => h,
+      );
+      const htmlOutput = renderToStaticMarkup(renderedNode as React.ReactElement);
+
+      expect(htmlOutput).toContain("https://res.cloudinary.com/demo/video/upload/test.mp3");
+      expect(htmlOutput).toContain("Putar");
+      expect(htmlOutput).toContain("Ulangi");
+      expect(htmlOutput).toContain("1x");
+      expect(htmlOutput).not.toMatch(/\bautoplay\b/i);
+    });
+
+    it("detects stale bundles missing listeningScript/audioUrl for recovery from origin", () => {
+      expect(
+        hasMissingAudioStimulusData([
+          {
+            id: "q1",
+            questionText: "Dengarkan percakapan!\n\n[AUDIO_STIMULUS]\n\nPertanyaan?",
+          },
+        ]),
+      ).toBe(true);
+
+      expect(
+        hasMissingAudioStimulusData([
+          {
+            id: "q1",
+            questionText: "Dengarkan percakapan!\n\n[AUDIO_STIMULUS]\n\nPertanyaan?",
+            listeningScript: "Man: Hello! Woman: Hi!",
+          },
+        ]),
+      ).toBe(false);
+
+      expect(
+        hasMissingAudioStimulusData([
+          {
+            id: "q2",
+            questionText: '<audio src="https://res.cloudinary.com/demo/video/upload/test.mp3"></audio>',
+          },
+        ]),
+      ).toBe(false);
+
+      expect(hasInlineAudioStimulusMarker('<div data-audio="true">placeholder</div>')).toBe(true);
+      expect(
+        extractAudioUrlFromQuestion({
+          questionText: '<audio src="https://res.cloudinary.com/demo/video/upload/sample.mp3"></audio>',
+        }),
+      ).toBe("https://res.cloudinary.com/demo/video/upload/sample.mp3");
+      expect(
+        extractListeningScriptFromQuestion({
+          audio_script: "  Speaker: Test listening script  ",
+        }),
+      ).toBe("Speaker: Test listening script");
+    });
+
+    it("renders AudioPlayer controls (Play, Reset, Speed) directly without autoplay", () => {
+      const htmlOutput = renderToStaticMarkup(
+        React.createElement(AudioPlayer, {
+          src: "https://res.cloudinary.com/demo/video/upload/test.mp3",
+          script: "Speaker: Hello students.",
+          isTeacher: false,
+        }),
+      );
+
+      expect(htmlOutput).toContain("Putar");
+      expect(htmlOutput).toContain("Ulangi");
+      expect(htmlOutput).toContain("1x");
+      expect(htmlOutput).not.toMatch(/\bautoplay\b/i);
     });
 
     it("renders friendly listening prompt and never leaks raw [AUDIO_STIMULUS] when audio/script is absent", () => {
