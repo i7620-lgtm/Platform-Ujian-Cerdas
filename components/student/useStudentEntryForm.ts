@@ -1049,11 +1049,9 @@ export const useStudentEntryForm = ({
 
       if (config.targetClasses && config.targetClasses.length > 0) {
         const matchesTarget = config.targetClasses.some((tc) => {
-          const parsedTcName = parseClassConfig(tc).name || tc;
           return (
             tc === studentClass ||
-            isClassMatch(parsedTcName, cleanClassName) ||
-            isClassMatch(tc, cleanClassName)
+            isClassMatch(tc, cleanClassName, cleanSchoolName)
           );
         });
         if (!matchesTarget) {

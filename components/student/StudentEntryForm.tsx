@@ -161,7 +161,8 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
     const check = calculateStudentAccess(
       invitationData.exam.config,
       invitationData.student.class,
-      new Date()
+      new Date(),
+      invitationData.student.schoolName,
     );
     if (!check.canAccess) {
       setScheduleNotice(check.message);
@@ -1008,7 +1009,8 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                     const check = calculateStudentAccess(
                       pendingStudentData.config,
                       pendingStudentData.studentData.class,
-                      new Date()
+                      new Date(),
+                      pendingStudentData.studentData.schoolName,
                     );
                     if (
                       check.status === "OUTSIDE_DAILY_SESSION" ||
@@ -1023,7 +1025,11 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                       };
                       useStudentScheduleStore
                         .getState()
-                        .initScheduleMonitor(examPreview, pendingStudentData.studentData.class);
+                        .initScheduleMonitor(
+                          examPreview,
+                          pendingStudentData.studentData.class,
+                          pendingStudentData.studentData.schoolName,
+                        );
                       setInvitationData({
                         exam: examPreview,
                         student: pendingStudentData.studentData,

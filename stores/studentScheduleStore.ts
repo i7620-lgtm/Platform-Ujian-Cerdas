@@ -12,9 +12,10 @@ interface StudentScheduleState {
   isSessionTimeoutModalOpen: boolean;
   activeExam: Exam | null;
   studentClass: string;
+  studentSchool: string;
 
   // Actions
-  initScheduleMonitor: (exam: Exam, studentClass?: string) => void;
+  initScheduleMonitor: (exam: Exam, studentClass?: string, studentSchool?: string) => void;
   evaluateAccess: () => StudentAccessCheckResult | null;
   setSessionTimeoutModalOpen: (isOpen: boolean) => void;
   stopTimer: () => void;
@@ -29,8 +30,9 @@ export const useStudentScheduleStore = create<StudentScheduleState>((set, get) =
   isSessionTimeoutModalOpen: false,
   activeExam: null,
   studentClass: "",
+  studentSchool: "",
 
-  initScheduleMonitor: (exam: Exam, studentClass = "") => {
+  initScheduleMonitor: (exam: Exam, studentClass = "", studentSchool = "") => {
     // Bersihkan interval sebelumnya jika ada untuk efisiensi RAM
     if (timerInterval) {
       clearInterval(timerInterval);
@@ -40,11 +42,17 @@ export const useStudentScheduleStore = create<StudentScheduleState>((set, get) =
     set({
       activeExam: exam,
       studentClass,
+      studentSchool,
       isEvaluating: true,
     });
 
     // Evaluasi pertama kali
-    const initialResult = calculateStudentAccess(exam.config, studentClass, new Date());
+    const initialResult = calculateStudentAccess(
+      exam.config,
+      studentClass,
+      new Date(),
+      studentSchool,
+    );
     set({
       accessResult: initialResult,
       isEvaluating: false,
@@ -56,15 +64,26 @@ export const useStudentScheduleStore = create<StudentScheduleState>((set, get) =
       if (!currentExam) return;
 
       const currentClass = get().studentClass;
-      const res = calculateStudentAccess(currentExam.config, currentClass, new Date());
+      const currentSchool = get().studentSchool;
+      const res = calculateStudentAccess(
+        currentExam.config,
+        currentClass,
+        new Date(),
+        currentSchool,
+      );
       set({ accessResult: res });
     }, 1000);
   },
 
   evaluateAccess: () => {
-    const { activeExam, studentClass } = get();
+    const { activeExam, studentClass, studentSchool } = get();
     if (!activeExam) return null;
-    const res = calculateStudentAccess(activeExam.config, studentClass, new Date());
+    const res = calculateStudentAccess(
+      activeExam.config,
+      studentClass,
+      new Date(),
+      studentSchool,
+    );
     set({ accessResult: res });
     return res;
   },
@@ -91,6 +110,7 @@ export const useStudentScheduleStore = create<StudentScheduleState>((set, get) =
       isSessionTimeoutModalOpen: false,
       activeExam: null,
       studentClass: "",
+      studentSchool: "",
     });
   },
 }));

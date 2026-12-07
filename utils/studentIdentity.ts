@@ -19,6 +19,9 @@ export const normalizeAbsentNumber = (raw?: string | number | null): string => {
   return cleaned.toLowerCase();
 };
 
+const GRADE_PREFIX_PATTERN =
+  /^(?:(?:[1-9]|1[0-2])[a-z]?|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i|kelas\s*(?:[1-9]|1[0-2]|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i|\S+))$/i;
+
 export const stripClassCapacity = (
   rawClass?: string | null,
 ): { schoolName: string; className: string; limit: number | null } => {
@@ -34,17 +37,54 @@ export const stripClassCapacity = (
     working = parts.slice(1).join("::").trim();
   }
 
-  const limitMatch = working.match(/^(.+?)(?:\((\d+)\))?$/);
+  const limitMatch = working.match(/^(.+?)(?:\((\d+)\)|:(\d+))?$/);
   const fullString = (limitMatch ? limitMatch[1] : working).trim();
-  const limit = limitMatch && limitMatch[2] ? parseInt(limitMatch[2], 10) : null;
+  const rawLimit = limitMatch ? limitMatch[2] || limitMatch[3] : undefined;
+  const limit = rawLimit ? parseInt(rawLimit, 10) : null;
 
   let className = fullString;
-  const dashIndex = fullString.indexOf("-");
-  if (dashIndex !== -1) {
-    if (!schoolName) {
-      schoolName = fullString.substring(0, dashIndex).trim();
+  const spacedDashIdx = fullString.indexOf(" - ");
+  if (!schoolName && spacedDashIdx !== -1) {
+    const beforeFirst = fullString.substring(0, spacedDashIdx).trim();
+    const afterFirst = fullString.substring(spacedDashIdx + 3).trim();
+    if (beforeFirst && afterFirst && !GRADE_PREFIX_PATTERN.test(beforeFirst)) {
+      const lastSpacedDashIdx = fullString.lastIndexOf(" - ");
+      if (lastSpacedDashIdx !== spacedDashIdx) {
+        const beforeLast = fullString.substring(0, lastSpacedDashIdx).trim();
+        const afterLast = fullString.substring(lastSpacedDashIdx + 3).trim();
+        const endsWithGrade =
+          /(?:^|\s)(?:kelas|kls|[1-9]|1[0-2]|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)$/i.test(
+            beforeLast,
+          );
+        if (!endsWithGrade && afterLast) {
+          schoolName = beforeLast;
+          className = afterLast;
+        } else {
+          schoolName = beforeFirst;
+          className = afterFirst;
+        }
+      } else {
+        schoolName = beforeFirst;
+        className = afterFirst;
+      }
     }
-    className = fullString.substring(dashIndex + 1).trim();
+  } else {
+    const dashIndex = fullString.indexOf("-");
+    if (!schoolName && dashIndex !== -1 && !fullString.startsWith("-")) {
+      const before = fullString.substring(0, dashIndex).trim();
+      const after = fullString.substring(dashIndex + 1).trim();
+      const looksLikeSchool =
+        !GRADE_PREFIX_PATTERN.test(before) &&
+        (before.includes(" ") ||
+          before.length > 5 ||
+          /^(sd|sdn|sdi|sdit|sdk|smp|smpn|smpit|sma|sman|smait|smk|smkn|mi|min|mts|mtsn|ma|man)\d*\b/i.test(
+            before,
+          ));
+      if (before && after && looksLikeSchool) {
+        schoolName = before;
+        className = after;
+      }
+    }
   }
 
   return { schoolName, className, limit };
@@ -236,9 +276,6 @@ const ROMAN_GRADE_MAP: Record<string, number> = {
   xi: 11,
   xii: 12,
 };
-
-const GRADE_PREFIX_PATTERN =
-  /^(?:[1-9]|1[0-2]|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i|kelas\s+\S+)$/i;
 
 export const extractCleanClassLabel = (
   rawClass?: string | null,

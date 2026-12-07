@@ -141,7 +141,12 @@ export const useExamAntiCheat = ({
                     ? parseInt(initialData.answers._startTime)
                     : null;
             const actualStartTime = storedStartTime || initialData?.timestamp || Date.now();
-            calculatedDeadline = computeStudentExamDeadline(cfg, student.class, actualStartTime);
+            calculatedDeadline = computeStudentExamDeadline(
+                cfg,
+                student.class,
+                actualStartTime,
+                student.schoolName,
+            );
         }
 
         const timeoutId = setTimeout(() => {
@@ -164,6 +169,7 @@ export const useExamAntiCheat = ({
         dailyEndTime,
         dailySessionsJson,
         student.class,
+        student.schoolName,
         initialData?.timestamp,
         initialData?.answers?._startTime,
     ]);

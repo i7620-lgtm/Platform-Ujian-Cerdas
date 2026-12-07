@@ -576,7 +576,12 @@ const App: React.FC = () => {
 
       // Check schedule before allowing entry, EXCEPT returning students eligible for overtime resumption
       if (!isPreview) {
-          const access = calculateStudentAccess(exam.config, resolvedStudent.class, new Date());
+          const access = calculateStudentAccess(
+            exam.config,
+            resolvedStudent.class,
+            new Date(),
+            resolvedStudent.schoolName,
+          );
           if (!access.canAccess) {
               const resumeStatus = res?.status || localProgressForResume?.status || (localProgressForResume ? 'in_progress' : undefined);
               const resumeStartStr = res?.answers?._startTime || localProgressForResume?.answers?._startTime;

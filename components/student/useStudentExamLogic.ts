@@ -1311,6 +1311,7 @@ export const useStudentExamLogic = ({
         student.class,
         actualStartTimeMs,
         Date.now(),
+        student.schoolName,
       );
 
       if (
@@ -1328,7 +1329,7 @@ export const useStudentExamLogic = ({
     checkOvertimeGrace();
     const interval = setInterval(checkOvertimeGrace, 3000);
     return () => clearInterval(interval);
-  }, [activeExam.config, student.class, initialData?.timestamp]);
+  }, [activeExam.config, student.class, student.schoolName, initialData?.timestamp]);
 
   return {
     formatTime,

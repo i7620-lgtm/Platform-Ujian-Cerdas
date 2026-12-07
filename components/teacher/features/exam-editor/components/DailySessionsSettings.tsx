@@ -48,7 +48,7 @@ export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
   const availableTargetClasses = useMemo(() => {
     if (!config.targetClasses || !Array.isArray(config.targetClasses)) return [];
     return config.targetClasses
-      .map((c) => c.split(":")[0].trim())
+      .map((c) => c.replace(/:\s*\d+\s*$/, "").trim())
       .filter(Boolean);
   }, [config.targetClasses]);
 
