@@ -1276,7 +1276,7 @@ export const useStudentExamLogic = ({
     );
     cleaned = cleaned.replace(
       /<img /g,
-      '<img loading="lazy" class="rounded-lg shadow-sm border border-slate-100 dark:border-slate-700 max-w-full max-h-[50vh] object-contain h-auto" ',
+      '<img loading="lazy" class="rounded-lg shadow-sm bg-white border border-slate-200 dark:border-slate-600 max-w-full max-h-[50vh] object-contain h-auto" ',
     );
     cleaned = cleaned.replace(
       /<video(?![^>]*\bpreload=)/gi,

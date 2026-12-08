@@ -45,8 +45,11 @@ interface CustomTooltipProps {
 const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
   if (active && payload && payload.length) {
     return (
-      <div className="bg-white/95 backdrop-blur-md dark:bg-slate-800/95 p-4 border-2 border-indigo-100 dark:border-indigo-900/50 shadow-2xl rounded-2xl z-[100] min-w-[200px] mx-auto transform -translate-x-1/2 left-1/2 relative">
-        <p className="font-black text-slate-800 dark:text-slate-100 mb-2 border-b border-slate-100 dark:border-slate-700 pb-2 text-center">
+      <div
+        style={{ colorScheme: "light", forcedColorAdjust: "none" }}
+        className="bg-white/95 backdrop-blur-md p-4 border-2 border-indigo-100 shadow-2xl rounded-2xl z-[100] min-w-[200px] mx-auto transform -translate-x-1/2 left-1/2 relative text-slate-900"
+      >
+        <p className="font-black text-slate-800 mb-2 border-b border-slate-100 pb-2 text-center">
           {label}
         </p>
         {payload.map(
@@ -62,10 +65,10 @@ const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
                 className="w-4 h-4 rounded-md shadow-sm"
                 style={{ backgroundColor: entry.color }}
               />
-              <span className="text-slate-600 dark:text-slate-400 font-medium">
+              <span className="text-slate-600 font-medium">
                 {entry.name}:
               </span>
-              <span className="font-black text-indigo-600 dark:text-indigo-400 text-base">
+              <span className="font-black text-indigo-600 text-base">
                 {entry.value}
               </span>
             </div>
@@ -465,18 +468,19 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox =
             }
           : undefined
       }
+      style={{ colorScheme: "light", forcedColorAdjust: "none" }}
       className={`chart-renderer-container w-full ${
         isLightbox
           ? "h-full min-h-[320px] flex"
           : ["venn", "relation", "cartesian"].includes(type)
           ? "h-auto max-w-[380px] mx-auto flex cursor-pointer hover:border-indigo-400 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           : "min-h-[190px] h-[230px] sm:h-[260px] max-h-[35vh] max-w-[460px] mx-auto flex cursor-pointer hover:border-indigo-400 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-      } flex-col bg-white dark:bg-slate-900/50 p-2.5 sm:p-3.5 my-1.5 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 shadow-sm transition-all relative group select-none`}
+      } flex-col bg-white text-slate-900 p-2.5 sm:p-3.5 my-1.5 rounded-2xl border border-dashed border-slate-300 shadow-sm transition-all relative group select-none`}
     >
       {title && (
         <h3
           aria-hidden="true"
-          className="text-center font-bold mb-1 text-slate-800 dark:text-white tracking-tight text-sm sm:text-base shrink-0 px-2 truncate"
+          className="text-center font-bold mb-1 text-slate-800 tracking-tight text-sm sm:text-base shrink-0 px-2 truncate"
         >
           {title}
         </h3>

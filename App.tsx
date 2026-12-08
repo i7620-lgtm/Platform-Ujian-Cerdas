@@ -126,10 +126,12 @@ const App: React.FC = () => {
   useEffect(() => {
     if (darkMode) {
         document.documentElement.classList.add('dark');
+        document.documentElement.style.colorScheme = 'dark';
         document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#0f172a');
         try { localStorage.setItem('theme', 'dark'); } catch { /* ignore */ }
     } else {
         document.documentElement.classList.remove('dark');
+        document.documentElement.style.colorScheme = 'light';
         document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#ffffff');
         try { localStorage.setItem('theme', 'light'); } catch { /* ignore */ }
     }

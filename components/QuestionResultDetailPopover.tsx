@@ -210,7 +210,7 @@ export const QuestionResultDetailPopover: React.FC<
               );
             }
             const proseClass =
-              "font-medium text-slate-800 dark:text-slate-200 prose prose-sm max-w-none dark:prose-invert leading-relaxed [&_img]:max-w-full [&_img]:max-h-72 [&_img]:object-contain [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 dark:[&_img]:border-slate-700 [&_img]:bg-white dark:[&_img]:bg-slate-900 [&_img]:p-1 [&_img]:mx-auto [&_img]:my-2 [&_svg]:max-w-full [&_svg]:max-h-72 [&_svg]:mx-auto [&_svg]:my-2 [&_table]:w-auto [&_table]:max-w-full [&_table]:overflow-x-auto";
+              "font-medium text-slate-800 dark:text-slate-200 prose prose-sm max-w-none dark:prose-invert leading-relaxed [&_img]:max-w-full [&_img]:max-h-72 [&_img]:object-contain [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 dark:[&_img]:border-slate-600 [&_img]:bg-white [&_img]:p-1 [&_img]:mx-auto [&_img]:my-2 [&_svg]:max-w-full [&_svg]:max-h-72 [&_svg]:mx-auto [&_svg]:my-2 [&_table]:w-auto [&_table]:max-w-full [&_table]:overflow-x-auto";
 
             if (!question.chartData) {
               return (
@@ -266,11 +266,14 @@ export const QuestionResultDetailPopover: React.FC<
             const safeImageUrl = getSafeImageUrl(question.imageUrl);
             if (!safeImageUrl) return null;
             return (
-              <div className="mt-2.5 flex flex-col items-center justify-center p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              <div
+                style={{ colorScheme: "light", forcedColorAdjust: "none" }}
+                className="mt-2.5 flex flex-col items-center justify-center p-2 rounded-xl bg-white text-slate-900 border border-slate-200 dark:border-slate-600"
+              >
                 <img
                   src={safeImageUrl}
                   alt={`Stimulus Soal #${questionIndex + 1}`}
-                  className="max-w-full max-h-64 sm:max-h-72 object-contain rounded-lg shadow-2xs cursor-pointer hover:opacity-95"
+                  className="max-w-full max-h-64 sm:max-h-72 object-contain bg-white rounded-lg shadow-2xs cursor-pointer hover:opacity-95"
                   loading="lazy"
                   referrerPolicy="no-referrer"
                   onClick={(e) => {

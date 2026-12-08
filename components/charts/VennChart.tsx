@@ -14,11 +14,16 @@ export const VennChart: React.FC<{ data: ChartData }> = ({ data }) => {
     const vTotal = d[4] ?? "";
 
     return (
-      <div className="w-full h-auto flex items-center justify-center relative">
+      <div
+        style={{ colorScheme: "light", forcedColorAdjust: "none" }}
+        className="w-full h-auto flex items-center justify-center relative bg-white text-slate-900 rounded-xl"
+      >
         <svg
           viewBox="0 0 400 300"
-          className="w-full max-w-[340px] max-h-[35vh] h-auto cursor-zoom-in zoomable-svg"
+          style={{ colorScheme: "light", forcedColorAdjust: "none", backgroundColor: "#ffffff" }}
+          className="w-full max-w-[340px] max-h-[35vh] h-auto cursor-zoom-in zoomable-svg bg-white rounded-xl"
         >
+          <rect x="0" y="0" width="400" height="300" fill="#FFFFFF" />
           {/* Universe Rectangle */}
           <rect
             x="10"
@@ -136,11 +141,16 @@ export const VennChart: React.FC<{ data: ChartData }> = ({ data }) => {
     const vTotal = d[8] ?? "";
 
     return (
-      <div className="w-full h-auto flex items-center justify-center relative">
+      <div
+        style={{ colorScheme: "light", forcedColorAdjust: "none" }}
+        className="w-full h-auto flex items-center justify-center relative bg-white text-slate-900 rounded-xl"
+      >
         <svg
           viewBox="0 0 500 450"
-          className="w-full max-w-[500px] h-auto"
+          style={{ colorScheme: "light", forcedColorAdjust: "none", backgroundColor: "#ffffff" }}
+          className="w-full max-w-[500px] h-auto bg-white rounded-xl"
         >
+          <rect x="0" y="0" width="500" height="450" fill="#FFFFFF" />
           {/* Universe Rectangle */}
           <rect
             x="10"

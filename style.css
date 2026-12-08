@@ -471,12 +471,16 @@
 
   /* Ensure images, tables, and diagrams inside questions and options are compact and don't overflow */
   .option-content img,
-  .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
   .option-content canvas:not([data-scene3d-canvas="true"]):not([data-scene3d-viewer] *),
   .wysiwyg-content img,
   .wysiwyg-content canvas:not([data-scene3d-canvas="true"]):not([data-scene3d-viewer] *),
   .prose img,
-  .prose canvas:not([data-scene3d-canvas="true"]):not([data-scene3d-viewer] *) {
+  .prose canvas:not([data-scene3d-canvas="true"]):not([data-scene3d-viewer] *),
+  .question-content img,
+  .student-question-text img,
+  .lightbox-html-container img,
+  .lightbox-svg-container img {
     max-width: min(100%, 280px);
     width: auto;
     max-height: 220px;
@@ -484,16 +488,30 @@
     object-fit: contain;
     display: inline-block;
     margin: 0.35rem auto;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    forced-color-adjust: none !important;
     border-radius: 0.5rem;
     border: 1px solid #e2e8f0;
     cursor: zoom-in;
     transition: transform 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
   }
 
-  /* High-precision AI SVGs in question stems: readable light card surface & generous detail scale */
+  .lightbox-html-container img,
+  .lightbox-svg-container img {
+    max-width: 88vw;
+    max-height: 78vh;
+    cursor: default;
+  }
+
+  /* High-precision AI SVGs in question stems: permanent solid white surface unaffected by app or OS dark mode */
   .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
   .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
-  .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+  .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .student-question-text svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .lightbox-html-container svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .lightbox-svg-container svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
     max-width: min(100%, 480px);
     width: auto;
     max-height: 360px;
@@ -502,7 +520,10 @@
     display: block;
     margin: 0.5rem auto;
     padding: 0.25rem;
-    background-color: #ffffff;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    forced-color-adjust: none !important;
     border-radius: 0.75rem;
     border: 1px solid #e2e8f0;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
@@ -510,26 +531,45 @@
     transition: transform 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
   }
 
+  .lightbox-html-container svg:not(.katex *):not(.math-visual *):not(.lucide),
+  .lightbox-svg-container svg:not(.katex *):not(.math-visual *):not(.lucide) {
+    max-width: 100%;
+    max-height: 72vh;
+    cursor: default;
+  }
+
   .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
     max-width: min(100%, 220px);
     max-height: 170px;
-    background-color: #ffffff;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    forced-color-adjust: none !important;
     padding: 0.2rem;
+  }
+
+  /* Prevent Android / Sharp Aquos OS Force Dark or high-contrast mode from inverting SVG vector colors */
+  svg:not(.katex *):not(.lucide):not([data-scene3d-viewer] *),
+  svg:not(.katex *):not(.lucide):not([data-scene3d-viewer] *) :is(text, tspan, rect, path, circle, ellipse, polygon, polyline, line) {
+    color-scheme: light !important;
+    forced-color-adjust: none !important;
   }
 
   .dark .option-content img,
   .dark .wysiwyg-content img,
   .dark .prose img,
+  .dark .question-content img,
+  .dark .student-question-text img,
   .dark .wysiwyg-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
   .dark .prose svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
   .dark .question-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
+  .dark .student-question-text svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *),
   .dark .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
-    border-color: #334155;
-  }
-
-  .dark .option-content svg:not(.katex *):not(.math-visual *):not(.geometry-shape *):not(.geometry-shape):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
-    background-color: #ffffff;
-    color: #0f172a;
+    border-color: #475569;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    forced-color-adjust: none !important;
   }
 
   .wysiwyg-content img:hover,
@@ -547,6 +587,9 @@
     max-width: 100% !important;
     margin: 0.5rem auto !important;
     text-align: center !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    forced-color-adjust: none !important;
   }
 
   /* Compact paragraph margin when paragraph holds an image, SVG diagram, or visual */
@@ -572,9 +615,20 @@
     margin: 0.25rem auto !important;
     max-width: 250px !important;
     width: auto !important;
+    padding: 0.375rem;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    forced-color-adjust: none !important;
+    border-radius: 0.75rem;
+    border: 1px solid #e2e8f0;
     line-height: 1;
     user-select: none;
     cursor: zoom-in;
+  }
+
+  .dark .geometry-shape {
+    border-color: #475569;
   }
 
   .geometry-shape svg,
@@ -587,6 +641,10 @@
     max-height: min(30vh, 180px) !important;
     width: auto !important;
     height: auto !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    forced-color-adjust: none !important;
     border-radius: 0 !important;
   }
 
@@ -668,16 +726,16 @@
 
   /* --- Aggressive Dark Mode Text Visibility Fixes --- */
   
-  /* 1. For Options: Force text content to inherit color without overriding SVG strokes/fills. */
+  /* 1. For Options: Force text content to inherit color without overriding images, SVGs, or visual wrappers. */
   .dark .option-content,
-  .dark .option-content :not(svg):not(svg *):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
+  .dark .option-content :not(img):not(svg):not(svg *):not(.ai-svg-wrapper):not(.ai-svg-wrapper *):not(.geometry-shape):not(.geometry-shape *):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
       color: inherit !important;
       background-color: transparent !important;
   }
 
-  /* 2. For General Content (Prose/Editor): Target text containers to strip black colors, but respect structure & interactive 3D/Chart widgets */
-  .dark .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *),
-  .dark .prose :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
+  /* 2. For General Content (Prose/Editor): Target text containers to strip black colors, but respect structure & interactive 3D/Chart/Visual widgets */
+  .dark .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(.ai-svg-wrapper):not(.ai-svg-wrapper *):not(.geometry-shape):not(.geometry-shape *):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *),
+  .dark .prose :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(.ai-svg-wrapper):not(.ai-svg-wrapper *):not(.geometry-shape):not(.geometry-shape *):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
       color: inherit !important;
       background-color: transparent !important;
   }
@@ -697,9 +755,9 @@
   /* --- Aggressive Light Mode Text Visibility Fixes --- */
   /* Prevent dark mode artifacts (black background, white text) from breaking light mode */
   
-  /* 1. Force transparent background (kecuali mark, 3D viewer, dan ChartRenderer) */
-  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(mark):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *),
-  .prose :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(mark):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
+  /* 1. Force transparent background (kecuali mark, media, 3D viewer, dan ChartRenderer) */
+  .wysiwyg-content :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(mark):not(.ai-svg-wrapper):not(.ai-svg-wrapper *):not(.geometry-shape):not(.geometry-shape *):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *),
+  .prose :is(span, p, div, font, b, i, u, strong, em, h1, h2, h3, h4, h5, h6, li, blockquote, pre):not(mark):not(.ai-svg-wrapper):not(.ai-svg-wrapper *):not(.geometry-shape):not(.geometry-shape *):not([data-scene3d-viewer]):not([data-scene3d-viewer] *):not([data-chart-renderer]):not([data-chart-renderer] *) {
       background-color: transparent !important;
   }
 
@@ -851,8 +909,9 @@
 
 }
 
-/* --- Recharts Dark Mode Fixes --- */
-.dark .recharts-text {
+/* --- Recharts Dark Mode Fixes (scoped outside permanent white stimulus charts) --- */
+.dark :not([data-chart-renderer="true"]) > .recharts-responsive-container .recharts-text,
+.dark :not([data-chart-renderer="true"]) .recharts-text {
   fill: #cbd5e1;
 }
 .dark .recharts-cartesian-grid-horizontal line,
@@ -869,6 +928,25 @@
 }
 .dark .recharts-legend-item-text {
   color: #cbd5e1 !important;
+}
+
+/* Lock ChartRenderer stimulus graphs & diagrams to crisp dark ink on solid #FFFFFF */
+.chart-renderer-container,
+.dark .chart-renderer-container {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  color-scheme: light !important;
+  forced-color-adjust: none !important;
+}
+.dark .chart-renderer-container .recharts-text {
+  fill: #334155 !important;
+}
+.dark .chart-renderer-container .recharts-cartesian-grid-horizontal line,
+.dark .chart-renderer-container .recharts-cartesian-grid-vertical line {
+  stroke: #cbd5e1 !important;
+}
+.dark .chart-renderer-container .recharts-legend-item-text {
+  color: #1e293b !important;
 }
 
 /* --- Fix KaTeX Issues with Tailwind --- */

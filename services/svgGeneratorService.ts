@@ -18,7 +18,28 @@ export function cleanSvgString(raw: string): string {
   if (!cleaned.includes('xmlns="http://www.w3.org/2000/svg"')) {
     cleaned = cleaned.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
   }
-  return fixSvgXmlEntities(cleaned);
+  const fixedXml = fixSvgXmlEntities(cleaned);
+  if (typeof window !== "undefined" && typeof DOMParser !== "undefined") {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(`<body>${fixedXml}</body>`, "text/html");
+      const svgEl = doc.body.querySelector("svg");
+      if (svgEl) {
+        if (!svgEl.getAttribute("style")?.includes("color-scheme")) {
+          const existingStyle = svgEl.getAttribute("style") || "";
+          const prefix = existingStyle.trim() ? `${existingStyle.replace(/;\s*$/, "")}; ` : "";
+          svgEl.setAttribute(
+            "style",
+            `${prefix}color-scheme: light; forced-color-adjust: none; background-color: #ffffff; color: #0f172a;`,
+          );
+        }
+        return doc.body.innerHTML;
+      }
+    } catch {
+      // Fallback to raw cleaned XML
+    }
+  }
+  return fixedXml;
 }
 
 /**

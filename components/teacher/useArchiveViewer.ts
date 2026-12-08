@@ -343,11 +343,13 @@ export const useArchiveViewer = ({
     const isDark = document.documentElement.classList.contains("dark");
     if (isDark) {
       document.documentElement.classList.remove("dark");
+      document.documentElement.style.colorScheme = "light";
     }
     setTimeout(() => {
       window.print();
       if (isDark) {
         document.documentElement.classList.add("dark");
+        document.documentElement.style.colorScheme = "dark";
       }
     }, 100);
   };

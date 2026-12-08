@@ -75,6 +75,8 @@ function reencodeRasterImageDataUrl(dataUrl: string, maxDim = 1024): Promise<str
           resolve(dataUrl);
           return;
         }
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
         resolve(canvas.toDataURL("image/webp", 0.78));
       } catch {

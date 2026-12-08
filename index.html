@@ -8,6 +8,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#4F46E5" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="google" content="notranslate" />
     
     <!-- Polyfills for older browsers (Chrome < 85, Safari 12-15, iOS WebViews) -->
@@ -118,7 +119,10 @@
           const supportDarkMode = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : false;
           if (localTheme === 'dark' || (!localTheme && supportDarkMode)) {
             document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
             document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0f172a');
+          } else {
+            document.documentElement.style.colorScheme = 'light';
           }
         } catch (e) {}
       })();
