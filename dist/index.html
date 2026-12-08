@@ -8,6 +8,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#4F46E5" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="google" content="notranslate" />
     
     <!-- Polyfills for older browsers (Chrome < 85, Safari 12-15, iOS WebViews) -->
@@ -118,23 +119,26 @@
           const supportDarkMode = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : false;
           if (localTheme === 'dark' || (!localTheme && supportDarkMode)) {
             document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
             document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0f172a');
+          } else {
+            document.documentElement.style.colorScheme = 'light';
           }
         } catch (e) {}
       })();
     </script>
 
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script type="module" crossorigin src="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/index-CuTF4CcI.js"></script>
-  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/vendor-state-BkdiDyJR.js">
-  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/vendor-react-core-2V3kco81.js">
-  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/vendor-jspdf-BC9sqMAt.js">
-  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/vendor-supabase-CE-RBHCd.js">
-  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/vendor-math-markdown-DFyCsq4P.js">
-  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/vendor-charts-XSL_jP57.js">
-  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/vendor-xlsx-DBOTn8CS.js">
-  <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/vendor-math-markdown-HfFzUNiF.css">
-  <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-31ecc912e30f/dist/assets/index-D39sRJjO.css">
+  <script type="module" crossorigin src="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/index-CT8N13Jp.js"></script>
+  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/vendor-state-BkdiDyJR.js">
+  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/vendor-react-core-2V3kco81.js">
+  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/vendor-jspdf-C09KDrwI.js">
+  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/vendor-supabase-CE-RBHCd.js">
+  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/vendor-math-markdown-CVcpSIVw.js">
+  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/vendor-charts-XSL_jP57.js">
+  <link rel="modulepreload" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/vendor-xlsx-DBOTn8CS.js">
+  <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/vendor-math-markdown-C-ChZp4P.css">
+  <link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-42d5c6a63b02/dist/assets/index-XggXHsXS.css">
 <link rel="manifest" href="/manifest.webmanifest"></head>
   <body class="bg-[#FAFAFA] dark:bg-slate-900 font-sans text-slate-900 dark:text-slate-100 antialiased selection:bg-indigo-100 selection:text-indigo-700 transition-colors duration-300">
     <div id="root"></div>
