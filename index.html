@@ -10,10 +10,42 @@
     <meta name="theme-color" content="#4F46E5" />
     <meta name="google" content="notranslate" />
     
-    <!-- Polyfill for process and global so Node modules don't crash -->
+    <!-- Polyfills for older browsers (Chrome < 85, Safari 12-15, iOS WebViews) -->
     <script>
       window.global = window;
+      window.globalThis = typeof globalThis !== 'undefined' ? globalThis : window;
       window.process = { env: {} };
+      if (!window.crypto) { window.crypto = {}; }
+      if (typeof window.crypto.randomUUID !== 'function') {
+        window.crypto.randomUUID = function() {
+          return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+            var r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
+            return v.toString(16);
+          });
+        };
+      }
+      if (typeof window.structuredClone !== 'function') {
+        window.structuredClone = function(obj) {
+          if (obj === null || obj === undefined) return obj;
+          try { return JSON.parse(JSON.stringify(obj)); } catch (e) { return obj; }
+        };
+      }
+      try {
+        var _testK = '__uc_probe__';
+        window.localStorage.setItem(_testK, '1');
+        window.localStorage.removeItem(_testK);
+      } catch (e) {
+        var _memStore = {};
+        try {
+          var _origSet = window.localStorage && window.localStorage.setItem ? window.localStorage.setItem.bind(window.localStorage) : null;
+          if (_origSet) {
+            window.localStorage.setItem = function(k, v) {
+              _memStore[k] = String(v);
+              try { _origSet(k, v); } catch (err) {}
+            };
+          }
+        } catch (err) {}
+      }
     </script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/core-js/3.37.0/minified.js"></script>
     

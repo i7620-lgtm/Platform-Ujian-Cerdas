@@ -1,3 +1,5 @@
+import { fallbackLocalStorage, safeLocalStorage } from "./legacyPolyfills";
+
 export interface MediaPlayUsageState {
   used: number;
   active: boolean;
@@ -15,7 +17,7 @@ export const buildMediaUsageKey = (
 const readRawUsageState = (storageKey: string): MediaPlayUsageState => {
   if (typeof window === "undefined") return { used: 0, active: false };
   try {
-    const raw = window.localStorage.getItem(storageKey);
+    const raw = safeLocalStorage.getItem(storageKey);
     if (!raw) return { used: 0, active: false };
     const parsed = JSON.parse(raw) as Partial<MediaPlayUsageState>;
     const used =
@@ -32,7 +34,7 @@ const readRawUsageState = (storageKey: string): MediaPlayUsageState => {
 const writeRawUsageState = (storageKey: string, state: MediaPlayUsageState): void => {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(storageKey, JSON.stringify(state));
+    safeLocalStorage.setItem(storageKey, JSON.stringify(state));
   } catch {
     // ignore storage quota errors
   }
@@ -128,8 +130,8 @@ export const clearExamMediaPlayCounts = (
   studentId: string,
 ): void => {
   if (typeof window === "undefined") return;
+  const prefix = `${STORAGE_PREFIX}${examCode}_${studentId}_`;
   try {
-    const prefix = `${STORAGE_PREFIX}${examCode}_${studentId}_`;
     const keysToRemove: string[] = [];
     for (let i = 0; i < window.localStorage.length; i++) {
       const k = window.localStorage.key(i);
@@ -138,7 +140,21 @@ export const clearExamMediaPlayCounts = (
       }
     }
     for (const k of keysToRemove) {
-      window.localStorage.removeItem(k);
+      safeLocalStorage.removeItem(k);
+    }
+  } catch {
+    // ignore native storage enumeration error
+  }
+  try {
+    const memKeys: string[] = [];
+    for (let i = 0; i < fallbackLocalStorage.length; i++) {
+      const k = fallbackLocalStorage.key(i);
+      if (k && k.startsWith(prefix)) {
+        memKeys.push(k);
+      }
+    }
+    for (const k of memKeys) {
+      fallbackLocalStorage.removeItem(k);
     }
   } catch {
     // ignore

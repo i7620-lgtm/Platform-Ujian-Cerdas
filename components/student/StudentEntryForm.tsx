@@ -64,6 +64,10 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
     absentNumber,
     setAbsentNumber,
     isCheckingCode,
+    codeDetectionStatus,
+    detectedExamSubject,
+    isExamDetected,
+    areIdentityFieldsLocked,
     error,
     unlockError,
     setUnlockError,
@@ -97,6 +101,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
     setRetakeChoiceData,
     handleRetakeChoiceViewResult,
     handleRetakeChoiceStartOver,
+    prepareRetakeSession,
   } = useStudentEntryForm({ initialCode, onLoginSuccess, onViewResult });
 
   const [isNameDropdownOpen, setIsNameDropdownOpen] = useState(false);
@@ -161,7 +166,8 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
     const check = calculateStudentAccess(
       invitationData.exam.config,
       invitationData.student.class,
-      new Date()
+      new Date(),
+      invitationData.student.schoolName,
     );
     if (!check.canAccess) {
       setScheduleNotice(check.message);
@@ -224,7 +230,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
               {lockedTitle}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-6 leading-relaxed">
-              {error ? error : `Akun "${fullName}" (Kelas ${studentClass}, No ${absentNumber}) sedang aktif atau dihentikan paksa.`}
+              {error ? error : `Akun "${fullName}" (Kelas ${studentClass}, Nomor ${absentNumber}) sedang aktif atau dihentikan paksa.`}
               {!error?.includes("Token") && (
                 <>
                   <br />
@@ -334,7 +340,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                 Selamat Datang
               </h2>
               <p className="text-slate-500 dark:text-slate-400 text-xs font-medium leading-relaxed mt-1">
-                Siapkan diri untuk ujian hari ini. Masukkan identitas dan kode ujian dari pengawas.
+                Siapkan diri untuk ujian hari ini. Masukkan kode ujian terlebih dahulu, lalu lengkapi identitas Anda.
               </p>
             </div>
           </div>
@@ -366,9 +372,113 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
               </div>
 
           <form onSubmit={handleSubmit} className="space-y-3">
-            <div className="space-y-3">
+            {/* Bagian Akses Ujian (Kode Ujian di Paling Atas) */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-4 pb-0.5">
+                <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+                  Kode Ujian
+                </div>
+                <div aria-hidden="true" className="h-px bg-slate-100 dark:bg-slate-800 flex-1"></div>
+              </div>
+
               <div
-                className={`transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${isFocused === "school" ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20" : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"}`}
+                className={`relative group transition-all duration-300 ${isFocused === "code" ? "scale-[1.02]" : ""}`}
+              >
+                <div
+                  aria-hidden="true"
+                  className={`absolute -inset-0.5 bg-gradient-to-r from-indigo-500 to-purple-500 rounded-xl opacity-0 group-hover:opacity-20 transition duration-500 blur ${isFocused === "code" ? "opacity-30" : ""}`}
+                ></div>
+                <div
+                  className={`relative bg-white dark:bg-slate-900 rounded-xl p-1 flex items-center shadow-sm border transition-colors ${
+                    codeDetectionStatus === "not_found"
+                      ? "border-rose-300 dark:border-rose-700"
+                      : isExamDetected
+                        ? "border-emerald-300 dark:border-emerald-700"
+                        : isFocused === "code"
+                          ? "border-indigo-200 dark:border-indigo-500"
+                          : "border-slate-100 dark:border-slate-800"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setIsQrScannerOpen(true)}
+                    aria-label="Pindai QR Code ujian"
+                    className="w-11 h-11 flex items-center justify-center rounded-lg bg-slate-50 dark:bg-slate-800 text-indigo-500 dark:text-indigo-400 shrink-0 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors cursor-pointer active:scale-95"
+                    title="Pindai QR Code"
+                  >
+                    <QrCodeIcon aria-hidden="true" className="w-5 h-5" />
+                  </button>
+                  <div aria-hidden="true" className="h-6 w-px bg-slate-100 dark:bg-slate-800 mx-2"></div>
+                  <label htmlFor="entry-exam-code" className="sr-only">
+                    Kode Ujian
+                  </label>
+                  <input
+                    id="entry-exam-code"
+                    ref={examCodeInputRef}
+                    type="text"
+                    value={examCode}
+                    onChange={(e) => setExamCode(e.target.value)}
+                    onFocus={() => setIsFocused("code")}
+                    onBlur={() => setIsFocused(null)}
+                    className="w-full bg-transparent py-2 text-center font-code text-lg font-bold tracking-[0.25em] text-slate-800 dark:text-slate-100 placeholder:text-slate-200 dark:placeholder:text-slate-700 outline-none uppercase"
+                    placeholder={isCheckingCode ? "CARI..." : "KODE"}
+                    autoComplete="off"
+                    maxLength={6}
+                    required
+                  />
+                </div>
+              </div>
+
+              {/* Status Deteksi Kode Ujian */}
+              <div className="min-h-[20px] px-1">
+                {codeDetectionStatus === "checking" || isCheckingCode ? (
+                  <p className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+                    <ArrowPathIcon aria-hidden="true" className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>Memeriksa kode ujian...</span>
+                  </p>
+                ) : isExamDetected ? (
+                  <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                    <CheckCircleIcon aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      Kode terdeteksi{detectedExamSubject ? ` • ${detectedExamSubject}` : " — silakan isi identitas di bawah"}
+                    </span>
+                  </p>
+                ) : codeDetectionStatus === "not_found" ? (
+                  <p role="status" className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                    <ExclamationTriangleIcon aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                    <span>Kode ujian tidak ditemukan atau belum aktif.</span>
+                  </p>
+                ) : codeDetectionStatus === "network_error" ? (
+                  <p role="status" className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                    <ExclamationTriangleIcon aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                    <span>Gagal memeriksa kode ujian. Periksa koneksi internet Anda.</span>
+                  </p>
+                ) : (
+                  <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
+                    <LockClosedIcon aria-hidden="true" className="w-3 h-3 shrink-0" />
+                    <span>Isi 6 karakter kode ujian terlebih dahulu untuk membuka kolom identitas.</span>
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4 py-0.5">
+              <div aria-hidden="true" className="h-px bg-slate-100 dark:bg-slate-800 flex-1"></div>
+              <div className="text-[10px] font-bold text-slate-300 dark:text-slate-600 uppercase tracking-widest">
+                Identitas Peserta
+              </div>
+              <div aria-hidden="true" className="h-px bg-slate-100 dark:bg-slate-800 flex-1"></div>
+            </div>
+
+            <div className={`space-y-3 transition-opacity duration-200 ${areIdentityFieldsLocked ? "opacity-60" : "opacity-100"}`}>
+              <div
+                className={`transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${
+                  areIdentityFieldsLocked
+                    ? "border-slate-200/70 dark:border-slate-800/80 cursor-not-allowed"
+                    : isFocused === "school"
+                      ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20"
+                      : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"
+                }`}
               >
                 <div className="px-4 pt-2">
                   <label htmlFor="entry-school" className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5">
@@ -379,13 +489,14 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                       <select
                         id="entry-school"
                         value={schoolName}
+                        disabled={areIdentityFieldsLocked}
                         onChange={(e) => {
                           setSchoolName(e.target.value);
                           setStudentClass("");
                         }}
                         onFocus={() => setIsFocused("school")}
                         onBlur={() => setIsFocused(null)}
-                        className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 focus:ring-0 outline-none appearance-none cursor-pointer"
+                        className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 focus:ring-0 outline-none appearance-none cursor-pointer disabled:cursor-not-allowed"
                         required
                       >
                         <option value="" disabled className="dark:bg-slate-900">
@@ -410,11 +521,12 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                       id="entry-school"
                       type="text"
                       value={schoolName}
+                      disabled={areIdentityFieldsLocked}
                       onChange={(e) => setSchoolName(e.target.value)}
                       onFocus={() => setIsFocused("school")}
                       onBlur={() => setIsFocused(null)}
-                      className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:ring-0 outline-none"
-                      placeholder="Nama sekolah..."
+                      className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:ring-0 outline-none disabled:cursor-not-allowed"
+                      placeholder={areIdentityFieldsLocked ? "Terkunci — isi kode dulu" : "Nama sekolah..."}
                       required
                     />
                   )}
@@ -423,9 +535,11 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
 
               <div
                 className={`relative transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${
-                  isFocused === "name" || isNameDropdownOpen
-                    ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20"
-                    : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"
+                  areIdentityFieldsLocked
+                    ? "border-slate-200/70 dark:border-slate-800/80 cursor-not-allowed"
+                    : isFocused === "name" || isNameDropdownOpen
+                      ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20"
+                      : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"
                 }`}
               >
                 <div className="px-4 pt-2">
@@ -437,16 +551,19 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                       id="entry-fullname"
                       ref={nameInputRef}
                       type="text"
-                      role={nameSuggestions.length > 0 ? "combobox" : undefined}
-                      aria-autocomplete={nameSuggestions.length > 0 ? "list" : undefined}
-                      aria-expanded={nameSuggestions.length > 0 ? (isNameDropdownOpen && filteredSuggestions.length > 0) : undefined}
-                      aria-controls={nameSuggestions.length > 0 ? "entry-name-listbox" : undefined}
+                      role={isExamDetected && nameSuggestions.length > 0 ? "combobox" : undefined}
+                      aria-autocomplete={isExamDetected && nameSuggestions.length > 0 ? "list" : undefined}
+                      aria-expanded={isExamDetected && nameSuggestions.length > 0 ? (isNameDropdownOpen && filteredSuggestions.length > 0) : undefined}
+                      aria-controls={isExamDetected && nameSuggestions.length > 0 ? "entry-name-listbox" : undefined}
                       value={fullName}
+                      disabled={areIdentityFieldsLocked}
                       onChange={(e) => {
+                        if (areIdentityFieldsLocked) return;
                         handleFullNameChange(e.target.value);
                         setIsNameDropdownOpen(true);
                       }}
                       onFocus={() => {
+                        if (areIdentityFieldsLocked) return;
                         setIsFocused("name");
                         setIsNameDropdownOpen(true);
                       }}
@@ -454,17 +571,18 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                         setIsFocused(null);
                         setTimeout(() => setIsNameDropdownOpen(false), 200);
                       }}
-                      className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:ring-0 outline-none text-left"
-                      placeholder="Ketik atau pilih nama..."
+                      className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:ring-0 outline-none text-left disabled:cursor-not-allowed"
+                      placeholder={areIdentityFieldsLocked ? "Terkunci — isi kode dulu" : "Ketik atau pilih nama..."}
                       required
                     />
-                    {nameSuggestions.length > 0 && (
+                    {isExamDetected && nameSuggestions.length > 0 && (
                       <button
                         type="button"
+                        disabled={areIdentityFieldsLocked}
                         aria-label="Tampilkan atau sembunyikan daftar nama siswa"
                         aria-expanded={isNameDropdownOpen}
                         onClick={() => setIsNameDropdownOpen((prev) => !prev)}
-                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 pb-2 pl-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded cursor-pointer"
+                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 pb-2 pl-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded cursor-pointer disabled:cursor-not-allowed"
                       >
                         <ChevronDownIcon
                           aria-hidden="true"
@@ -477,7 +595,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                   </div>
                 </div>
 
-                {isNameDropdownOpen && filteredSuggestions.length > 0 && (
+                {isExamDetected && isNameDropdownOpen && filteredSuggestions.length > 0 && (
                   <div
                     id="entry-name-listbox"
                     role="listbox"
@@ -487,13 +605,13 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                     onTouchStart={(e) => e.stopPropagation()}
                     className="absolute left-0 right-0 top-full mt-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-h-56 overflow-y-auto overscroll-contain z-50 py-1.5 divide-y divide-slate-100 dark:divide-slate-800"
                   >
-                    {filteredSuggestions.map((s) => {
+                    {filteredSuggestions.map((s, idx) => {
                       const isSelected =
                         fullName.trim().toLowerCase() ===
                         s.student_name.trim().toLowerCase();
                       return (
                         <button
-                          key={s.id || `${s.class_name}-${s.absent_number}-${s.student_name}`}
+                          key={s.id != null ? `${s.id}-${idx}` : `${s.class_name}-${s.absent_number}-${s.student_name}-${idx}`}
                           type="button"
                           role="option"
                           aria-selected={isSelected}
@@ -518,14 +636,14 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                                   <span className="font-semibold text-indigo-600 dark:text-indigo-400">
                                     {s.class_name}
                                   </span>{" "}
-                                  • No. Absen:{" "}
+                                  • Nomor:{" "}
                                   <span className="font-semibold text-indigo-600 dark:text-indigo-400">
                                     {s.absent_number || "-"}
                                   </span>
                                 </>
                               ) : (
                                 <>
-                                  No. Absen:{" "}
+                                  Nomor:{" "}
                                   <span className="font-semibold text-indigo-600 dark:text-indigo-400">
                                     {s.absent_number || "-"}
                                   </span>
@@ -547,7 +665,13 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div
-                  className={`transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${isFocused === "class" ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20" : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"}`}
+                  className={`transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${
+                    areIdentityFieldsLocked
+                      ? "border-slate-200/70 dark:border-slate-800/80 cursor-not-allowed"
+                      : isFocused === "class"
+                        ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20"
+                        : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"
+                  }`}
                 >
                   <div className="px-4 pt-2">
                     <label htmlFor="entry-class" className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5 text-left">
@@ -560,10 +684,11 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                         <select
                           id="entry-class"
                           value={studentClass}
+                          disabled={areIdentityFieldsLocked}
                           onChange={(e) => handleClassChange(e.target.value)}
                           onFocus={() => setIsFocused("class")}
                           onBlur={() => setIsFocused(null)}
-                          className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 focus:ring-0 outline-none appearance-none cursor-pointer text-left"
+                          className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 focus:ring-0 outline-none appearance-none cursor-pointer text-left disabled:cursor-not-allowed"
                           required
                         >
                           <option
@@ -600,11 +725,12 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                         id="entry-class"
                         type="text"
                         value={studentClass}
+                        disabled={areIdentityFieldsLocked}
                         onChange={(e) => handleClassChange(e.target.value)}
                         onFocus={() => setIsFocused("class")}
                         onBlur={() => setIsFocused(null)}
-                        className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:ring-0 outline-none text-left"
-                        placeholder="Contoh: 9A"
+                        className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:ring-0 outline-none text-left disabled:cursor-not-allowed"
+                        placeholder={areIdentityFieldsLocked ? "Terkunci" : "Contoh: 9A"}
                         required
                       />
                     )}
@@ -612,21 +738,28 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                 </div>
 
                 <div
-                  className={`transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${isFocused === "absent" ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20" : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"}`}
+                  className={`transition-all duration-300 rounded-xl bg-slate-50 dark:bg-slate-950 border ${
+                    areIdentityFieldsLocked
+                      ? "border-slate-200/70 dark:border-slate-800/80 cursor-not-allowed"
+                      : isFocused === "absent"
+                        ? "bg-white dark:bg-slate-900 border-indigo-200 dark:border-indigo-500 shadow-[0_4px_20px_-4px_rgba(79,70,229,0.1)] ring-4 ring-indigo-500/5 dark:ring-indigo-500/20"
+                        : "border-transparent dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-900"
+                  }`}
                 >
                   <div className="px-4 pt-2">
                     <label htmlFor="entry-absent" className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-0.5 font-sans leading-none text-left">
-                      No. Absen / NIS
+                      Nomor
                     </label>
                     {absentOptions.length > 0 ? (
                       <div className="relative group">
                         <select
                           id="entry-absent"
                           value={absentNumber}
+                          disabled={areIdentityFieldsLocked}
                           onChange={(e) => handleAbsentNumberChange(e.target.value)}
                           onFocus={() => setIsFocused("absent")}
                           onBlur={() => setIsFocused(null)}
-                          className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 focus:ring-0 outline-none appearance-none cursor-pointer text-left"
+                          className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 focus:ring-0 outline-none appearance-none cursor-pointer text-left disabled:cursor-not-allowed"
                           required
                         >
                           <option
@@ -634,7 +767,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                             disabled
                             className="dark:bg-slate-900 text-left"
                           >
-                            No...
+                            Nomor...
                           </option>
                           {absentOptions.map((opt) => (
                             <option
@@ -655,64 +788,17 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                         id="entry-absent"
                         type="text"
                         value={absentNumber}
+                        disabled={areIdentityFieldsLocked}
                         onChange={(e) => handleAbsentNumberChange(e.target.value)}
                         onFocus={() => setIsFocused("absent")}
                         onBlur={() => setIsFocused(null)}
-                        className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:ring-0 outline-none text-left font-mono"
-                        placeholder="00 / NIS"
+                        className="block w-full bg-transparent border-none p-0 pb-2 text-base font-bold text-slate-800 dark:text-slate-100 placeholder:text-slate-300 dark:placeholder:text-slate-600 focus:ring-0 outline-none text-left font-mono disabled:cursor-not-allowed"
+                        placeholder={areIdentityFieldsLocked ? "Terkunci" : "00"}
                         required
                       />
                     )}
                   </div>
                 </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-4 py-1">
-              <div aria-hidden="true" className="h-px bg-slate-100 dark:bg-slate-800 flex-1"></div>
-              <div className="text-[10px] font-bold text-slate-300 dark:text-slate-600 uppercase tracking-widest">
-                Akses Ujian
-              </div>
-              <div aria-hidden="true" className="h-px bg-slate-100 dark:bg-slate-800 flex-1"></div>
-            </div>
-
-            <div
-              className={`relative group transition-all duration-300 ${isFocused === "code" ? "scale-[1.02]" : ""}`}
-            >
-              <div
-                aria-hidden="true"
-                className={`absolute -inset-0.5 bg-gradient-to-r from-indigo-500 to-purple-500 rounded-xl opacity-0 group-hover:opacity-20 transition duration-500 blur ${isFocused === "code" ? "opacity-30" : ""}`}
-              ></div>
-              <div
-                className={`relative bg-white dark:bg-slate-900 rounded-xl p-1 flex items-center shadow-sm border transition-colors ${isFocused === "code" ? "border-indigo-100 dark:border-indigo-500" : "border-slate-100 dark:border-slate-800"}`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setIsQrScannerOpen(true)}
-                  aria-label="Pindai QR Code ujian"
-                  className="w-11 h-11 flex items-center justify-center rounded-lg bg-slate-50 dark:bg-slate-800 text-indigo-500 dark:text-indigo-400 shrink-0 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 transition-colors cursor-pointer active:scale-95"
-                  title="Pindai QR Code"
-                >
-                  <QrCodeIcon aria-hidden="true" className="w-5 h-5" />
-                </button>
-                <div aria-hidden="true" className="h-6 w-px bg-slate-100 dark:bg-slate-800 mx-2"></div>
-                <label htmlFor="entry-exam-code" className="sr-only">
-                  Kode Ujian
-                </label>
-                <input
-                  id="entry-exam-code"
-                  ref={examCodeInputRef}
-                  type="text"
-                  value={examCode}
-                  onChange={(e) => setExamCode(e.target.value)}
-                  onFocus={() => setIsFocused("code")}
-                  onBlur={() => setIsFocused(null)}
-                  className="w-full bg-transparent py-2 text-center font-code text-lg font-bold tracking-[0.25em] text-slate-800 dark:text-slate-100 placeholder:text-slate-200 dark:placeholder:text-slate-700 outline-none uppercase"
-                  placeholder={isCheckingCode ? "CARI..." : "KODE"}
-                  autoComplete="off"
-                  maxLength={6}
-                  required
-                />
               </div>
             </div>
 
@@ -760,12 +846,11 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              setPendingStudentData({
-                                cleanExamCode: activeMatchedSession.examCode,
-                                studentData: activeMatchedSession.student,
-                                config: activeMatchedSession.config,
-                                canResumeOvertime: false,
-                              });
+                              void prepareRetakeSession(
+                                activeMatchedSession.examCode,
+                                activeMatchedSession.student,
+                                activeMatchedSession.config,
+                              );
                             }}
                             disabled={isLoading}
                             className="flex-1 min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 text-xs font-bold tracking-wide transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer disabled:opacity-60"
@@ -871,8 +956,10 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
 
             <button
               type="submit"
-              disabled={isLoading || isCheckingCode}
-              className="w-full bg-slate-900 dark:bg-indigo-600 text-white font-bold text-sm h-[48px] rounded-xl hover:bg-black dark:hover:bg-indigo-700 hover:shadow-xl hover:shadow-slate-200 dark:hover:shadow-indigo-900/30 transition-all active:scale-[0.98] mt-4 flex items-center justify-center gap-3 group relative overflow-hidden disabled:opacity-75 disabled:cursor-not-allowed"
+              disabled={isLoading || isCheckingCode || !isExamDetected}
+              className={`w-full bg-slate-900 dark:bg-indigo-600 text-white font-bold text-sm h-[48px] rounded-xl hover:bg-black dark:hover:bg-indigo-700 hover:shadow-xl hover:shadow-slate-200 dark:hover:shadow-indigo-900/30 transition-all active:scale-[0.98] mt-4 flex items-center justify-center gap-3 group relative overflow-hidden disabled:cursor-not-allowed ${
+                !isExamDetected && !isLoading ? "disabled:opacity-45" : "disabled:opacity-75"
+              }`}
             >
               {isLoading ? (
                 <>
@@ -981,7 +1068,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                 </div>
                 <div>
                   <p className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-1 font-sans">
-                    No. Absen / NIS
+                    Nomor
                   </p>
                   <p className="text-sm font-bold text-slate-800 dark:text-slate-200 font-mono">
                     {pendingStudentData.studentData.absentNumber}
@@ -1008,7 +1095,8 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                     const check = calculateStudentAccess(
                       pendingStudentData.config,
                       pendingStudentData.studentData.class,
-                      new Date()
+                      new Date(),
+                      pendingStudentData.studentData.schoolName,
                     );
                     if (
                       check.status === "OUTSIDE_DAILY_SESSION" ||
@@ -1023,7 +1111,11 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                       };
                       useStudentScheduleStore
                         .getState()
-                        .initScheduleMonitor(examPreview, pendingStudentData.studentData.class);
+                        .initScheduleMonitor(
+                          examPreview,
+                          pendingStudentData.studentData.class,
+                          pendingStudentData.studentData.schoolName,
+                        );
                       setInvitationData({
                         exam: examPreview,
                         student: pendingStudentData.studentData,

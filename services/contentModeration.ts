@@ -109,8 +109,8 @@ function detectSubjectDomains(subject = "", cleanText = "") {
 }
 
 function buildStrictPhraseRegex(words: string[]): RegExp {
-  // Menggunakan lookaround batas kata yang menjaga tanda hubung `-` agar kata majemuk tidak terpecah
-  return new RegExp(`(?<![a-z0-9_-])(${words.join("|")})(?![a-z0-9_-])`, "gi");
+  // Menggunakan batas kata tanpa lookbehind agar kompatibel dengan browser/iOS lama
+  return new RegExp(`(^|[^a-z0-9_-])(${words.join("|")})(?![a-z0-9_-])`, "gi");
 }
 
 const ALWAYS_PROHIBITED_PATTERNS: RegExp[] = [

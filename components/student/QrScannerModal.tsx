@@ -54,6 +54,20 @@ export const QrScannerModal: React.FC<{
 
   useEffect(() => {
     let isMounted = true;
+    let startPromise: Promise<void> | null = null;
+
+    const stopAndClearScanner = async (scanner: { stop: () => Promise<void>; clear: () => void }) => {
+      try {
+        await scanner.stop();
+      } catch {
+        /* ignore stop if not running */
+      }
+      try {
+        scanner.clear();
+      } catch {
+        /* ignore */
+      }
+    };
 
     const initScanner = async () => {
       try {
@@ -81,7 +95,7 @@ export const QrScannerModal: React.FC<{
         scannerRef.current = html5QrCode;
         const config = { fps: 10 };
 
-        await html5QrCode.start(
+        startPromise = html5QrCode.start(
           { facingMode: "environment" },
           config,
           (decodedText: string) => {
@@ -91,25 +105,32 @@ export const QrScannerModal: React.FC<{
             // ignore parse errors
           },
         );
-      } catch (err) {
-        console.error("Error starting scanner", err);
-        if (isMounted) {
-          const inApp = detectInAppBrowser();
-          if (inApp.isInApp) {
-            setScanError(
-              `Kamera diblokir oleh browser bawaan ${inApp.appName || "aplikasi"}. Buka tautan ujian langsung di ${
-                isIOSWebKit() ? "Safari" : "Chrome / Safari"
-              }, atau ketik kode ujian secara manual.`,
-            );
-          } else if (isIOSWebKit()) {
-            setScanError(
-              "Kamera tidak dapat diakses. Pastikan Anda membuka halaman ini di Safari (bukan browser dalam aplikasi), aktifkan izin Kamera di Pengaturan Safari, lalu coba lagi atau masukkan kode manual.",
-            );
-          } else {
-            setScanError(
-              "Gagal memuat pemindai kamera. Pastikan izin kamera aktif dan koneksi internet stabil, atau ketik kode ujian secara manual.",
-            );
+
+        await startPromise;
+        if (!isMounted) {
+          await stopAndClearScanner(html5QrCode);
+          if (scannerRef.current === html5QrCode) {
+            scannerRef.current = null;
           }
+        }
+      } catch (err) {
+        if (!isMounted) return;
+        console.error("Error starting scanner", err);
+        const inApp = detectInAppBrowser();
+        if (inApp.isInApp) {
+          setScanError(
+            `Kamera diblokir oleh browser bawaan ${inApp.appName || "aplikasi"}. Buka tautan ujian langsung di ${
+              isIOSWebKit() ? "Safari" : "Chrome / Safari"
+            }, atau ketik kode ujian secara manual.`,
+          );
+        } else if (isIOSWebKit()) {
+          setScanError(
+            "Kamera tidak dapat diakses. Pastikan Anda membuka halaman ini di Safari (bukan browser dalam aplikasi), aktifkan izin Kamera di Pengaturan Safari, lalu coba lagi atau masukkan kode manual.",
+          );
+        } else {
+          setScanError(
+            "Gagal memuat pemindai kamera. Pastikan izin kamera aktif dan koneksi internet stabil, atau ketik kode ujian secara manual.",
+          );
         }
       }
     };
@@ -119,21 +140,17 @@ export const QrScannerModal: React.FC<{
     return () => {
       isMounted = false;
       clearTimeout(timer);
-      if (scannerRef.current) {
-        const scanner = scannerRef.current as {
-          stop: () => Promise<void>;
-          clear: () => void;
-        };
-        scanner
-          .stop()
-          .then(() => {
-            try {
-              scanner.clear();
-            } catch {
-              /* ignore */
-            }
-          })
-          .catch((e: any) => console.log("Stop failed", e));
+      const scanner = scannerRef.current as {
+        stop: () => Promise<void>;
+        clear: () => void;
+      } | null;
+      scannerRef.current = null;
+      if (scanner) {
+        Promise.resolve(startPromise)
+          .catch(() => {})
+          .finally(() => {
+            void stopAndClearScanner(scanner);
+          });
       }
     };
   }, [onScanSuccess]);

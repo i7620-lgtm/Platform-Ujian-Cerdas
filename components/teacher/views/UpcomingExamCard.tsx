@@ -10,6 +10,13 @@ import {
   TrashIcon,
 } from "../../Icons";
 import { MetaBadge } from "./SharedComponents";
+import { safeLocalStorage } from "../../../utils/legacyPolyfills";
+import {
+  formatTimeInIndonesianTimezone,
+  getDateBadgeInIndonesianTimezone,
+  normalizeDateString,
+  toAbsoluteUtcTimestamp,
+} from "../../../utils/timezoneUtils";
 
 interface UpcomingExamCardProps {
   exam: Exam;
@@ -28,42 +35,32 @@ export const UpcomingExamCard: React.FC<UpcomingExamCardProps> = ({
   onDuplicate,
   onDelete,
 }) => {
+  const [fallbackEpoch] = React.useState(() => Date.now());
+  const examTz = exam.config.timezone || "WIB";
   const startDate = exam.config.startDate || exam.config.date || "";
-  const startObj = startDate.includes("T")
-    ? new Date(startDate)
-    : new Date(`${startDate}T${exam.config.startTime || "00:00"}`);
+  const parsedStartEpoch = startDate.includes("T")
+    ? Date.parse(startDate)
+    : toAbsoluteUtcTimestamp(startDate, exam.config.startTime || "00:00", examTz);
+  const startEpoch = Number.isFinite(parsedStartEpoch) ? parsedStartEpoch : fallbackEpoch;
+  const startBadge = getDateBadgeInIndonesianTimezone(startEpoch, examTz);
 
   const formattedTimeOrDue = (() => {
     if (exam.config.examMode === "PR") {
       const endDate = exam.config.endDate || exam.config.date || "";
       const endTime = exam.config.endTime || "23:59";
-      let dateStr = endDate;
-      if (endDate.includes("T")) {
-        const dEnd = new Date(endDate);
-        if (!isNaN(dEnd.getTime())) {
-          dateStr = dEnd.toLocaleDateString("id-ID", {
-            day: "numeric",
-            month: "short",
-          });
-        }
-      }
-      return `Tenggat: ${dateStr} ${endTime}`;
+      const parsedEndEpoch = endDate.includes("T")
+        ? Date.parse(endDate)
+        : toAbsoluteUtcTimestamp(endDate, endTime, examTz);
+      const endBadge = Number.isFinite(parsedEndEpoch)
+        ? getDateBadgeInIndonesianTimezone(parsedEndEpoch, examTz)
+        : null;
+      const dateStr = endBadge
+        ? `${endBadge.day} ${endBadge.monthShort}`
+        : normalizeDateString(endDate);
+      return `Tenggat: ${dateStr} ${endTime} ${examTz}`;
     }
 
-    return (
-      startObj.toLocaleTimeString("id-ID", {
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      }) +
-      " " +
-      (startObj
-        .toLocaleTimeString("id-ID", {
-          timeZoneName: "short",
-        })
-        .split(" ")
-        .pop() || "")
-    );
+    return `${formatTimeInIndonesianTimezone(startEpoch, examTz)} ${examTz}`;
   })();
 
   const durationText =
@@ -81,10 +78,10 @@ export const UpcomingExamCard: React.FC<UpcomingExamCardProps> = ({
       <div className="flex items-start gap-3.5 md:gap-4 min-w-0 flex-1">
         <div className="bg-blue-50 dark:bg-blue-900/20 w-12 h-12 rounded-xl flex flex-col items-center justify-center text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-800 shrink-0 tabular-nums">
           <span className="text-[10px] font-bold uppercase leading-tight">
-            {startObj.toLocaleDateString("id-ID", { month: "short" })}
+            {startBadge.monthShort}
           </span>
           <span className="text-lg font-black leading-none mt-0.5">
-            {startObj.getDate()}
+            {startBadge.day}
           </span>
         </div>
 
@@ -142,13 +139,15 @@ export const UpcomingExamCard: React.FC<UpcomingExamCardProps> = ({
           <EnvelopeIcon className="w-3.5 h-3.5 shrink-0" />
           <span>Undangan</span>
         </button>
-        <button
-          type="button"
+        <a
           id={`btn-preview-${exam.code}`}
+          href={`/?preview=${exam.code}`}
+          target="_blank"
+          rel="noopener noreferrer"
           onClick={() => {
             try {
               if (!exam.questionsDeferred && exam.questions.length > 0) {
-                localStorage.setItem(
+                safeLocalStorage.setItem(
                   `ujiancerdas_preview_exam_${exam.code}`,
                   JSON.stringify(exam),
                 );
@@ -156,14 +155,13 @@ export const UpcomingExamCard: React.FC<UpcomingExamCardProps> = ({
             } catch {
               // ignore
             }
-            window.open(`/?preview=${exam.code}`, "_blank");
           }}
           className="col-span-3 py-2.5 px-3 md:py-1.5 md:px-2.5 bg-amber-50 dark:bg-amber-900/30 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800 rounded-xl md:rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors shadow-2xs cursor-pointer whitespace-nowrap shrink-0"
           title="Preview Soal"
         >
           <EyeIcon className="w-3.5 h-3.5 shrink-0" />
           <span>Preview</span>
-        </button>
+        </a>
         <button
           type="button"
           id={`btn-collab-${exam.code}`}

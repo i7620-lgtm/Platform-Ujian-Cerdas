@@ -1174,19 +1174,32 @@ SECURITY DEFINER
 SET search_path = public
 AS $uc_func$
 DECLARE
+    v_exam RECORD;
     v_row RECORD;
     v_log TEXT[];
+    v_eval JSONB;
 BEGIN
-    IF NOT public._uc_is_authorized_proctor_or_teacher(p_exam_code, p_proctor_token) THEN
+    SELECT code, questions, config
+    INTO v_exam
+    FROM public.exams
+    WHERE code = p_exam_code OR UPPER(TRIM(code)) = UPPER(TRIM(COALESCE(p_exam_code, '')))
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'EXAM_NOT_FOUND');
+    END IF;
+
+    IF NOT public._uc_is_authorized_proctor_or_teacher(v_exam.code, p_proctor_token) THEN
         RAISE EXCEPTION 'UNAUTHORIZED: Anda tidak memiliki izin mengelola sesi peserta.' USING ERRCODE = '42501';
     END IF;
 
-    SELECT id, activity_log
+    SELECT id, answers, activity_log
     INTO v_row
     FROM public.results
-    WHERE exam_code = p_exam_code
+    WHERE exam_code = v_exam.code
       AND student_id = p_student_id
-    LIMIT 1;
+    LIMIT 1
+    FOR UPDATE;
 
     IF NOT FOUND THEN
         RETURN jsonb_build_object('success', FALSE, 'error', 'RESULT_NOT_FOUND');
@@ -1200,22 +1213,42 @@ BEGIN
         UPDATE public.results
         SET status = 'in_progress',
             unlock_token = NULL,
+            device_id = NULL,
+            answers = COALESCE(answers, '{}'::jsonb) - '_deviceId',
             activity_log = v_log,
             updated_at = NOW()
         WHERE id = v_row.id;
+
+        RETURN jsonb_build_object('success', TRUE, 'result_id', v_row.id, 'action', p_action);
     ELSIF p_action = 'finish' THEN
+        v_eval := public._uc_compute_exam_score(
+            v_exam.questions,
+            v_exam.config,
+            COALESCE(v_row.answers, '{}'::jsonb)
+        );
         v_log := COALESCE(v_row.activity_log, ARRAY[]::TEXT[]) ||
             ('[' || to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'HH24:MI:SS') || '] Ujian dihentikan oleh Guru');
         UPDATE public.results
         SET status = 'completed',
+            score = COALESCE((v_eval->>'score')::INT, 0),
+            correct_answers = COALESCE((v_eval->>'correct_answers')::INT, 0),
+            total_questions = COALESCE((v_eval->>'total_questions')::INT, 0),
+            unlock_token = NULL,
             activity_log = v_log,
             updated_at = NOW()
         WHERE id = v_row.id;
+
+        RETURN jsonb_build_object(
+            'success', TRUE,
+            'result_id', v_row.id,
+            'action', p_action,
+            'score', COALESCE((v_eval->>'score')::INT, 0),
+            'correct_answers', COALESCE((v_eval->>'correct_answers')::INT, 0),
+            'total_questions', COALESCE((v_eval->>'total_questions')::INT, 0)
+        );
     ELSE
         RAISE EXCEPTION 'INVALID_ACTION: Aksi tidak dikenali.';
     END IF;
-
-    RETURN jsonb_build_object('success', TRUE, 'result_id', v_row.id, 'action', p_action);
 END;
 $uc_func$;
 
@@ -1423,6 +1456,27 @@ GRANT SELECT (
     answers, activity_log, updated_at, location, device_id
 ) ON public.results TO anon;
 
+-- Helper normalisasi tag target kelas agar format "Sekolah-Kelas", "Sekolah - Kelas", dan "(jumlah)" dianggap setara
+CREATE OR REPLACE FUNCTION public._uc_norm_class_target(raw_text TEXT)
+RETURNS TEXT
+LANGUAGE plpgsql
+IMMUTABLE
+AS $uc_func$
+DECLARE
+    v_s TEXT;
+BEGIN
+    v_s := TRIM(COALESCE(raw_text, ''));
+    IF v_s = '' THEN
+        RETURN '';
+    END IF;
+    v_s := REGEXP_REPLACE(v_s, '(\s*\(\s*\d+\s*\)|:\s*\d+)\s*$', '', 'g');
+    v_s := REGEXP_REPLACE(v_s, '\s*::\s*', '-', 'g');
+    v_s := REGEXP_REPLACE(v_s, '\s*-\s*', '-', 'g');
+    v_s := REGEXP_REPLACE(v_s, '\s+', ' ', 'g');
+    RETURN LOWER(TRIM(v_s));
+END;
+$uc_func$;
+
 -- ====================================================================
 -- RPC 6: Pendaftaran Sekolah Peserta & Pengaturan Sesi (Tanpa Melemahkan RLS exams)
 -- Mengizinkan guru tamu / pengguna non-author mendaftarkan sekolah, siswa, & sesi
@@ -1569,7 +1623,7 @@ BEGIN
         END LOOP;
     END IF;
 
-    -- Bangun targetClasses tanpa duplikat
+    -- Bangun targetClasses tanpa duplikat (setara meski beda spasi tanda hubung atau kapasitas)
     IF jsonb_typeof(v_config->'targetClasses') = 'array' THEN
         SELECT COALESCE(array_agg(elem), ARRAY[]::TEXT[])
         INTO v_existing_targets
@@ -1578,7 +1632,10 @@ BEGIN
 
     FOREACH v_cls IN ARRAY v_classes LOOP
         v_full_cls := v_school_name || ' - ' || v_cls;
-        IF NOT (v_full_cls = ANY(v_existing_targets)) THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM unnest(v_existing_targets) AS existing_t
+            WHERE public._uc_norm_class_target(existing_t) = public._uc_norm_class_target(v_full_cls)
+        ) THEN
             v_existing_targets := array_append(v_existing_targets, v_full_cls);
         END IF;
     END LOOP;
@@ -1677,8 +1734,14 @@ BEGIN
             FOR v_idx IN 0 .. (jsonb_array_length(v_existing_sessions) - 1) LOOP
                 v_sess := v_existing_sessions->v_idx;
                 IF v_sess->>'id' = v_sess_id THEN
-                    v_sess_targets := COALESCE(v_sess->'targetClasses', '[]'::jsonb);
-                    IF NOT (v_sess_targets ? v_full_cls) THEN
+                    v_sess_targets := CASE
+                        WHEN jsonb_typeof(v_sess->'targetClasses') = 'array' THEN v_sess->'targetClasses'
+                        ELSE '[]'::jsonb
+                    END;
+                    IF NOT EXISTS (
+                        SELECT 1 FROM jsonb_array_elements_text(v_sess_targets) AS st
+                        WHERE public._uc_norm_class_target(st) = public._uc_norm_class_target(v_full_cls)
+                    ) THEN
                         v_sess_targets := v_sess_targets || to_jsonb(v_full_cls);
                         v_sess := jsonb_set(v_sess, '{targetClasses}', v_sess_targets, TRUE);
                         v_existing_sessions := jsonb_set(v_existing_sessions, ARRAY[v_idx::TEXT], v_sess, TRUE);
@@ -1729,8 +1792,14 @@ BEGIN
 
             IF v_found_idx >= 0 THEN
                 v_sess := v_existing_sessions->v_found_idx;
-                v_sess_targets := COALESCE(v_sess->'targetClasses', '[]'::jsonb);
-                IF NOT (v_sess_targets ? v_full_cls) THEN
+                v_sess_targets := CASE
+                    WHEN jsonb_typeof(v_sess->'targetClasses') = 'array' THEN v_sess->'targetClasses'
+                    ELSE '[]'::jsonb
+                END;
+                IF NOT EXISTS (
+                    SELECT 1 FROM jsonb_array_elements_text(v_sess_targets) AS st
+                    WHERE public._uc_norm_class_target(st) = public._uc_norm_class_target(v_full_cls)
+                ) THEN
                     v_sess_targets := v_sess_targets || to_jsonb(v_full_cls);
                     v_sess := jsonb_set(v_sess, '{targetClasses}', v_sess_targets, TRUE);
                     v_existing_sessions := jsonb_set(v_existing_sessions, ARRAY[v_found_idx::TEXT], v_sess, TRUE);
@@ -1777,5 +1846,391 @@ END;
 $uc_func$;
 
 GRANT EXECUTE ON FUNCTION public.register_school_for_exam(TEXT, TEXT, TEXT[], JSONB, JSONB) TO anon, authenticated;
+
+-- ====================================================================
+-- RPC Publik: Mengambil daftar Kisi-Kisi Materi aman (tanpa naskah soal/kunci jawaban)
+-- Memungkinkan siswa, guru lain, maupun tamu membaca kisi-kisi pada undangan ujian.
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public.get_exam_kisi_kisi(p_exam_code TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_exam RECORD;
+    v_items JSONB := '[]'::jsonb;
+    v_q JSONB;
+    v_idx INT := 0;
+BEGIN
+    IF v_code = '' THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'EXAM_CODE_REQUIRED');
+    END IF;
+
+    SELECT code, status, config, questions
+    INTO v_exam
+    FROM public.exams
+    WHERE code = v_code;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'EXAM_NOT_FOUND');
+    END IF;
+
+    IF v_exam.status = 'DRAFT' THEN
+        RETURN jsonb_build_object('success', FALSE, 'error', 'EXAM_IS_DRAFT');
+    END IF;
+
+    FOR v_q IN
+        SELECT * FROM jsonb_array_elements(COALESCE(v_exam.questions, '[]'::jsonb))
+    LOOP
+        v_idx := v_idx + 1;
+        IF COALESCE(v_q->>'questionType', '') <> 'INFO' THEN
+            v_items := v_items || jsonb_build_array(
+                jsonb_build_object(
+                    'id', COALESCE(NULLIF(v_q->>'id', ''), 'kisi_' || v_idx::TEXT),
+                    'questionType', COALESCE(NULLIF(v_q->>'questionType', ''), 'MULTIPLE_CHOICE'),
+                    'level', COALESCE(v_q->>'level', ''),
+                    'category', COALESCE(v_q->>'category', ''),
+                    'kisiKisi', COALESCE(v_q->>'kisiKisi', '')
+                )
+            );
+        END IF;
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'success', TRUE,
+        'code', v_exam.code,
+        'status', v_exam.status,
+        'version', COALESCE((v_exam.config->>'version')::INT, 1),
+        'subject', COALESCE(v_exam.config->>'subject', ''),
+        'items', v_items
+    );
+END;
+$uc_func$;
+
+GRANT EXECUTE ON FUNCTION public.get_exam_kisi_kisi(TEXT) TO anon, authenticated;
+
+-- ====================================================================
+-- RPC 7: Mengakhiri Seluruh Sesi Peserta & Menghitung Nilai di Server
+-- Menggantikan UPDATE langsung status='completed' agar score tidak tertinggal 0.
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public.teacher_finish_all_exams(
+    p_exam_code TEXT,
+    p_proctor_token TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_exam RECORD;
+    v_row RECORD;
+    v_eval JSONB;
+    v_log TEXT[];
+    v_updated_count INT := 0;
+BEGIN
+    IF v_clean_code = '' THEN
+        RAISE EXCEPTION 'EXAM_CODE_REQUIRED: Kode ujian wajib diisi.';
+    END IF;
+
+    SELECT code, questions, config
+    INTO v_exam
+    FROM public.exams
+    WHERE code = p_exam_code OR UPPER(TRIM(code)) = v_clean_code
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'EXAM_NOT_FOUND: Ujian dengan kode % tidak ditemukan.', p_exam_code;
+    END IF;
+
+    IF NOT public._uc_is_authorized_proctor_or_teacher(v_exam.code, p_proctor_token) THEN
+        RAISE EXCEPTION 'UNAUTHORIZED: Anda tidak memiliki izin mengakhiri seluruh sesi ujian.' USING ERRCODE = '42501';
+    END IF;
+
+    PERFORM set_config('app.trusted_rpc', '1', true);
+
+    FOR v_row IN
+        SELECT id, answers, activity_log
+        FROM public.results
+        WHERE exam_code = v_exam.code
+          AND status IN ('in_progress', 'force_closed')
+        FOR UPDATE
+    LOOP
+        v_eval := public._uc_compute_exam_score(
+            v_exam.questions,
+            v_exam.config,
+            COALESCE(v_row.answers, '{}'::jsonb)
+        );
+        v_log := COALESCE(v_row.activity_log, ARRAY[]::TEXT[]) ||
+            ('[' || to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'HH24:MI:SS') || '] Ujian diakhiri oleh Guru');
+
+        UPDATE public.results
+        SET status = 'completed',
+            score = COALESCE((v_eval->>'score')::INT, 0),
+            correct_answers = COALESCE((v_eval->>'correct_answers')::INT, 0),
+            total_questions = COALESCE((v_eval->>'total_questions')::INT, 0),
+            unlock_token = NULL,
+            activity_log = v_log,
+            updated_at = NOW()
+        WHERE id = v_row.id;
+
+        v_updated_count := v_updated_count + 1;
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'success', TRUE,
+        'exam_code', v_exam.code,
+        'updated_count', v_updated_count
+    );
+END;
+$uc_func$;
+
+GRANT EXECUTE ON FUNCTION public.teacher_finish_all_exams(TEXT, TEXT) TO anon, authenticated;
+
+-- ====================================================================
+-- Helper Waktu & RPC 8: Auto-Finalisasi & Penilaian Otomatis Server
+-- Untuk peserta in_progress yang kehabisan waktu tanpa sempat submit ulang.
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public._uc_parse_exam_timestamp(
+    p_raw_date TEXT,
+    p_time_str TEXT DEFAULT '23:59',
+    p_tz TEXT DEFAULT 'WIB',
+    p_is_end BOOLEAN DEFAULT FALSE
+)
+RETURNS TIMESTAMPTZ
+LANGUAGE plpgsql
+IMMUTABLE
+AS $uc_func$
+DECLARE
+    v_raw_date TEXT := TRIM(COALESCE(p_raw_date, ''));
+    v_tz TEXT := UPPER(TRIM(COALESCE(p_tz, 'WIB')));
+    v_offset TEXT;
+    v_date_part TEXT;
+    v_time_clean TEXT := TRIM(COALESCE(p_time_str, ''));
+    v_match TEXT[];
+    v_hh INT;
+    v_mm INT;
+    v_sec TEXT;
+    v_iso_ts TIMESTAMPTZ := NULL;
+    v_local_ts TIMESTAMPTZ := NULL;
+BEGIN
+    IF v_raw_date = '' THEN
+        RETURN NULL;
+    END IF;
+
+    v_offset := CASE
+        WHEN v_tz = 'WITA' THEN '+08:00'
+        WHEN v_tz = 'WIT' THEN '+09:00'
+        ELSE '+07:00'
+    END;
+
+    IF v_time_clean = '' THEN
+        v_time_clean := CASE WHEN p_is_end THEN '23:59' ELSE '00:00' END;
+    END IF;
+
+    v_match := REGEXP_MATCH(v_time_clean, '^(\d{1,2}):(\d{2})');
+    IF v_match IS NOT NULL AND array_length(v_match, 1) >= 2 THEN
+        v_hh := LEAST(23, GREATEST(0, v_match[1]::INT));
+        v_mm := LEAST(59, GREATEST(0, v_match[2]::INT));
+        v_sec := CASE WHEN p_is_end THEN '59' ELSE '00' END;
+        v_date_part := LEFT(v_raw_date, 10);
+        IF v_date_part ~ '^\d{4}-\d{2}-\d{2}$' THEN
+            BEGIN
+                v_local_ts := (
+                    v_date_part || ' ' ||
+                    LPAD(v_hh::TEXT, 2, '0') || ':' ||
+                    LPAD(v_mm::TEXT, 2, '0') || ':' ||
+                    v_sec || v_offset
+                )::TIMESTAMPTZ;
+            EXCEPTION WHEN OTHERS THEN
+                v_local_ts := NULL;
+            END;
+        END IF;
+    END IF;
+
+    IF POSITION('T' IN v_raw_date) > 0 THEN
+        BEGIN
+            v_iso_ts := v_raw_date::TIMESTAMPTZ;
+        EXCEPTION WHEN OTHERS THEN
+            v_iso_ts := NULL;
+        END;
+        IF v_iso_ts IS NOT NULL AND v_local_ts IS NOT NULL THEN
+            RETURN GREATEST(v_iso_ts, v_local_ts);
+        END IF;
+        RETURN COALESCE(v_iso_ts, v_local_ts);
+    END IF;
+
+    RETURN v_local_ts;
+END;
+$uc_func$;
+
+CREATE OR REPLACE FUNCTION public._uc_compute_student_deadline(
+    p_config JSONB,
+    p_answers JSONB
+)
+RETURNS TIMESTAMPTZ
+LANGUAGE plpgsql
+IMMUTABLE
+AS $uc_func$
+DECLARE
+    v_mode TEXT := UPPER(TRIM(COALESCE(p_config->>'examMode', 'UJIAN')));
+    v_is_pr BOOLEAN := (v_mode = 'PR');
+    v_tz TEXT := COALESCE(NULLIF(TRIM(p_config->>'timezone'), ''), 'WIB');
+    v_raw_end_date TEXT := COALESCE(NULLIF(TRIM(p_config->>'endDate'), ''), NULLIF(TRIM(p_config->>'date'), ''), '');
+    v_end_time TEXT := COALESCE(NULLIF(TRIM(p_config->>'endTime'), ''), '23:59');
+    v_global_end TIMESTAMPTZ;
+    v_raw_limit TEXT := TRIM(COALESCE(p_config->>'timeLimit', ''));
+    v_time_limit_min NUMERIC := 0;
+    v_allow_overtime BOOLEAN := FALSE;
+    v_raw_start TEXT := TRIM(COALESCE(p_answers->>'_startTime', ''));
+    v_start_ms NUMERIC := 0;
+    v_start_ts TIMESTAMPTZ := NULL;
+    v_personal_end TIMESTAMPTZ := NULL;
+BEGIN
+    v_global_end := public._uc_parse_exam_timestamp(v_raw_end_date, v_end_time, v_tz, TRUE);
+    IF v_is_pr THEN
+        RETURN v_global_end;
+    END IF;
+
+    IF v_raw_limit ~ '^\d+(\.\d+)?$' THEN
+        v_time_limit_min := v_raw_limit::NUMERIC;
+    END IF;
+
+    v_allow_overtime := (v_time_limit_min > 0) AND COALESCE((p_config->>'allowOvertime')::BOOLEAN, FALSE);
+
+    IF v_raw_start ~ '^\d{10,16}$' THEN
+        v_start_ms := v_raw_start::NUMERIC;
+        IF v_start_ms > 0 THEN
+            v_start_ts := to_timestamp(v_start_ms / 1000.0);
+        END IF;
+    END IF;
+
+    IF v_time_limit_min > 0 AND v_start_ts IS NOT NULL THEN
+        v_personal_end := v_start_ts + (v_time_limit_min * INTERVAL '1 minute');
+    END IF;
+
+    IF v_allow_overtime THEN
+        RETURN v_personal_end;
+    END IF;
+
+    IF v_personal_end IS NOT NULL AND v_global_end IS NOT NULL THEN
+        RETURN LEAST(v_personal_end, v_global_end);
+    END IF;
+
+    RETURN COALESCE(v_personal_end, v_global_end);
+END;
+$uc_func$;
+
+CREATE OR REPLACE FUNCTION public.auto_finalize_expired_exams(
+    p_exam_code TEXT DEFAULT NULL,
+    p_limit INT DEFAULT 200
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_safe_limit INT := GREATEST(1, LEAST(COALESCE(p_limit, 200), 1000));
+    v_scan_limit INT := GREATEST(200, v_safe_limit * 5);
+    v_row RECORD;
+    v_is_finished BOOLEAN;
+    v_deadline TIMESTAMPTZ;
+    v_eval JSONB;
+    v_log TEXT[];
+    v_scanned_count INT := 0;
+    v_finalized_count INT := 0;
+BEGIN
+    IF auth.role() IS DISTINCT FROM 'service_role'
+       AND current_user NOT IN ('postgres', 'supabase_admin') THEN
+        RAISE EXCEPTION 'UNAUTHORIZED: Fungsi auto-finalisasi hanya dapat dipanggil oleh server atau cron.' USING ERRCODE = '42501';
+    END IF;
+
+    PERFORM set_config('app.trusted_rpc', '1', true);
+
+    FOR v_row IN
+        SELECT
+            r.id,
+            r.answers,
+            r.activity_log,
+            e.questions,
+            e.config,
+            e.status AS exam_status
+        FROM public.results r
+        JOIN public.exams e ON e.code = r.exam_code
+        WHERE r.status = 'in_progress'
+          AND e.status <> 'DRAFT'
+          AND (v_clean_code = '' OR UPPER(TRIM(e.code)) = v_clean_code)
+        ORDER BY r.updated_at ASC
+        LIMIT v_scan_limit
+        FOR UPDATE OF r SKIP LOCKED
+    LOOP
+        v_scanned_count := v_scanned_count + 1;
+        v_is_finished := (v_row.exam_status = 'closed') OR COALESCE((v_row.config->>'isFinished')::BOOLEAN, FALSE);
+        v_deadline := public._uc_compute_student_deadline(v_row.config, COALESCE(v_row.answers, '{}'::jsonb));
+
+        -- Tambahkan masa tenggang 2 menit agar tidak berbenturan dengan auto-submit sisi klien
+        IF v_is_finished OR (v_deadline IS NOT NULL AND NOW() > (v_deadline + INTERVAL '2 minutes')) THEN
+            v_eval := public._uc_compute_exam_score(
+                v_row.questions,
+                v_row.config,
+                COALESCE(v_row.answers, '{}'::jsonb)
+            );
+            v_log := COALESCE(v_row.activity_log, ARRAY[]::TEXT[]) ||
+                ('[' || to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'HH24:MI:SS') || '] Dikumpulkan & dinilai otomatis oleh server (waktu ujian habis)');
+
+            UPDATE public.results
+            SET status = 'completed',
+                score = COALESCE((v_eval->>'score')::INT, 0),
+                correct_answers = COALESCE((v_eval->>'correct_answers')::INT, 0),
+                total_questions = COALESCE((v_eval->>'total_questions')::INT, 0),
+                unlock_token = NULL,
+                activity_log = v_log,
+                updated_at = NOW()
+            WHERE id = v_row.id;
+
+            v_finalized_count := v_finalized_count + 1;
+            EXIT WHEN v_finalized_count >= v_safe_limit;
+        END IF;
+    END LOOP;
+
+    RETURN jsonb_build_object(
+        'success', TRUE,
+        'scanned_count', v_scanned_count,
+        'finalized_count', v_finalized_count,
+        'executed_at', NOW()
+    );
+END;
+$uc_func$;
+
+REVOKE ALL ON FUNCTION public.auto_finalize_expired_exams(TEXT, INT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.auto_finalize_expired_exams(TEXT, INT) TO service_role;
+
+-- Penjadwalan otomatis via pg_cron jika ekstensi pg_cron sudah diaktifkan di Supabase (aman & idempoten)
+DO $uc_cron$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
+        BEGIN
+            PERFORM cron.unschedule('uc_auto_finalize_expired_exams');
+        EXCEPTION WHEN OTHERS THEN
+            NULL;
+        END;
+
+        PERFORM cron.schedule(
+            'uc_auto_finalize_expired_exams',
+            '*/5 * * * *',
+            $$SELECT public.auto_finalize_expired_exams(NULL, 300);$$
+        );
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_cron belum aktif di database ini; penjadwalan SQL dilewati (%).', SQLERRM;
+END;
+$uc_cron$;
+
+
 
 

@@ -8,6 +8,7 @@ import {
   encryptTursoBundlePayload,
   sanitizeConfigForTurso,
 } from './tursoCryptoCore.ts';
+import { extractSafeKisiKisiItems } from './kisiKisiUtils.ts';
 import { getServerTursoConfig } from './tursoServerCore.ts';
 
 interface TursoSqlArg {
@@ -16,6 +17,7 @@ interface TursoSqlArg {
 }
 
 let schoolTableInitPromise: Promise<void> | null = null;
+let kisiTableInitPromise: Promise<void> | null = null;
 
 function encodeTursoArg(val: string | number | null | undefined): TursoSqlArg {
   if (val === null || val === undefined) {
@@ -98,6 +100,30 @@ async function ensureSchoolRegistrationTable(url: string, authToken: string): Pr
       });
   }
   return schoolTableInitPromise;
+}
+
+async function ensurePublicKisiKisiTable(url: string, authToken: string): Promise<void> {
+  if (!kisiTableInitPromise) {
+    kisiTableInitPromise = executeTursoPipeline(url, authToken, [
+      {
+        sql: `CREATE TABLE IF NOT EXISTS turso_exam_kisi_kisi (
+          code TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          subject TEXT NOT NULL,
+          config_json TEXT NOT NULL,
+          kisi_kisi_json TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        )`,
+      },
+    ])
+      .then(() => undefined)
+      .catch((err) => {
+        kisiTableInitPromise = null;
+        throw err;
+      });
+  }
+  return kisiTableInitPromise;
 }
 
 export async function fetchTursoSchoolRegistrations(
@@ -334,49 +360,242 @@ export async function syncUpdatedConfigIntoTursoExamBundle(
   nextVersion: number
 ): Promise<boolean> {
   const cfg = getServerTursoConfig();
-  if (!cfg.isSyncConfigured) return false;
+  if (!cfg.url || !cfg.authToken) return false;
   const code = String(examCode || '').trim().toUpperCase();
   if (!code) return false;
 
   try {
-    const res = await executeTursoPipeline(cfg.url, cfg.authToken, [
+    await ensurePublicKisiKisiTable(cfg.url, cfg.authToken);
+
+    if (cfg.examSecret) {
+      const res = await executeTursoPipeline(cfg.url, cfg.authToken, [
+        {
+          sql: 'SELECT status, encrypted_payload FROM turso_exams WHERE code = ? LIMIT 1',
+          args: [code],
+        },
+      ]);
+      const row = res?.[0]?.response?.result?.rows?.[0];
+      if (row) {
+        const status = String(decodeTursoCellValue(row[0]) || 'PUBLISHED');
+        const encryptedPayload = decodeTursoCellValue(row[1]);
+        if (status !== 'PUBLISHED' || typeof encryptedPayload !== 'string' || !encryptedPayload) {
+          return false;
+        }
+
+        const examKey = deriveTursoExamKeyBase64Url(cfg.examSecret, code);
+        const decrypted = decryptTursoBundlePayloadServer<Record<string, any>>(examKey, encryptedPayload);
+        if (!decrypted || typeof decrypted !== 'object') return false;
+
+        const nextConfig = sanitizeConfigForTurso(updatedConfig, status);
+        nextConfig.version = nextVersion;
+        const subject = String(nextConfig.subject || decrypted.config?.subject || '');
+        const safeKisi = extractSafeKisiKisiItems(
+          Array.isArray(decrypted.questions) ? decrypted.questions : []
+        );
+        const now = Date.now();
+
+        const nextEncrypted = encryptTursoBundlePayload(cfg.examSecret, code, {
+          ...decrypted,
+          version: nextVersion,
+          config: nextConfig,
+        });
+
+        await executeTursoPipeline(cfg.url, cfg.authToken, [
+          {
+            sql: 'UPDATE turso_exams SET version = ?, updated_at = ?, encrypted_payload = ? WHERE code = ?',
+            args: [nextVersion, now, nextEncrypted, code],
+          },
+          {
+            sql: `INSERT INTO turso_exam_kisi_kisi (code, status, version, subject, config_json, kisi_kisi_json, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?)
+                  ON CONFLICT(code) DO UPDATE SET
+                    status = excluded.status,
+                    version = excluded.version,
+                    subject = excluded.subject,
+                    config_json = excluded.config_json,
+                    kisi_kisi_json = excluded.kisi_kisi_json,
+                    updated_at = excluded.updated_at`,
+            args: [
+              code,
+              status,
+              nextVersion,
+              subject,
+              JSON.stringify(nextConfig),
+              JSON.stringify(safeKisi),
+              now,
+            ],
+          },
+        ]);
+        return true;
+      }
+    }
+
+    // Fallback when `turso_exams` row does not exist yet: update `turso_exam_kisi_kisi` directly if present
+    const kisiRes = await executeTursoPipeline(cfg.url, cfg.authToken, [
       {
-        sql: 'SELECT status, encrypted_payload FROM turso_exams WHERE code = ? LIMIT 1',
+        sql: 'SELECT status FROM turso_exam_kisi_kisi WHERE code = ? LIMIT 1',
         args: [code],
       },
     ]);
-    const row = res?.[0]?.response?.result?.rows?.[0];
-    if (!row) return false;
+    const kisiRow = kisiRes?.[0]?.response?.result?.rows?.[0];
+    if (!kisiRow) return false;
 
-    const status = String(decodeTursoCellValue(row[0]) || 'PUBLISHED');
-    const encryptedPayload = decodeTursoCellValue(row[1]);
-    if (status !== 'PUBLISHED' || typeof encryptedPayload !== 'string' || !encryptedPayload) {
-      return false;
-    }
+    const kisiStatus = String(decodeTursoCellValue(kisiRow[0]) || 'PUBLISHED');
+    if (kisiStatus !== 'PUBLISHED') return false;
 
-    const examKey = deriveTursoExamKeyBase64Url(cfg.examSecret, code);
-    const decrypted = decryptTursoBundlePayloadServer<Record<string, any>>(examKey, encryptedPayload);
-    if (!decrypted || typeof decrypted !== 'object') return false;
-
-    const nextConfig = sanitizeConfigForTurso(updatedConfig, status);
+    const nextConfig = sanitizeConfigForTurso(updatedConfig, kisiStatus);
     nextConfig.version = nextVersion;
-
-    const nextEncrypted = encryptTursoBundlePayload(cfg.examSecret, code, {
-      ...decrypted,
-      version: nextVersion,
-      config: nextConfig,
-    });
+    const subject = String(nextConfig.subject || '');
 
     await executeTursoPipeline(cfg.url, cfg.authToken, [
       {
-        sql: 'UPDATE turso_exams SET version = ?, updated_at = ?, encrypted_payload = ? WHERE code = ?',
-        args: [nextVersion, Date.now(), nextEncrypted, code],
+        sql: 'UPDATE turso_exam_kisi_kisi SET version = ?, subject = ?, config_json = ?, updated_at = ? WHERE code = ?',
+        args: [nextVersion, subject, JSON.stringify(nextConfig), Date.now(), code],
       },
     ]);
     return true;
   } catch (err) {
     console.warn('syncUpdatedConfigIntoTursoExamBundle failed:', err);
     return false;
+  }
+}
+
+export async function fetchTursoPublicKisiKisiRow(rawCode: string): Promise<{
+  code: string;
+  status: string;
+  version: number;
+  subject: string;
+  config: Record<string, any>;
+  items: any[];
+} | null> {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return null;
+
+  const cfg = getServerTursoConfig();
+  const url =
+    cfg.url ||
+    (() => {
+      const raw = String(process.env.VITE_TURSO_DB_URL || '').trim().replace(/\/+$/, '');
+      if (!raw) return '';
+      if (/^libsql:\/\//i.test(raw)) return raw.replace(/^libsql:\/\//i, 'https://');
+      return /^https?:\/\//i.test(raw) ? raw : '';
+    })();
+  const authOrReadToken =
+    cfg.authToken ||
+    String(process.env.TURSO_READ_TOKEN || process.env.VITE_TURSO_READ_TOKEN || '').trim();
+
+  if (!url || !authOrReadToken) return null;
+
+  try {
+    const res = await executeTursoPipeline(url, authOrReadToken, [
+      {
+        sql: 'SELECT code, status, version, subject, config_json, kisi_kisi_json FROM turso_exam_kisi_kisi WHERE code = ? LIMIT 1',
+        args: [code],
+      },
+    ]);
+    const row = res?.[0]?.response?.result?.rows?.[0];
+    if (!row) return null;
+
+    const status = String(decodeTursoCellValue(row[1]) || 'PUBLISHED');
+    if (status === 'DRAFT') return null;
+
+    const version = Number(decodeTursoCellValue(row[2])) || 1;
+    const subject = String(decodeTursoCellValue(row[3]) || '');
+    const rawConfigJson = decodeTursoCellValue(row[4]);
+    const rawKisiJson = decodeTursoCellValue(row[5]);
+
+    let config: Record<string, any> = {};
+    if (typeof rawConfigJson === 'string' && rawConfigJson) {
+      const parsedCfg = JSON.parse(rawConfigJson);
+      if (parsedCfg && typeof parsedCfg === 'object') {
+        config = parsedCfg;
+      }
+    }
+
+    let items: any[] = [];
+    if (typeof rawKisiJson === 'string' && rawKisiJson) {
+      const parsedItems = JSON.parse(rawKisiJson);
+      if (Array.isArray(parsedItems)) {
+        items = parsedItems;
+      }
+    }
+
+    return {
+      code: String(decodeTursoCellValue(row[0]) || code),
+      status,
+      version,
+      subject: subject || String(config.subject || ''),
+      config,
+      items,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchDecryptedExamBundleFromTursoServer(rawCode: string): Promise<{
+  code: string;
+  status: string;
+  version: number;
+  config: Record<string, any>;
+  questions: any[];
+} | null> {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return null;
+
+  const cfg = getServerTursoConfig();
+  const url =
+    cfg.url ||
+    (() => {
+      const raw = String(process.env.VITE_TURSO_DB_URL || '').trim().replace(/\/+$/, '');
+      if (!raw) return '';
+      if (/^libsql:\/\//i.test(raw)) return raw.replace(/^libsql:\/\//i, 'https://');
+      return /^https?:\/\//i.test(raw) ? raw : '';
+    })();
+  const authOrReadToken =
+    cfg.authToken ||
+    String(process.env.TURSO_READ_TOKEN || process.env.VITE_TURSO_READ_TOKEN || '').trim();
+  const examSecret = cfg.examSecret;
+
+  if (!url || !authOrReadToken || !examSecret) return null;
+
+  try {
+    const res = await executeTursoPipeline(url, authOrReadToken, [
+      {
+        sql: 'SELECT code, status, version, encrypted_payload FROM turso_exams WHERE code = ? LIMIT 1',
+        args: [code],
+      },
+    ]);
+    const row = res?.[0]?.response?.result?.rows?.[0];
+    if (!row) return null;
+
+    const status = String(decodeTursoCellValue(row[1]) || 'PUBLISHED');
+    if (status === 'DRAFT' || status === 'closed') {
+      return null;
+    }
+
+    const encryptedPayload = decodeTursoCellValue(row[3]);
+    if (typeof encryptedPayload !== 'string' || !encryptedPayload) {
+      return null;
+    }
+
+    const examKey = deriveTursoExamKeyBase64Url(examSecret, code);
+    const decrypted = decryptTursoBundlePayloadServer<Record<string, any>>(examKey, encryptedPayload);
+    if (!decrypted || typeof decrypted !== 'object') {
+      return null;
+    }
+
+    const rowVersion = Number(decodeTursoCellValue(row[2])) || Number(decrypted.version) || 1;
+    return {
+      code: String(decodeTursoCellValue(row[0]) || code),
+      status,
+      version: rowVersion,
+      config: decrypted.config && typeof decrypted.config === 'object' ? decrypted.config : {},
+      questions: Array.isArray(decrypted.questions) ? decrypted.questions : [],
+    };
+  } catch (err) {
+    console.warn('fetchDecryptedExamBundleFromTursoServer failed:', err);
+    return null;
   }
 }
 

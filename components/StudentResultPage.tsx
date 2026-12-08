@@ -31,6 +31,8 @@ import { QuestionResultDetailPopover } from "./QuestionResultDetailPopover";
 import { examService } from "../services/exam";
 import { getGlobalExamEndTimestamp } from "../utils/scheduleUtils";
 import { saveBlobCrossPlatform } from "../utils/platformUtils";
+import { clearLocalStudentLockArtifacts } from "../utils/studentLockState";
+import { safeLocalStorage } from "../utils/legacyPolyfills";
 
 interface StudentResultPageProps {
   result: Result;
@@ -164,12 +166,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
       !hasQueuedPending &&
       (currentResult.status === "completed" || currentResult.status === "force_closed")
     ) {
-      let localDeviceId = "";
-      try {
-        localDeviceId = localStorage.getItem("deviceId") || "";
-      } catch {
-        /* ignore */
-      }
+      const localDeviceId = safeLocalStorage.getItem("deviceId") || "";
       const proof = {
         deviceId: currentResult.device_id || currentResult.answers?._deviceId || localDeviceId || undefined,
         resultId: currentResult.id ?? currentResult.student.resultId,
@@ -216,18 +213,14 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     window.scrollTo(0, 0);
 
     if (!hasQueuedPending && (currentResult.status === "completed" || currentResult.status === "force_closed")) {
-      try {
-        const alreadySubmitted = localStorage.getItem(
-          `feedback_submitted_${currentExam.code}_${currentResult.student.studentId}`,
-        );
-        if (!alreadySubmitted) {
-          const timer = setTimeout(() => {
-            setShowFeedbackModal(true);
-          }, 700);
-          return () => clearTimeout(timer);
-        }
-      } catch {
-        /* ignore */
+      const alreadySubmitted = safeLocalStorage.getItem(
+        `feedback_submitted_${currentExam.code}_${currentResult.student.studentId}`,
+      );
+      if (!alreadySubmitted) {
+        const timer = setTimeout(() => {
+          setShowFeedbackModal(true);
+        }, 700);
+        return () => clearTimeout(timer);
       }
     }
   }, [currentExam.code, currentResult.student.studentId, currentResult.status, hasQueuedPending]);
@@ -407,14 +400,10 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     setUnlockError("");
 
     try {
-      let deviceId = "";
-      try {
-        deviceId =
-          localStorage.getItem("deviceId") ||
-          `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
-        localStorage.setItem("deviceId", deviceId);
-      } catch {
-        /* ignore */
+      let deviceId = safeLocalStorage.getItem("deviceId") || "";
+      if (!deviceId) {
+        deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
+        safeLocalStorage.setItem("deviceId", deviceId);
       }
 
       const success = await storageService.verifyUnlockToken(
@@ -424,6 +413,9 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
         deviceId || undefined,
       );
       if (success) {
+        await clearLocalStudentLockArtifacts(currentExam.code, currentResult.student, {
+          currentDeviceId: deviceId || undefined,
+        });
         if (onResume) {
           onResume();
         } else {

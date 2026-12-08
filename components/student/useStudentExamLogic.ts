@@ -11,6 +11,7 @@ import { measureClientBandwidthBytes, detectClientDevice, countIntegrityViolatio
 import { useTursoSessionStore } from "../../stores/tursoSessionStore";
 import { clearExamMediaPlayCounts } from "../../utils/mediaPlayLimit";
 import { enrichAccessibleMathHtml } from "../../utils/mathRenderer";
+import { safeLocalStorage } from "../../utils/legacyPolyfills";
 
 export interface ExamDialogState {
   isOpen: boolean;
@@ -114,7 +115,7 @@ export const useStudentExamLogic = ({
       return false;
     }
     try {
-      const localRaw = localStorage.getItem(`exam_local_${exam.code}_${student.studentId}`);
+      const localRaw = safeLocalStorage.getItem(`exam_local_${exam.code}_${student.studentId}`);
       if (localRaw) {
         const parsed = JSON.parse(localRaw);
         if (parsed?.answers && Object.keys(parsed.answers).some((k: string) => !k.startsWith("_"))) {
@@ -239,14 +240,10 @@ export const useStudentExamLogic = ({
     const pendingLastQ = pendingLastQRef.current;
     if (pendingLastQ) {
       pendingLastQRef.current = null;
-      try {
-        localStorage.setItem(
-          `exam_last_q_${activeExam.code}_${student.studentId}`,
-          pendingLastQ,
-        );
-      } catch {
-        // ignore
-      }
+      safeLocalStorage.setItem(
+        `exam_last_q_${activeExam.code}_${student.studentId}`,
+        pendingLastQ,
+      );
     }
   }, [STORAGE_KEY, activeExam.code, student.class, student.studentId]);
 
@@ -344,11 +341,7 @@ export const useStudentExamLogic = ({
           activeExam.config.detectBehavior &&
           activeExam.config.continueWithPermission
         ) {
-          try {
-            localStorage.setItem(`exam_lock_${activeExam.code}_${student.studentId}`, "1");
-          } catch {
-            // ignore
-          }
+          safeLocalStorage.setItem(`exam_lock_${activeExam.code}_${student.studentId}`, "1");
           await storageService.saveLocalProgress(STORAGE_KEY, {
             answers: answersRef.current,
             logs: logRef.current,
@@ -361,11 +354,7 @@ export const useStudentExamLogic = ({
           clearExamMediaPlayCounts(activeExam.code, student.studentId);
         }
 
-        try {
-          localStorage.removeItem(`exam_last_q_${activeExam.code}_${student.studentId}`);
-        } catch {
-          // ignore
-        }
+        safeLocalStorage.removeItem(`exam_last_q_${activeExam.code}_${student.studentId}`);
 
         await useTursoSessionStore.getState().clearExamKey(activeExam.code);
 
@@ -470,6 +459,8 @@ export const useStudentExamLogic = ({
     executeSubmit("completed");
   }, [executeSubmit]);
 
+  const permissionGraceUntilRef = useRef(0);
+
   const {
     getTimeLeft,
     subscribeTimeLeft,
@@ -491,6 +482,7 @@ export const useStudentExamLogic = ({
     onBeforeFlush: flushLocalProgress,
     isSubmitting,
     isIntroOpen: showConfigIntro,
+    permissionGraceUntilRef,
   });
 
   const announced5MinRef = useRef(false);
@@ -527,7 +519,9 @@ export const useStudentExamLogic = ({
 
   useEffect(() => {
     return () => {
-      flushLocalProgress();
+      if (!isSubmittingRef.current) {
+        flushLocalProgress();
+      }
     };
   }, [flushLocalProgress]);
 
@@ -799,167 +793,181 @@ export const useStudentExamLogic = ({
 
       loadPromiseRef.current = (async () => {
         try {
-          localStorage.setItem(CACHED_EXAM_KEY, JSON.stringify(exam));
-        } catch {
-          /* ignore */
-        }
-        const localData = (await storageService.getLocalProgress(
-          STORAGE_KEY,
-        )) as { answers?: Record<string, string>; logs?: string[]; resultId?: number } | null;
-        if (localData) {
-          if (typeof localData.resultId === "number" && localData.resultId > 0 && !studentResultIdRef.current) {
-            studentResultIdRef.current = localData.resultId;
+          try {
+            safeLocalStorage.setItem(CACHED_EXAM_KEY, JSON.stringify(exam));
+          } catch {
+            /* ignore */
           }
-          const loadedAnswers = localData.answers || {};
-          // Fix sorting for old data
-          Object.keys(loadedAnswers).forEach((qId) => {
-            const q = activeExam.questions.find((q) => q.id === qId);
-            if (q) {
-              if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-                try {
-                  const parsed = JSON.parse(loadedAnswers[qId]);
-                  if (Array.isArray(parsed)) {
-                    parsed.sort(
-                      (a, b) =>
-                        (q.options || []).indexOf(a) -
-                        (q.options || []).indexOf(b),
-                    );
-                    loadedAnswers[qId] = JSON.stringify(parsed);
-                  }
-                } catch {
-                  /* ignore */
-                }
-              } else if (
-                q.questionType === "TRUE_FALSE" ||
-                q.questionType === "MATCHING"
-              ) {
-                try {
-                  const parsed = JSON.parse(loadedAnswers[qId]);
-                  if (typeof parsed === "object" && !Array.isArray(parsed)) {
-                    const sortedObj: Record<number, string | boolean | number> =
-                      {};
-                    Object.keys(parsed)
-                      .map(Number)
-                      .sort((a, b) => a - b)
-                      .forEach(
-                        (k) =>
-                          (sortedObj[k] = (
-                            parsed as Record<number, string | boolean | number>
-                          )[k]),
+          const getOrCreateDeviceId = () => {
+            let devId = safeLocalStorage.getItem("deviceId");
+            if (!devId) {
+              devId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
+              safeLocalStorage.setItem("deviceId", devId);
+            }
+            return devId;
+          };
+
+          const localData = (await storageService.getLocalProgress(
+            STORAGE_KEY,
+          )) as { answers?: Record<string, string>; logs?: string[]; resultId?: number; status?: string } | null;
+          if (localData) {
+            if (typeof localData.resultId === "number" && localData.resultId > 0 && !studentResultIdRef.current) {
+              studentResultIdRef.current = localData.resultId;
+            }
+            const loadedAnswers = { ...(localData.answers || {}) };
+            // Fix sorting for old data
+            Object.keys(loadedAnswers).forEach((qId) => {
+              const q = activeExam.questions.find((q) => q.id === qId);
+              if (q) {
+                if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
+                  try {
+                    const parsed = JSON.parse(loadedAnswers[qId]);
+                    if (Array.isArray(parsed)) {
+                      parsed.sort(
+                        (a, b) =>
+                          (q.options || []).indexOf(a) -
+                          (q.options || []).indexOf(b),
                       );
-                    loadedAnswers[qId] = JSON.stringify(sortedObj);
+                      loadedAnswers[qId] = JSON.stringify(parsed);
+                    }
+                  } catch {
+                    /* ignore */
                   }
-                } catch {
-                  /* ignore */
+                } else if (
+                  q.questionType === "TRUE_FALSE" ||
+                  q.questionType === "MATCHING"
+                ) {
+                  try {
+                    const parsed = JSON.parse(loadedAnswers[qId]);
+                    if (typeof parsed === "object" && !Array.isArray(parsed)) {
+                      const sortedObj: Record<number, string | boolean | number> =
+                        {};
+                      Object.keys(parsed)
+                        .map(Number)
+                        .sort((a, b) => a - b)
+                        .forEach(
+                          (k) =>
+                            (sortedObj[k] = (
+                              parsed as Record<number, string | boolean | number>
+                            )[k]),
+                        );
+                      loadedAnswers[qId] = JSON.stringify(sortedObj);
+                    }
+                  } catch {
+                    /* ignore */
+                  }
                 }
               }
+            });
+            const deviceId = getOrCreateDeviceId();
+            if (!loadedAnswers["_startTime"]) {
+              loadedAnswers["_startTime"] = Date.now().toString();
             }
-          });
-          let deviceId = localStorage.getItem("deviceId");
-          if (!deviceId) {
-            deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
-            try { localStorage.setItem("deviceId", deviceId); } catch { /* ignore */ }
+            if (
+              !loadedAnswers["_deviceId"] ||
+              (initialData?.status === "in_progress" &&
+                (!initialData.answers?._deviceId || initialData.answers._deviceId === deviceId))
+            ) {
+              loadedAnswers["_deviceId"] = deviceId;
+            }
+            if (initialData?.status === "in_progress" && localData.status === "force_closed") {
+              storageService
+                .saveLocalProgress(STORAGE_KEY, {
+                  answers: loadedAnswers,
+                  logs: localData.logs,
+                  resultId: localData.resultId || studentResultIdRef.current,
+                  status: "in_progress",
+                  lastUpdated: Date.now(),
+                })
+                .catch(() => {});
+            }
+            setAnswers(loadedAnswers);
+            answersRef.current = loadedAnswers;
+            if (localData.logs) logRef.current = localData.logs;
+            const serverSig = initialData?.id
+              ? getQuestionAnswersSignature(initialData.answers)
+              : "{}";
+            const localSig = getQuestionAnswersSignature(loadedAnswers);
+            lastSyncedSignatureRef.current = serverSig;
+            if (localSig !== serverSig) {
+              dirtyVersionRef.current = 1;
+              lastSyncedDirtyVersionRef.current = 0;
+            } else {
+              dirtyVersionRef.current = 0;
+              lastSyncedDirtyVersionRef.current = 0;
+            }
+            return;
           }
-          if (!loadedAnswers["_startTime"]) {
-            loadedAnswers["_startTime"] = Date.now().toString();
-          }
-          if (!loadedAnswers["_deviceId"]) {
-            loadedAnswers["_deviceId"] = deviceId;
-          }
-          setAnswers(loadedAnswers);
-          answersRef.current = loadedAnswers;
-          if (localData.logs) logRef.current = localData.logs;
-          const serverSig = initialData?.id
-            ? getQuestionAnswersSignature(initialData.answers)
-            : "{}";
-          const localSig = getQuestionAnswersSignature(loadedAnswers);
-          lastSyncedSignatureRef.current = serverSig;
-          if (localSig !== serverSig) {
-            dirtyVersionRef.current = 1;
+          if (initialData?.answers) {
+            const loadedAnswers = { ...initialData.answers };
+            // Fix sorting for old data
+            Object.keys(loadedAnswers).forEach((qId) => {
+              const q = activeExam.questions.find((q) => q.id === qId);
+              if (q) {
+                if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
+                  try {
+                    const parsed = JSON.parse(loadedAnswers[qId]);
+                    if (Array.isArray(parsed)) {
+                      parsed.sort(
+                        (a, b) =>
+                          (q.options || []).indexOf(a) -
+                          (q.options || []).indexOf(b),
+                      );
+                      loadedAnswers[qId] = JSON.stringify(parsed);
+                    }
+                  } catch {
+                    /* ignore */
+                  }
+                } else if (
+                  q.questionType === "TRUE_FALSE" ||
+                  q.questionType === "MATCHING"
+                ) {
+                  try {
+                    const parsed = JSON.parse(loadedAnswers[qId]);
+                    if (typeof parsed === "object" && !Array.isArray(parsed)) {
+                      const sortedObj: Record<number, string | boolean | number> =
+                        {};
+                      Object.keys(parsed)
+                        .map(Number)
+                        .sort((a, b) => a - b)
+                        .forEach(
+                          (k) =>
+                            (sortedObj[k] = (
+                              parsed as Record<number, string | boolean | number>
+                            )[k]),
+                        );
+                      loadedAnswers[qId] = JSON.stringify(sortedObj);
+                    }
+                  } catch {
+                    /* ignore */
+                  }
+                }
+              }
+            });
+            const deviceId = getOrCreateDeviceId();
+            if (!loadedAnswers["_startTime"]) {
+              loadedAnswers["_startTime"] = Date.now().toString();
+            }
+            if (!loadedAnswers["_deviceId"]) {
+              loadedAnswers["_deviceId"] = deviceId;
+            }
+            setAnswers(loadedAnswers);
+            answersRef.current = loadedAnswers;
+            lastSyncedSignatureRef.current = getQuestionAnswersSignature(loadedAnswers);
+            dirtyVersionRef.current = 0;
             lastSyncedDirtyVersionRef.current = 0;
           } else {
+            const deviceId = getOrCreateDeviceId();
+            const loadedAnswers = { _startTime: Date.now().toString(), _deviceId: deviceId };
+            setAnswers(loadedAnswers);
+            answersRef.current = loadedAnswers;
+            lastSyncedSignatureRef.current = "{}";
             dirtyVersionRef.current = 0;
             lastSyncedDirtyVersionRef.current = 0;
           }
+        } finally {
           isStateLoadedRef.current = true;
-          return;
         }
-        if (initialData?.answers) {
-          const loadedAnswers = { ...initialData.answers };
-          // Fix sorting for old data
-          Object.keys(loadedAnswers).forEach((qId) => {
-            const q = activeExam.questions.find((q) => q.id === qId);
-            if (q) {
-              if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-                try {
-                  const parsed = JSON.parse(loadedAnswers[qId]);
-                  if (Array.isArray(parsed)) {
-                    parsed.sort(
-                      (a, b) =>
-                        (q.options || []).indexOf(a) -
-                        (q.options || []).indexOf(b),
-                    );
-                    loadedAnswers[qId] = JSON.stringify(parsed);
-                  }
-                } catch {
-                  /* ignore */
-                }
-              } else if (
-                q.questionType === "TRUE_FALSE" ||
-                q.questionType === "MATCHING"
-              ) {
-                try {
-                  const parsed = JSON.parse(loadedAnswers[qId]);
-                  if (typeof parsed === "object" && !Array.isArray(parsed)) {
-                    const sortedObj: Record<number, string | boolean | number> =
-                      {};
-                    Object.keys(parsed)
-                      .map(Number)
-                      .sort((a, b) => a - b)
-                      .forEach(
-                        (k) =>
-                          (sortedObj[k] = (
-                            parsed as Record<number, string | boolean | number>
-                          )[k]),
-                      );
-                    loadedAnswers[qId] = JSON.stringify(sortedObj);
-                  }
-                } catch {
-                  /* ignore */
-                }
-              }
-            }
-          });
-          let deviceId = localStorage.getItem("deviceId");
-          if (!deviceId) {
-            deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
-            try { localStorage.setItem("deviceId", deviceId); } catch { /* ignore */ }
-          }
-          if (!loadedAnswers["_startTime"]) {
-            loadedAnswers["_startTime"] = Date.now().toString();
-          }
-          if (!loadedAnswers["_deviceId"]) {
-            loadedAnswers["_deviceId"] = deviceId;
-          }
-          setAnswers(loadedAnswers);
-          answersRef.current = loadedAnswers;
-          lastSyncedSignatureRef.current = getQuestionAnswersSignature(loadedAnswers);
-          dirtyVersionRef.current = 0;
-          lastSyncedDirtyVersionRef.current = 0;
-        } else {
-          let deviceId = localStorage.getItem("deviceId");
-          if (!deviceId) {
-            deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
-            try { localStorage.setItem("deviceId", deviceId); } catch { /* ignore */ }
-          }
-          const loadedAnswers = { _startTime: Date.now().toString(), _deviceId: deviceId };
-          setAnswers(loadedAnswers);
-          answersRef.current = loadedAnswers;
-          lastSyncedSignatureRef.current = "{}";
-          dirtyVersionRef.current = 0;
-          lastSyncedDirtyVersionRef.current = 0;
-        }
-        isStateLoadedRef.current = true;
       })();
       await loadPromiseRef.current;
     };
@@ -1047,12 +1055,12 @@ export const useStudentExamLogic = ({
               lastUpdated: Date.now(),
             }).catch(() => {});
             try {
-              const rawSession = localStorage.getItem("ujiancerdas_active_exam_session");
+              const rawSession = safeLocalStorage.getItem("ujiancerdas_active_exam_session");
               if (rawSession) {
                 const parsed = JSON.parse(rawSession);
                 if (parsed?.student) {
                   parsed.student.resultId = res.resultId;
-                  localStorage.setItem("ujiancerdas_active_exam_session", JSON.stringify(parsed));
+                  safeLocalStorage.setItem("ujiancerdas_active_exam_session", JSON.stringify(parsed));
                 }
               }
             } catch {
@@ -1088,8 +1096,16 @@ export const useStudentExamLogic = ({
       student.class !== "PREVIEW" &&
       "geolocation" in navigator
     ) {
-      navigator.geolocation.getCurrentPosition((pos) =>
-        setUserLocation(`${pos.coords.latitude}, ${pos.coords.longitude}`),
+      permissionGraceUntilRef.current = Date.now() + 12000;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          permissionGraceUntilRef.current = 0;
+          setUserLocation(`${pos.coords.latitude}, ${pos.coords.longitude}`);
+        },
+        () => {
+          permissionGraceUntilRef.current = 0;
+        },
+        { timeout: 10000, maximumAge: 60000 },
       );
     }
   }, [
@@ -1162,11 +1178,7 @@ export const useStudentExamLogic = ({
 
   const scrollToQuestion = useCallback((id: string) => {
     setIsNavOpen(false);
-    try {
-      localStorage.setItem(`exam_last_q_${activeExam.code}_${student.studentId}`, id);
-    } catch {
-      // ignore
-    }
+    safeLocalStorage.setItem(`exam_last_q_${activeExam.code}_${student.studentId}`, id);
     const el = document.getElementById(id);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1311,6 +1323,7 @@ export const useStudentExamLogic = ({
         student.class,
         actualStartTimeMs,
         Date.now(),
+        student.schoolName,
       );
 
       if (
@@ -1328,7 +1341,7 @@ export const useStudentExamLogic = ({
     checkOvertimeGrace();
     const interval = setInterval(checkOvertimeGrace, 3000);
     return () => clearInterval(interval);
-  }, [activeExam.config, student.class, initialData?.timestamp]);
+  }, [activeExam.config, student.class, student.schoolName, initialData?.timestamp]);
 
   return {
     formatTime,

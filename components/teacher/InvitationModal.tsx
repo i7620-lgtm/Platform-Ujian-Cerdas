@@ -58,6 +58,7 @@ const InvitationModalContent: React.FC<InvitationModalProps> = ({
     showRegisterModal,
     showSchoolsModal,
     liveExam,
+    kisiKisiQuestions,
     isLoadingQuestions,
     setIsStarted,
     setShowKisiKisi,
@@ -639,13 +640,17 @@ const InvitationModalContent: React.FC<InvitationModalProps> = ({
       <KisiKisiModal
         isOpen={showKisiKisi}
         onClose={handleCloseKisiKisi}
-        questions={effectiveExam?.questions || []}
+        questions={kisiKisiQuestions}
         isLoading={isLoadingQuestions}
         subject={effectiveExam?.config.subject || ""}
         examType={effectiveExam?.config.examType}
         classLevel={effectiveExam?.config.classLevel}
-        schoolName={schoolName}
-        teacherName={teacherName}
+        schoolName={schoolName || effectiveExam?.authorSchool || effectiveExam?.config.schoolName}
+        teacherName={
+          teacherName ||
+          effectiveExam?.authorName ||
+          (effectiveExam?.config as any)?.authorName
+        }
         teacherProfile={teacherProfile}
       />
       <RegisterSchoolModal

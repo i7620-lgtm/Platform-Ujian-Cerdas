@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import type { Result } from '../types';
+import { safeLocalStorage } from '../utils/legacyPolyfills';
 import { isSameStudentIdentity, type StudentIdentityCandidate } from '../utils/studentIdentity';
 import {
     computeInitialQueueJitterMs,
@@ -38,15 +39,39 @@ const initDB = (): Promise<IDBDatabase> => {
     if (typeof window === 'undefined' || !window.indexedDB) return Promise.reject("IndexedDB not supported");
     
     return new Promise((resolve, reject) => {
-        const request = indexedDB.open(DB_NAME, DB_VERSION);
-        request.onerror = () => reject(request.error);
-        request.onsuccess = () => resolve(request.result);
-        request.onupgradeneeded = (e) => {
-            const db = (e.target as IDBOpenDBRequest).result;
-            if (!db.objectStoreNames.contains(STORE_PROGRESS)) {
-                db.createObjectStore(STORE_PROGRESS, { keyPath: 'key' });
-            }
+        let settled = false;
+        const finish = (fn: () => void) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(openTimeout);
+            fn();
         };
+        const openTimeout = setTimeout(() => {
+            finish(() => reject(new Error('IndexedDB open timed out')));
+        }, 3500);
+
+        try {
+            const request = indexedDB.open(DB_NAME, DB_VERSION);
+            request.onerror = () => finish(() => reject(request.error || new Error('IndexedDB open error')));
+            request.onsuccess = () => finish(() => resolve(request.result));
+            request.onupgradeneeded = (e) => {
+                const db = (e.target as IDBOpenDBRequest).result;
+                if (!db.objectStoreNames.contains(STORE_PROGRESS)) {
+                    db.createObjectStore(STORE_PROGRESS, { keyPath: 'key' });
+                }
+            };
+            request.onblocked = () => {
+                setTimeout(() => {
+                    try {
+                        if (request.result) finish(() => resolve(request.result));
+                    } catch {
+                        /* ignore */
+                    }
+                }, 1000);
+            };
+        } catch (err) {
+            finish(() => reject(err));
+        }
     });
 };
 
@@ -56,18 +81,19 @@ export class OfflineService {
     private isProcessingQueue = false;
     private activeProcessPromise: Promise<void> | null = null;
     private pendingSaveQueuePromise: Promise<void> = Promise.resolve();
+    private purgedForceClosedAt = new Map<string, number>();
     private listeners = new Set<() => void>();
 
     constructor() {
         try {
-            const savedQueue = localStorage.getItem(QUEUE_LOCAL_KEY);
+            const savedQueue = safeLocalStorage.getItem(QUEUE_LOCAL_KEY);
             if (savedQueue) {
                 this.syncQueue = JSON.parse(savedQueue);
             }
         } catch { /* ignore */ }
 
         try {
-            const savedFailed = localStorage.getItem(FAILED_QUEUE_LOCAL_KEY);
+            const savedFailed = safeLocalStorage.getItem(FAILED_QUEUE_LOCAL_KEY);
             if (savedFailed) {
                 this.failedQueue = JSON.parse(savedFailed);
             }
@@ -107,33 +133,51 @@ export class OfflineService {
     async saveLocalProgress(key: string, data: unknown): Promise<void> {
         try {
             const db = await initDB();
-            return new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_PROGRESS, 'readwrite');
-                const store = tx.objectStore(STORE_PROGRESS);
-                store.put({ key, data, updatedAt: Date.now() });
-                tx.oncomplete = () => resolve();
-                tx.onerror = () => reject(tx.error);
+            return await new Promise<void>((resolve, reject) => {
+                try {
+                    const tx = db.transaction(STORE_PROGRESS, 'readwrite');
+                    const store = tx.objectStore(STORE_PROGRESS);
+                    store.put({ key, data, updatedAt: Date.now() });
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => reject(tx.error);
+                    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+                } catch (txErr) {
+                    reject(txErr);
+                }
             });
         } catch { 
             // Fallback to LocalStorage if IDB fails
-            try { localStorage.setItem(key, JSON.stringify(data)); } catch { /* ignore */ }
+            try { safeLocalStorage.setItem(key, JSON.stringify(data)); } catch { /* ignore */ }
         }
     }
 
     async getLocalProgress(key: string): Promise<unknown | null> {
         try {
             const db = await initDB();
-            return new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_PROGRESS, 'readonly');
-                const store = tx.objectStore(STORE_PROGRESS);
-                const req = store.get(key);
-                req.onsuccess = () => resolve(req.result ? req.result.data : null);
-                req.onerror = () => reject(req.error);
+            const idbValue = await new Promise<unknown | null>((resolve, reject) => {
+                try {
+                    const tx = db.transaction(STORE_PROGRESS, 'readonly');
+                    const store = tx.objectStore(STORE_PROGRESS);
+                    const req = store.get(key);
+                    req.onsuccess = () => resolve(req.result ? req.result.data : null);
+                    req.onerror = () => reject(req.error || new Error('IDB get error'));
+                    tx.onerror = () => reject(tx.error || new Error('IDB transaction error'));
+                    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+                } catch (txErr) {
+                    reject(txErr);
+                }
             });
+            if (idbValue !== null) return idbValue;
+            try {
+                const fallbackItem = safeLocalStorage.getItem(key);
+                return fallbackItem ? JSON.parse(fallbackItem) : null;
+            } catch {
+                return null;
+            }
         } catch { 
             // Fallback to LocalStorage
             try { 
-                const item = localStorage.getItem(key);
+                const item = safeLocalStorage.getItem(key);
                 return item ? JSON.parse(item) : null;
             } catch { return null; }
         }
@@ -144,22 +188,28 @@ export class OfflineService {
         try {
             const db = await initDB();
             return await new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_PROGRESS, 'readonly');
-                const store = tx.objectStore(STORE_PROGRESS);
-                const req = store.openCursor();
-                req.onsuccess = (e) => {
-                    const cursor = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
-                    if (cursor) {
-                        const row = cursor.value as { key?: string; data?: T };
-                        if (row?.key && row.key.startsWith(prefix) && row.data !== undefined) {
-                            result[row.key.slice(prefix.length)] = row.data;
+                try {
+                    const tx = db.transaction(STORE_PROGRESS, 'readonly');
+                    const store = tx.objectStore(STORE_PROGRESS);
+                    const req = store.openCursor();
+                    req.onsuccess = (e) => {
+                        const cursor = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+                        if (cursor) {
+                            const row = cursor.value as { key?: string; data?: T };
+                            if (row?.key && row.key.startsWith(prefix) && row.data !== undefined) {
+                                result[row.key.slice(prefix.length)] = row.data;
+                            }
+                            cursor.continue();
+                        } else {
+                            resolve(result);
                         }
-                        cursor.continue();
-                    } else {
-                        resolve(result);
-                    }
-                };
-                req.onerror = () => reject(req.error);
+                    };
+                    req.onerror = () => reject(req.error || new Error('IDB cursor error'));
+                    tx.onerror = () => reject(tx.error || new Error('IDB transaction error'));
+                    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+                } catch (txErr) {
+                    reject(txErr);
+                }
             });
         } catch {
             return result;
@@ -167,16 +217,23 @@ export class OfflineService {
     }
 
     async clearLocalProgress(key: string): Promise<void> {
+        try { safeLocalStorage.removeItem(key); } catch { /* ignore */ }
         try {
             const db = await initDB();
             await new Promise<void>((resolve, reject) => {
-                const tx = db.transaction(STORE_PROGRESS, 'readwrite');
-                tx.objectStore(STORE_PROGRESS).delete(key);
-                tx.oncomplete = () => resolve();
-                tx.onerror = () => reject(tx.error);
+                try {
+                    const tx = db.transaction(STORE_PROGRESS, 'readwrite');
+                    const req = tx.objectStore(STORE_PROGRESS).delete(key);
+                    req.onerror = () => reject(req.error || new Error('IDB delete error'));
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => reject(tx.error || new Error('IDB transaction error'));
+                    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+                } catch (txErr) {
+                    reject(txErr);
+                }
             });
         } catch {
-            try { localStorage.removeItem(key); } catch { /* ignore */ }
+            /* fallback removal already attempted above */
         }
     }
 
@@ -185,22 +242,28 @@ export class OfflineService {
         try {
             const db = await initDB();
             return await new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE_PROGRESS, 'readonly');
-                const store = tx.objectStore(STORE_PROGRESS);
-                const req = store.openCursor();
-                req.onsuccess = (e) => {
-                    const cursor = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
-                    if (cursor) {
-                        const row = cursor.value as { key?: string; data?: T; updatedAt?: number };
-                        if (row?.key && row.key.startsWith(prefix)) {
-                            entries.push({ key: row.key, data: row.data as T, updatedAt: row.updatedAt });
+                try {
+                    const tx = db.transaction(STORE_PROGRESS, 'readonly');
+                    const store = tx.objectStore(STORE_PROGRESS);
+                    const req = store.openCursor();
+                    req.onsuccess = (e) => {
+                        const cursor = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+                        if (cursor) {
+                            const row = cursor.value as { key?: string; data?: T; updatedAt?: number };
+                            if (row?.key && row.key.startsWith(prefix)) {
+                                entries.push({ key: row.key, data: row.data as T, updatedAt: row.updatedAt });
+                            }
+                            cursor.continue();
+                        } else {
+                            resolve(entries);
                         }
-                        cursor.continue();
-                    } else {
-                        resolve(entries);
-                    }
-                };
-                req.onerror = () => reject(req.error);
+                    };
+                    req.onerror = () => reject(req.error || new Error('IDB cursor error'));
+                    tx.onerror = () => reject(tx.error || new Error('IDB transaction error'));
+                    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+                } catch (txErr) {
+                    reject(txErr);
+                }
             });
         } catch {
             return entries;
@@ -212,22 +275,28 @@ export class OfflineService {
         try {
             const db = await initDB();
             await new Promise<void>((resolve, reject) => {
-                const tx = db.transaction(STORE_PROGRESS, 'readwrite');
-                const store = tx.objectStore(STORE_PROGRESS);
-                const req = store.openCursor();
-                req.onsuccess = (e) => {
-                    const cursor = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
-                    if (cursor) {
-                        const row = cursor.value as { key?: string };
-                        if (row?.key && row.key.startsWith(prefix)) {
-                            cursor.delete();
-                            removedCount++;
+                try {
+                    const tx = db.transaction(STORE_PROGRESS, 'readwrite');
+                    const store = tx.objectStore(STORE_PROGRESS);
+                    const req = store.openCursor();
+                    req.onsuccess = (e) => {
+                        const cursor = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+                        if (cursor) {
+                            const row = cursor.value as { key?: string };
+                            if (row?.key && row.key.startsWith(prefix)) {
+                                cursor.delete();
+                                removedCount++;
+                            }
+                            cursor.continue();
                         }
-                        cursor.continue();
-                    }
-                };
-                tx.oncomplete = () => resolve();
-                tx.onerror = () => reject(tx.error);
+                    };
+                    req.onerror = () => reject(req.error || new Error('IDB cursor error'));
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => reject(tx.error || new Error('IDB transaction error'));
+                    tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+                } catch (txErr) {
+                    reject(txErr);
+                }
             });
         } catch {
             /* ignore IndexedDB cleanup errors */
@@ -492,13 +561,65 @@ export class OfflineService {
         return !this.hasPendingSubmission(examCode, studentId, studentHint);
     }
 
-    waitForQueueSaved(): Promise<void> {
-        return this.pendingSaveQueuePromise;
+    async discardQueuedForceClosed(
+        examCode: string,
+        studentOrId: string | StudentIdentityCandidate,
+        studentHint?: StudentIdentityCandidate,
+    ): Promise<boolean> {
+        const cleanCode = String(examCode || '').trim().toUpperCase();
+        const now = Date.now();
+        const isTargetForceClosed = (item: QueuedResult) =>
+            item.status === 'force_closed' &&
+            this.matchesQueuedIdentity(item, cleanCode, studentOrId, studentHint);
+
+        const matchedItems = [
+            ...this.syncQueue.filter(isTargetForceClosed),
+            ...this.failedQueue.filter(isTargetForceClosed),
+        ];
+
+        const idCandidate =
+            typeof studentOrId === 'string' ? studentOrId : studentOrId.studentId;
+        if (cleanCode && idCandidate) {
+            this.purgedForceClosedAt.set(`${cleanCode}::${idCandidate}`, now);
+        }
+        matchedItems.forEach((item) => {
+            if (item.student?.studentId) {
+                this.purgedForceClosedAt.set(`${cleanCode}::${item.student.studentId}`, now);
+            }
+        });
+
+        const nextSync = this.syncQueue.filter((item) => !isTargetForceClosed(item));
+        const nextFailed = this.failedQueue.filter((item) => !isTargetForceClosed(item));
+        const syncChanged = nextSync.length !== this.syncQueue.length;
+        const failedChanged = nextFailed.length !== this.failedQueue.length;
+
+        if (!syncChanged && !failedChanged) {
+            return false;
+        }
+
+        this.syncQueue = nextSync;
+        this.failedQueue = nextFailed;
+
+        const saveOps: Promise<void>[] = [];
+        if (syncChanged) saveOps.push(this.saveQueue());
+        if (failedChanged) saveOps.push(this.saveFailedQueue());
+        if (saveOps.length > 0) {
+            await Promise.all(saveOps);
+        }
+        this.notifyListeners();
+        return true;
+    }
+
+    waitForQueueSaved(timeoutMs = 2500): Promise<void> {
+        return Promise.race([
+            this.pendingSaveQueuePromise,
+            new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+        ]);
     }
 
     private saveQueue(): Promise<void> {
         try {
-            localStorage.setItem(QUEUE_LOCAL_KEY, JSON.stringify(this.syncQueue));
+            safeLocalStorage.setItem(QUEUE_LOCAL_KEY, JSON.stringify(this.syncQueue));
         } catch {
             // Quota fallback handled in IndexedDB below
         }
@@ -511,7 +632,7 @@ export class OfflineService {
 
     private saveFailedQueue(): Promise<void> {
         try {
-            localStorage.setItem(FAILED_QUEUE_LOCAL_KEY, JSON.stringify(this.failedQueue));
+            safeLocalStorage.setItem(FAILED_QUEUE_LOCAL_KEY, JSON.stringify(this.failedQueue));
         } catch {
             // Quota fallback handled in IndexedDB below
         }
@@ -632,6 +753,11 @@ export class OfflineService {
             const newlyFailed: QueuedResult[] = [];
 
             for (const { item: payload } of readySnapshots) {
+                const purgeKey = `${String(payload.examCode || '').trim().toUpperCase()}::${payload.student?.studentId || ''}`;
+                const purgedAt = this.purgedForceClosedAt.get(purgeKey);
+                if (payload.status === 'force_closed' && purgedAt && (payload.timestamp || 0) <= purgedAt) {
+                    continue;
+                }
                 try {
                     const student = payload.student;
                     const rawResultId = student.resultId ?? payload.id;

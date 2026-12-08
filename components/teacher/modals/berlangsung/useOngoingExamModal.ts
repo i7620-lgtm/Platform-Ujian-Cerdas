@@ -23,6 +23,7 @@ import {
   type StudentIdentityCandidate,
 } from "../../../../utils/studentIdentity";
 import { analyzeExamSubmissionDrainState } from "../../../../utils/syncQueueUtils";
+import { formatTimeInIndonesianTimezone } from "../../../../utils/timezoneUtils";
 
 interface UseOngoingExamModalProps {
   exam: Exam | null;
@@ -221,18 +222,53 @@ export const useOngoingExamModal = ({
     hydratedCodeRef.current = displayExam.code;
     storageService
       .ensureExamQuestions(displayExam)
-      .then((hydrated) => {
+      .then(async (hydrated) => {
         if (cancelled) return;
-        setDisplayExam((prev) =>
-          prev && prev.code === hydrated.code
-            ? { ...hydrated, config: prev.config || hydrated.config }
-            : prev,
-        );
-      })
-      .catch(() => {
-        if (!cancelled) {
-          hydratedCodeRef.current = null;
+        if (Array.isArray(hydrated.questions) && hydrated.questions.length > 0) {
+          setDisplayExam((prev) =>
+            prev && prev.code === hydrated.code
+              ? { ...hydrated, config: prev.config || hydrated.config }
+              : prev,
+          );
+          return;
         }
+        if (isKisiKisiModalOpen && !isPrintModalOpen) {
+          const kisiItems = await storageService.getExamKisiKisi(
+            displayExam.code,
+            displayExam.status === "DRAFT",
+            hydrated,
+          );
+          if (!cancelled && kisiItems.length > 0) {
+            setDisplayExam((prev) =>
+              prev && prev.code === hydrated.code
+                ? { ...prev, questions: kisiItems }
+                : prev,
+            );
+          }
+        }
+      })
+      .catch(async () => {
+        if (cancelled) return;
+        if (isKisiKisiModalOpen && !isPrintModalOpen) {
+          try {
+            const kisiItems = await storageService.getExamKisiKisi(
+              displayExam.code,
+              displayExam.status === "DRAFT",
+              displayExam,
+            );
+            if (!cancelled && kisiItems.length > 0) {
+              setDisplayExam((prev) =>
+                prev && prev.code === displayExam.code
+                  ? { ...prev, questions: kisiItems }
+                  : prev,
+              );
+              return;
+            }
+          } catch {
+            /* fall through */
+          }
+        }
+        hydratedCodeRef.current = null;
       });
 
     return () => {
@@ -1165,7 +1201,10 @@ export const useOngoingExamModal = ({
         setIsRefreshing(true);
         const now = new Date();
         const isoNow = now.toISOString();
-        const timeNow = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+        const timeNow = formatTimeInIndonesianTimezone(
+          now,
+          displayExam.config?.timezone || "WIB",
+        );
 
         const finishedExam: Exam = {
           ...displayExam,

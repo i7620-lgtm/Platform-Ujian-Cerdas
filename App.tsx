@@ -24,6 +24,12 @@ import { getExamDates } from './components/teacher/timeUtils';
 import { measureClientBandwidthBytes, detectClientDevice, countIntegrityViolations } from './utils/telemetryUtils';
 import { cleanupExpiredExamCaches } from './utils/cacheHygiene';
 import { findLocalCompletedStudent, saveLocalCompletedStudent } from './utils/studentIdentity';
+import {
+  clearExamAttemptArtifacts,
+  clearLocalStudentLockArtifacts,
+  shouldTreatSessionAsForceClosed,
+} from './utils/studentLockState';
+import { safeLocalStorage, safeSessionStorage } from './utils/legacyPolyfills';
 import { FeedbackHost } from './components/FeedbackHost';
 import { showAlertModal, showConfirmModal, showToast } from './stores/feedbackStore';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -537,23 +543,26 @@ const App: React.FC = () => {
       }
 
       if (res && res.status === 'completed' && !isPreview) {
-          saveLocalCompletedStudent(cleanCode, resolvedStudent, 'completed', {
-            resultId: res.id,
-            score: res.score,
-            correctAnswers: res.correctAnswers,
-            totalQuestions: res.totalQuestions,
-            completionTime: res.completionTime,
-            answers: res.answers,
-            isSynced: true,
-            timestamp: res.timestamp,
-          });
           if (!exam.config.allowRetakes) {
+              saveLocalCompletedStudent(cleanCode, resolvedStudent, 'completed', {
+                resultId: res.id,
+                score: res.score,
+                correctAnswers: res.correctAnswers,
+                totalQuestions: res.totalQuestions,
+                completionTime: res.completionTime,
+                answers: res.answers,
+                isSynced: true,
+                timestamp: res.timestamp,
+              });
               setCurrentExam(exam);
               setCurrentStudent({ ...resolvedStudent, resultId: res.id });
               setStudentResult(res);
               setView('STUDENT_RESULT');
               return;
           }
+          await clearExamAttemptArtifacts(cleanCode, resolvedStudent);
+          setStudentResult(null);
+          setResumedResult(null);
       }
 
       const isPRMode = (exam.config.examMode || '').trim().toUpperCase() === 'PR';
@@ -576,7 +585,12 @@ const App: React.FC = () => {
 
       // Check schedule before allowing entry, EXCEPT returning students eligible for overtime resumption
       if (!isPreview) {
-          const access = calculateStudentAccess(exam.config, resolvedStudent.class, new Date());
+          const access = calculateStudentAccess(
+            exam.config,
+            resolvedStudent.class,
+            new Date(),
+            resolvedStudent.schoolName,
+          );
           if (!access.canAccess) {
               const resumeStatus = res?.status || localProgressForResume?.status || (localProgressForResume ? 'in_progress' : undefined);
               const resumeStartStr = res?.answers?._startTime || localProgressForResume?.answers?._startTime;
@@ -630,6 +644,24 @@ const App: React.FC = () => {
       }
       
       if (res && res.status === 'in_progress' && !isPreview) {
+        const queuedLock = storageService.findQueuedSubmission(cleanCode, resolvedStudent);
+        const lockCheck = shouldTreatSessionAsForceClosed({
+          isPR: isPRMode,
+          serverResult: res,
+          queuedSubmission: queuedLock,
+        });
+        if (lockCheck.isForceClosed && queuedLock) {
+          const queuedLockedResult: Result = { ...queuedLock, isSynced: false };
+          setCurrentExam(exam);
+          setCurrentStudent({ ...resolvedStudent, resultId: res.id });
+          setStudentResult(queuedLockedResult);
+          setView('STUDENT_RESULT');
+          return;
+        }
+        const activeDeviceId = safeLocalStorage.getItem('deviceId') || '';
+        await clearLocalStudentLockArtifacts(cleanCode, resolvedStudent, {
+          currentDeviceId: activeDeviceId || undefined,
+        });
         setResumedResult(res);
         studentWithId = { ...resolvedStudent, resultId: res.id };
       } else if (!res && isResultNetErr && !isPreview) {
@@ -637,12 +669,7 @@ const App: React.FC = () => {
         const localProgress = localProgressForResume;
         const queued = storageService.findQueuedSubmission(cleanCode, resolvedStudent);
         const lockKey = `exam_lock_${cleanCode}_${effectiveStudentId}`;
-        let hasLocalLock = false;
-        try {
-          hasLocalLock = localStorage.getItem(lockKey) === '1';
-        } catch {
-          /* ignore */
-        }
+        const hasLocalLock = safeLocalStorage.getItem(lockKey) === '1';
 
         if (
           !isPRMode &&
@@ -683,11 +710,11 @@ const App: React.FC = () => {
         };
         setResumedResult(offlineResumedResult);
       } else if (!isPreview) {
-        let deviceId = '';
-        try {
-          deviceId = localStorage.getItem('deviceId') || `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
-          localStorage.setItem('deviceId', deviceId);
-        } catch { /* ignore */ }
+        let deviceId = safeLocalStorage.getItem('deviceId') || '';
+        if (!deviceId) {
+          deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
+          safeLocalStorage.setItem('deviceId', deviceId);
+        }
 
         // Initial creation (online)
         const newRes = await storageService.submitExamResult({
@@ -711,7 +738,7 @@ const App: React.FC = () => {
       setView('STUDENT_EXAM');
 
       try {
-        localStorage.setItem(
+        safeLocalStorage.setItem(
           'ujiancerdas_active_exam_session',
           JSON.stringify({
             examCode: cleanCode,
@@ -720,7 +747,7 @@ const App: React.FC = () => {
             savedAt: Date.now(),
           })
         );
-        sessionStorage.setItem('is_exam_in_progress', 'true');
+        safeSessionStorage.setItem('is_exam_in_progress', 'true');
       } catch {
         // ignore storage errors
       }
@@ -771,7 +798,7 @@ const App: React.FC = () => {
         // Auto-restore student session if page was reloaded or crashed on mobile/iPhone
         if (!hasDirectRoute) {
           try {
-            const savedSessionRaw = localStorage.getItem('ujiancerdas_active_exam_session');
+            const savedSessionRaw = safeLocalStorage.getItem('ujiancerdas_active_exam_session');
             if (savedSessionRaw) {
               const savedSession = JSON.parse(savedSessionRaw);
               const isRecent =
@@ -786,8 +813,8 @@ const App: React.FC = () => {
                 );
                 return;
               } else {
-                localStorage.removeItem('ujiancerdas_active_exam_session');
-                sessionStorage.removeItem('is_exam_in_progress');
+                safeLocalStorage.removeItem('ujiancerdas_active_exam_session');
+                safeSessionStorage.removeItem('is_exam_in_progress');
               }
             }
           } catch (restoreErr) {
@@ -1071,99 +1098,108 @@ const App: React.FC = () => {
         return;
     }
 
-    if (status === 'completed' || status === 'force_closed') setIsSyncing(true);
-    
-    // Add additional safety to ensure duration and telemetry are populated
-    const finalAnswers = { ...answers };
-    if (status === 'completed' || status === 'force_closed') {
-      if (finalAnswers['_startTime']) {
-        const startTime = parseInt(finalAnswers['_startTime']);
-        if (!isNaN(startTime)) {
-          const seconds = Math.floor((Date.now() - startTime) / 1000);
-          finalAnswers['_duration'] = Math.max(0, seconds).toString();
-        }
-      }
-
-      if (!finalAnswers['_bandwidthBytes']) {
-        try {
-          finalAnswers['_bandwidthBytes'] = measureClientBandwidthBytes().toString();
-        } catch { /* ignore */ }
-      }
-      if (!finalAnswers['_os']) {
-        try {
-          const dev = detectClientDevice();
-          finalAnswers['_os'] = dev.os;
-          finalAnswers['_device'] = dev.deviceType;
-          finalAnswers['_browser'] = dev.browser;
-        } catch { /* ignore */ }
-      }
-      if (!finalAnswers['_tabSwitches'] && activityLog) {
-        finalAnswers['_tabSwitches'] = countIntegrityViolations(activityLog).toString();
-      }
-      if (!finalAnswers['_submissionHour']) {
-        finalAnswers['_submissionHour'] = new Date().getHours().toString();
-      }
-    }
-
-    const res = await storageService.submitExamResult({
-        student: currentStudent,
-        examCode: currentExam.code,
-        answers: finalAnswers,
-        score: 0,
-        totalQuestions: (grading as {totalQuestions?: number})?.totalQuestions || currentExam.questions.length,
-        correctAnswers: 0,
-        status, 
-        activityLog, 
-        location, 
-        timestamp: Date.now()
-    });
-    
-    if (status === 'completed' || status === 'force_closed') {
-        // Persist completed/force_closed student index locally so reopening the link recovers result immediately
-        saveLocalCompletedStudent(currentExam.code, currentStudent, status, {
-          resultId: res.id,
-          score: res.score,
-          correctAnswers: res.correctAnswers,
-          totalQuestions: res.totalQuestions,
-          completionTime: res.completionTime,
-          answers: res.answers,
-          isSynced: res.isSynced,
-          timestamp: res.timestamp,
-        });
-
-        // Clear active session storage upon completion
-        if (status === 'completed') {
-          try {
-            localStorage.removeItem('ujiancerdas_active_exam_session');
-            sessionStorage.removeItem('is_exam_in_progress');
-          } catch {
-            // ignore
+    const shouldSyncIndicator = status === 'completed' || status === 'force_closed';
+    if (shouldSyncIndicator) setIsSyncing(true);
+    try {
+      // Add additional safety to ensure duration and telemetry are populated
+      const finalAnswers = { ...answers };
+      if (status === 'completed' || status === 'force_closed') {
+        if (finalAnswers['_startTime']) {
+          const startTime = parseInt(finalAnswers['_startTime']);
+          if (!isNaN(startTime)) {
+            const seconds = Math.floor((Date.now() - startTime) / 1000);
+            finalAnswers['_duration'] = Math.max(0, seconds).toString();
           }
         }
 
-        // RE-FETCH EXAM: Ensure we have the full exam with answers if showResultToStudent is true
-        // Wrapped in try/catch so offline / queued submissions still proceed cleanly to StudentResultPage
-        try {
-          const updatedExam = await storageService.getExamForStudent(currentExam.code, currentStudent.studentId, false);
-          if (updatedExam) setCurrentExam(updatedExam);
-        } catch {
-          // ignore offline refetch error
+        if (!finalAnswers['_bandwidthBytes']) {
+          try {
+            finalAnswers['_bandwidthBytes'] = measureClientBandwidthBytes().toString();
+          } catch { /* ignore */ }
         }
-        
-        setStudentResult(res as unknown as Result);
-        setView('STUDENT_RESULT');
-        setIsSyncing(false);
+        if (!finalAnswers['_os']) {
+          try {
+            const dev = detectClientDevice();
+            finalAnswers['_os'] = dev.os;
+            finalAnswers['_device'] = dev.deviceType;
+            finalAnswers['_browser'] = dev.browser;
+          } catch { /* ignore */ }
+        }
+        if (!finalAnswers['_tabSwitches'] && activityLog) {
+          finalAnswers['_tabSwitches'] = countIntegrityViolations(activityLog).toString();
+        }
+        if (!finalAnswers['_submissionHour']) {
+          finalAnswers['_submissionHour'] = new Date().getHours().toString();
+        }
+      }
+
+      const res = await storageService.submitExamResult({
+          student: currentStudent,
+          examCode: currentExam.code,
+          answers: finalAnswers,
+          score: 0,
+          totalQuestions: (grading as {totalQuestions?: number})?.totalQuestions || currentExam.questions.length,
+          correctAnswers: 0,
+          status, 
+          activityLog, 
+          location, 
+          timestamp: Date.now()
+      });
+      
+      if (status === 'completed' || status === 'force_closed') {
+          // Persist completed/force_closed student index locally so reopening the link recovers result immediately
+          saveLocalCompletedStudent(currentExam.code, currentStudent, status, {
+            resultId: res.id,
+            score: res.score,
+            correctAnswers: res.correctAnswers,
+            totalQuestions: res.totalQuestions,
+            completionTime: res.completionTime,
+            answers: res.answers,
+            isSynced: res.isSynced,
+            timestamp: res.timestamp,
+          });
+
+          // Clear active session storage upon completion
+          if (status === 'completed') {
+            safeLocalStorage.removeItem('ujiancerdas_active_exam_session');
+            safeSessionStorage.removeItem('is_exam_in_progress');
+          }
+
+          // RE-FETCH EXAM: Ensure we have the full exam with answers if showResultToStudent is true
+          // Wrapped in try/catch so offline / queued submissions still proceed cleanly to StudentResultPage
+          try {
+            const updatedExam = await storageService.getExamForStudent(currentExam.code, currentStudent.studentId, false);
+            if (updatedExam) setCurrentExam(updatedExam);
+          } catch {
+            // ignore offline refetch error
+          }
+          
+          setStudentResult(res as unknown as Result);
+          setView('STUDENT_RESULT');
+      }
+    } finally {
+      if (shouldSyncIndicator) setIsSyncing(false);
     }
   };
 
-  const handleResumeFromLock = () => {
+  const handleResumeFromLock = async () => {
       if (studentResult) {
+          const activeDeviceId = safeLocalStorage.getItem('deviceId') || '';
           if (currentExam && currentStudent) {
-              try {
-                  localStorage.removeItem(`exam_lock_${currentExam.code}_${currentStudent.studentId}`);
-              } catch { /* ignore */ }
+              await clearLocalStudentLockArtifacts(currentExam.code, currentStudent, {
+                  currentDeviceId: activeDeviceId || undefined,
+              });
           }
-          const unlockedResult = { ...studentResult, status: 'in_progress' } as Result;
+          const updatedAnswers = { ...(studentResult.answers || {}) };
+          if (activeDeviceId) {
+              updatedAnswers._deviceId = activeDeviceId;
+          }
+          const unlockedResult = {
+              ...studentResult,
+              status: 'in_progress',
+              answers: updatedAnswers,
+              ...(activeDeviceId ? { device_id: activeDeviceId } : {}),
+          } as Result;
           setStudentResult(unlockedResult);
           setResumedResult(unlockedResult);
           setView('STUDENT_EXAM');
@@ -1171,12 +1207,8 @@ const App: React.FC = () => {
   };
 
   const resetToHome = () => { 
-    try {
-      localStorage.removeItem('ujiancerdas_active_exam_session');
-      sessionStorage.removeItem('is_exam_in_progress');
-    } catch {
-      // ignore
-    }
+    safeLocalStorage.removeItem('ujiancerdas_active_exam_session');
+    safeSessionStorage.removeItem('is_exam_in_progress');
     setView('SELECTOR'); 
     setCurrentExam(null); 
     setInvitationExam(null);
@@ -1200,12 +1232,8 @@ const App: React.FC = () => {
   };
 
   const exitPreviewToDashboard = useCallback(async () => {
-    try {
-      localStorage.removeItem('ujiancerdas_active_exam_session');
-      sessionStorage.removeItem('is_exam_in_progress');
-    } catch {
-      // ignore
-    }
+    safeLocalStorage.removeItem('ujiancerdas_active_exam_session');
+    safeSessionStorage.removeItem('is_exam_in_progress');
     setCurrentExam(null);
     setCurrentStudent(null);
     setStudentResult(null);
@@ -1543,6 +1571,7 @@ const App: React.FC = () => {
         
         {view === 'STUDENT_EXAM' && currentExam && currentStudent && (
             <StudentExamPage 
+                key={`${currentExam.code}:${currentStudent.studentId}`}
                 exam={currentExam} 
                 student={currentStudent} 
                 initialData={resumedResult}
@@ -1561,6 +1590,7 @@ const App: React.FC = () => {
 
       {view === 'STUDENT_RESULT' && studentResult && currentExam && (
             <StudentResultPage 
+                key={`${currentExam.code}:${studentResult.student.studentId}`}
                 result={studentResult} 
                 exam={currentExam} 
                 onFinish={resetToHome} 

@@ -8,11 +8,17 @@ import type {
   TeacherView,
 } from "../../types";
 import { generateExamCode, sanitizeHtml, parseList } from "./examUtils";
+import { sanitizeQuestionsForSave } from "./questionSaveUtils";
 import { storageService } from "../../services/storage";
 import { useExamEditorStore, DEFAULT_EXAM_CONFIG } from "../../stores/examEditorStore";
 import { useTeacherDashboardStore } from "../../stores/teacherDashboardStore";
 import { useArchiveExam } from "./useArchiveExam";
 import { getExamDates } from "./timeUtils";
+import {
+  formatDateInIndonesianTimezone,
+  formatTimeInIndonesianTimezone,
+  toAbsoluteUtcTimestamp,
+} from "../../utils/timezoneUtils";
 import { showAlertModal, showConfirmModal, showToast } from "../../stores/feedbackStore";
 
 export type { TeacherView };
@@ -150,11 +156,10 @@ export const useTeacherDashboard = ({
     setManualMode(false);
     setEditingExam(null);
 
-    const now = new Date();
-    const today = now.toLocaleDateString("en-CA");
-    const tomorrowDate = new Date(now);
-    tomorrowDate.setDate(now.getDate() + 1);
-    const tomorrow = tomorrowDate.toLocaleDateString("en-CA");
+    const tz = DEFAULT_EXAM_CONFIG.timezone || "WIB";
+    const nowMs = Date.now();
+    const today = formatDateInIndonesianTimezone(nowMs, tz);
+    const tomorrow = formatDateInIndonesianTimezone(nowMs + 86400_000, tz);
 
     setConfig({
       ...DEFAULT_EXAM_CONFIG,
@@ -181,58 +186,16 @@ export const useTeacherDashboard = ({
 
     try {
       // Sanitize all questions before saving to ensure no theme-specific styles are stored
-      const sanitizedQuestions = questions.map((q) => {
-        let sanitizedCorrectAnswer = q.correctAnswer;
-        if (q.correctAnswer) {
-          if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-            const parsed = parseList(q.correctAnswer, q.options);
-            sanitizedCorrectAnswer = JSON.stringify(
-              (parsed || []).map((opt) => sanitizeHtml(opt)),
-            );
-          } else if (q.questionType === "MULTIPLE_CHOICE") {
-            try {
-              const parsed = JSON.parse(q.correctAnswer);
-              if (Array.isArray(parsed)) {
-                // If it's an array (e.g. changed from COMPLEX), take first element
-                sanitizedCorrectAnswer =
-                  parsed.length > 0 ? sanitizeHtml(parsed[0]) : "";
-              } else {
-                sanitizedCorrectAnswer = sanitizeHtml(q.correctAnswer);
-              }
-            } catch {
-              sanitizedCorrectAnswer = sanitizeHtml(q.correctAnswer);
-            }
-          } else {
-            sanitizedCorrectAnswer = sanitizeHtml(q.correctAnswer);
-          }
-        }
-
-        return {
-          ...q,
-          questionText: sanitizeHtml(q.questionText),
-          options: q.options
-            ? q.options.map((opt) => sanitizeHtml(opt))
-            : undefined,
-          correctAnswer: sanitizedCorrectAnswer,
-          trueFalseRows: q.trueFalseRows
-            ? q.trueFalseRows.map((row) => ({
-                ...row,
-                text: sanitizeHtml(row.text),
-              }))
-            : undefined,
-          matchingPairs: q.matchingPairs
-            ? q.matchingPairs.map((pair) => ({
-                ...pair,
-                left: sanitizeHtml(pair.left),
-                right: sanitizeHtml(pair.right),
-              }))
-            : undefined,
-        };
-      });
+      const sanitizedQuestions = sanitizeQuestionsForSave(
+        questions,
+        sanitizeHtml,
+        parseList,
+      );
 
       const code = editingExam ? editingExam.code : (generatedCode || generateExamCode());
       const now = new Date();
-      const todayDateStr = now.toLocaleDateString("en-CA");
+      const examTz = config.timezone || "WIB";
+      const todayDateStr = formatDateInIndonesianTimezone(now, examTz);
       const readableDate = now.toLocaleString("id-ID").replace(/\//g, "-");
 
       let dateToUse = (config.startDate || config.date || "").split("T")[0];
@@ -252,11 +215,9 @@ export const useTeacherDashboard = ({
       // If publishing for today and the configured endTime has already passed,
       // adjust startTime to current time and endTime to ensure the exam is ONGOING right now!
       if (status === "PUBLISHED") {
-        const curLocalEnd = new Date(`${endDateToUse}T${endTime}:59`);
-        if (now > curLocalEnd) {
-          const curHours = String(now.getHours()).padStart(2, "0");
-          const curMinutes = String(now.getMinutes()).padStart(2, "0");
-          startTime = `${curHours}:${curMinutes}`;
+        const curEndEpoch = toAbsoluteUtcTimestamp(endDateToUse, endTime, examTz, true);
+        if (now.getTime() > curEndEpoch) {
+          startTime = formatTimeInIndonesianTimezone(now, examTz);
           dateToUse = todayDateStr;
 
           if (isPR) {
@@ -267,23 +228,21 @@ export const useTeacherDashboard = ({
               config.timeLimit && config.timeLimit > 0
                 ? config.timeLimit
                 : 120;
-            const autoEndDate = new Date(now.getTime() + limitMinutes * 60000);
-            endDateToUse = autoEndDate.toLocaleDateString("en-CA");
-            const endH = String(autoEndDate.getHours()).padStart(2, "0");
-            const endM = String(autoEndDate.getMinutes()).padStart(2, "0");
-            endTime = `${endH}:${endM}`;
+            const autoEndMs = now.getTime() + limitMinutes * 60000;
+            endDateToUse = formatDateInIndonesianTimezone(autoEndMs, examTz);
+            endTime = formatTimeInIndonesianTimezone(autoEndMs, examTz);
           }
         }
       }
 
-      const localDateTime = new Date(`${dateToUse}T${startTime}`);
-      const isoStart = !isNaN(localDateTime.getTime())
-        ? localDateTime.toISOString()
+      const startEpoch = toAbsoluteUtcTimestamp(dateToUse, startTime, examTz, false);
+      const isoStart = Number.isFinite(startEpoch)
+        ? new Date(startEpoch).toISOString()
         : now.toISOString();
 
-      const localEndDateTime = new Date(`${endDateToUse}T${endTime}:59`);
-      const isoEnd = !isNaN(localEndDateTime.getTime())
-        ? localEndDateTime.toISOString()
+      const endEpoch = toAbsoluteUtcTimestamp(endDateToUse, endTime, examTz, true);
+      const isoEnd = Number.isFinite(endEpoch)
+        ? new Date(endEpoch).toISOString()
         : new Date(now.getTime() + 86400000).toISOString();
 
       const examData: Exam = {
@@ -335,12 +294,10 @@ export const useTeacherDashboard = ({
         resetForm();
       } else {
         // User preference: "Langsung simpan dan beralih otomatis ke tab ujian berlangsung"
-        const start = new Date(isoStart);
-        const end = new Date(isoEnd);
-
-        if (now >= start && now <= end) {
+        const nowMs = now.getTime();
+        if (nowMs >= startEpoch && nowMs <= endEpoch) {
           setView("ONGOING");
-        } else if (now < start) {
+        } else if (nowMs < startEpoch) {
           setView("UPCOMING_EXAMS");
         } else {
           setView("ONGOING"); // Default to ongoing for newly published exams

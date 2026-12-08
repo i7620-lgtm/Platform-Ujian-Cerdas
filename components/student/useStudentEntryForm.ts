@@ -10,8 +10,10 @@ import {
   getGlobalExamEndTimestamp,
 } from "../../utils/scheduleUtils";
 import {
+  buildAbsentSelectOptions,
   buildCanonicalStudentId,
   buildStudentInputSignature,
+  dedupeRegisteredStudentRecords,
   findLocalCompletedStudent,
   normalizeAbsentNumber,
   normalizeClassToken,
@@ -20,6 +22,16 @@ import {
   stripClassCapacity,
 } from "../../utils/studentIdentity";
 import { isTouchCapableDevice } from "../../utils/platformUtils";
+import { safeLocalStorage } from "../../utils/legacyPolyfills";
+import {
+  clearExamAttemptArtifacts,
+  clearLocalStudentLockArtifacts,
+  shouldTreatSessionAsForceClosed,
+} from "../../utils/studentLockState";
+import {
+  getExamCodeGateState,
+  type ExamCodeDetectionStatus,
+} from "./studentEntryCodeGate";
 
 // Helper to parse "SchoolName-ClassName(Limit)" format
 export const parseClassConfig = (classString: string) => {
@@ -134,12 +146,18 @@ export const useStudentEntryForm = ({
   const [queueTick, setQueueTick] = useState(0);
 
   // UI State
+  const initialCleanCode = (initialCode || "").toUpperCase().trim();
   const [examCode, setExamCode] = useState(initialCode || "");
   const [fullName, setFullName] = useState("");
   const [schoolName, setSchoolName] = useState("");
   const [studentClass, setStudentClass] = useState("");
   const [absentNumber, setAbsentNumber] = useState("");
-  const [isCheckingCode, setIsCheckingCode] = useState(false);
+  const [isCheckingCode, setIsCheckingCode] = useState(initialCleanCode.length === 6);
+  const [codeDetectionStatus, setCodeDetectionStatus] = useState<ExamCodeDetectionStatus>(
+    initialCleanCode.length === 6 ? "checking" : "idle",
+  );
+  const [detectedExamCode, setDetectedExamCode] = useState("");
+  const [detectedExamSubject, setDetectedExamSubject] = useState("");
   const [error, setError] = useState("");
   const [unlockError, setUnlockError] = useState("");
   const [isUnlocking, setIsUnlocking] = useState(false);
@@ -149,11 +167,49 @@ export const useStudentEntryForm = ({
   const nameInputRef = useRef<HTMLInputElement>(null);
   const prefetchedConfigRef = useRef<{ code: string; config: ExamConfig } | null>(null);
 
-  useEffect(() => {
-    if (initialCode) {
-      setExamCode((prev) => (prev ? prev : initialCode));
+  const { isExamDetected, areIdentityFieldsLocked } = useMemo(
+    () => getExamCodeGateState(examCode, codeDetectionStatus, detectedExamCode),
+    [examCode, codeDetectionStatus, detectedExamCode],
+  );
+
+  const handleExamCodeChange = useCallback(
+    (rawValue: string) => {
+      const nextClean = rawValue.toUpperCase().trim();
+      setExamCode(rawValue);
+      setError("");
+
+      if (nextClean.length !== 6) {
+        prefetchedConfigRef.current = null;
+        setCodeDetectionStatus("idle");
+        setDetectedExamCode("");
+        setDetectedExamSubject("");
+        setAvailableClasses([]);
+        setRegisteredData([]);
+        setIsCheckingCode(false);
+        return;
+      }
+
+      if (nextClean !== detectedExamCode) {
+        setCodeDetectionStatus("checking");
+        setDetectedExamCode("");
+        setDetectedExamSubject("");
+        setIsCheckingCode(true);
+      }
+    },
+    [detectedExamCode],
+  );
+
+  const [prevInitialCode, setPrevInitialCode] = useState(initialCode);
+  if (initialCode !== prevInitialCode) {
+    setPrevInitialCode(initialCode);
+    if (initialCode && !examCode) {
+      setExamCode(initialCode);
+      if (initialCleanCode.length === 6) {
+        setCodeDetectionStatus((prev) => (prev === "found" ? prev : "checking"));
+        setIsCheckingCode(true);
+      }
     }
-  }, [initialCode]);
+  }
 
   useEffect(() => {
     return storageService.subscribeQueueChange(() => {
@@ -168,17 +224,22 @@ export const useStudentEntryForm = ({
   const normalizeSchoolName = (raw: string) => normalizeTextToken(raw);
 
   const availableSchools = useMemo(() => {
-    const schools = new Set<string>();
+    const schoolsByNorm = new Map<string, string>();
+    const addSchool = (raw?: string | null) => {
+      const cleaned = String(raw || "").trim();
+      const norm = normalizeTextToken(cleaned);
+      if (norm && !schoolsByNorm.has(norm)) {
+        schoolsByNorm.set(norm, cleaned);
+      }
+    };
     if (registeredData.length > 0) {
-      registeredData.forEach((r) => {
-        if (r.school_name) schools.add(r.school_name);
-      });
+      registeredData.forEach((r) => addSchool(r.school_name));
     }
     availableClasses.forEach((c) => {
       const parsed = parseClassConfig(c);
-      if (parsed.schoolName) schools.add(parsed.schoolName);
+      addSchool(parsed.schoolName);
     });
-    return Array.from(schools);
+    return Array.from(schoolsByNorm.values());
   }, [availableClasses, registeredData]);
 
   const filteredClasses = useMemo(() => {
@@ -389,33 +450,10 @@ export const useStudentEntryForm = ({
     }
   };
 
-  const absentOptions = useMemo(() => {
-    if (filteredStudents.length > 0) {
-      const sorted = [...filteredStudents].sort((a, b) => {
-        const numA = parseInt(a.absent_number || "0", 10);
-        const numB = parseInt(b.absent_number || "0", 10);
-        if (!isNaN(numA) && !isNaN(numB) && numA !== 0 && numB !== 0) {
-          return numA - numB;
-        }
-        return (a.absent_number || "").localeCompare(b.absent_number || "");
-      });
-      return sorted
-        .filter((s) => s.absent_number != null && s.absent_number !== "")
-        .map((s) => ({
-          value: String(s.absent_number),
-          label: String(s.absent_number),
-          studentName: s.student_name,
-        }));
-    }
-    if (absentLimit && absentLimit > 0) {
-      return Array.from({ length: absentLimit }, (_, i) => ({
-        value: String(i + 1),
-        label: String(i + 1),
-        studentName: "",
-      }));
-    }
-    return [];
-  }, [filteredStudents, absentLimit]);
+  const absentOptions = useMemo(
+    () => buildAbsentSelectOptions(filteredStudents, absentLimit),
+    [filteredStudents, absentLimit],
+  );
 
   // Keep restored absentNumber synced with select options even if zero-padded ("05" vs "5")
   useEffect(() => {
@@ -428,38 +466,18 @@ export const useStudentEntryForm = ({
     }
   }, [absentNumber, absentOptions]);
 
-  // Auto-fetch config and load scoped student data when code changes (debounced)
+  // Auto-fetch config and verify exam code when code reaches 6 characters (debounced)
   useEffect(() => {
     let isMounted = true;
     const cleanCode = examCode.toUpperCase().trim();
 
     if (cleanCode.length !== 6) {
-      prefetchedConfigRef.current = null;
-      setAvailableClasses([]);
-      setRegisteredData([]);
-      setIsCheckingCode(false);
       return;
-    }
-
-    setIsCheckingCode(true);
-
-    // Load scoped student data immediately without waiting for network debounce
-    try {
-      const scopedData = localStorage.getItem(`student_pref_${cleanCode}`);
-      if (scopedData && isMounted) {
-        const parsed = JSON.parse(scopedData);
-        if (parsed.fullName) setFullName(parsed.fullName);
-        if (parsed.schoolName) setSchoolName(parsed.schoolName);
-        if (parsed.studentClass) setStudentClass(parsed.studentClass);
-        if (parsed.absentNumber) setAbsentNumber(parsed.absentNumber);
-      }
-    } catch {
-      /* ignore */
     }
 
     const debounceTimer = setTimeout(async () => {
       try {
-        const [{ config }, { data: regData }] = await Promise.all([
+        const [{ config, isNetworkError }, { data: regData }] = await Promise.all([
           storageService.getExamConfigStatus(cleanCode),
           supabase
             .from("registered_students")
@@ -469,44 +487,76 @@ export const useStudentEntryForm = ({
 
         if (!isMounted) return;
 
-        prefetchedConfigRef.current = config ? { code: cleanCode, config } : null;
+        if (!config) {
+          prefetchedConfigRef.current = null;
+          setAvailableClasses([]);
+          setRegisteredData([]);
+          setDetectedExamCode("");
+          setDetectedExamSubject("");
+          setCodeDetectionStatus(isNetworkError ? "network_error" : "not_found");
+          return;
+        }
 
-        const combinedRegData = regData ? [...regData] : [];
-        if (config && config.registeredStudents && config.registeredStudents.length > 0) {
-          config.registeredStudents.forEach((cs: any, idx: number) => {
-            const sName = cs.student_name || cs.fullName || "";
-            const cName = cs.class_name || cs.className || "";
-            const aNum = cs.absent_number || cs.absentNumber || "";
-            const sSchool = cs.school_name || cs.schoolName || "";
-            const already = combinedRegData.some(
-              (r) =>
-                normalizeTextToken(r.student_name) === normalizeTextToken(sName) &&
-                normalizeClassName(r.class_name) === normalizeClassName(cName),
-            );
-            if (!already) {
-              combinedRegData.push({
-                id: cs.id || `cfg-${idx}`,
-                exam_code: cleanCode,
-                school_name: sSchool,
-                class_name: cName,
-                student_name: sName,
-                absent_number: aNum,
-                is_active: false,
-              });
+        prefetchedConfigRef.current = { code: cleanCode, config };
+        setDetectedExamCode(cleanCode);
+        setDetectedExamSubject(String(config.subject || "").trim());
+        setCodeDetectionStatus("found");
+
+        let restoredSchool = "";
+        let restoredClass = "";
+        try {
+          const scopedData = safeLocalStorage.getItem(`student_pref_${cleanCode}`);
+          if (scopedData) {
+            const parsed = JSON.parse(scopedData);
+            if (parsed.fullName) setFullName(parsed.fullName);
+            if (parsed.schoolName) {
+              restoredSchool = String(parsed.schoolName);
+              setSchoolName(restoredSchool);
             }
+            if (parsed.studentClass) {
+              restoredClass = String(parsed.studentClass);
+              setStudentClass(restoredClass);
+            }
+            if (parsed.absentNumber) setAbsentNumber(parsed.absentNumber);
+          }
+        } catch {
+          /* ignore */
+        }
+
+        const rawCombined: any[] = regData ? [...regData] : [];
+        if (config.registeredStudents && config.registeredStudents.length > 0) {
+          config.registeredStudents.forEach((cs: any, idx: number) => {
+            rawCombined.push({
+              id: cs.id || `cfg-${idx}`,
+              exam_code: cleanCode,
+              school_name: cs.school_name || cs.schoolName || "",
+              class_name: cs.class_name || cs.className || "",
+              student_name: cs.student_name || cs.fullName || "",
+              absent_number: cs.absent_number ?? cs.absentNumber ?? "",
+              is_active: false,
+            });
           });
         }
 
+        const combinedRegData = dedupeRegisteredStudentRecords(rawCombined);
+
         if (combinedRegData.length > 0) {
           setRegisteredData(combinedRegData);
-          const schools = Array.from(
-            new Set(combinedRegData.map((r) => r.school_name).filter(Boolean)),
-          );
+          const schoolsByNorm = new Map<string, string>();
+          combinedRegData.forEach((r) => {
+            const cleaned = String(r.school_name || "").trim();
+            const norm = normalizeTextToken(cleaned);
+            if (norm && !schoolsByNorm.has(norm)) {
+              schoolsByNorm.set(norm, cleaned);
+            }
+          });
+          const schools = Array.from(schoolsByNorm.values());
           if (schools.length === 1) {
             setSchoolName(schools[0]);
           } else if (schools.length > 1) {
             setSchoolName((prev) => {
-              const matched = schools.find((s) => normalizeTextToken(s) === normalizeTextToken(prev));
+              const candidate = restoredSchool || prev;
+              const matched = schools.find((s) => normalizeTextToken(s) === normalizeTextToken(candidate));
               return matched || "";
             });
           }
@@ -514,12 +564,13 @@ export const useStudentEntryForm = ({
           setRegisteredData([]);
         }
 
-        if (config && config.targetClasses && config.targetClasses.length > 0) {
+        if (config.targetClasses && config.targetClasses.length > 0) {
           setAvailableClasses(config.targetClasses);
           setStudentClass((prev) => {
-            if (!prev) return prev;
-            if (config.targetClasses?.includes(prev)) return prev;
-            const prevNorm = normalizeClassName(prev);
+            const candidate = restoredClass || prev;
+            if (!candidate) return candidate;
+            if (config.targetClasses?.includes(candidate)) return candidate;
+            const prevNorm = normalizeClassName(candidate);
             const tolerant = config.targetClasses?.find((tc) => normalizeClassName(tc) === prevNorm);
             return tolerant || "";
           });
@@ -535,8 +586,9 @@ export const useStudentEntryForm = ({
               setSchoolName(schoolArr[0]);
             } else if (schoolArr.length > 1) {
               setSchoolName((prev) => {
+                const candidate = restoredSchool || prev;
                 const matched = schoolArr.find(
-                  (s) => normalizeTextToken(s) === normalizeTextToken(prev),
+                  (s) => normalizeTextToken(s) === normalizeTextToken(candidate),
                 );
                 return matched || "";
               });
@@ -547,6 +599,12 @@ export const useStudentEntryForm = ({
         }
       } catch (err) {
         console.error("Error fetching config", err);
+        if (isMounted) {
+          prefetchedConfigRef.current = null;
+          setDetectedExamCode("");
+          setDetectedExamSubject("");
+          setCodeDetectionStatus("network_error");
+        }
       } finally {
         if (isMounted) setIsCheckingCode(false);
       }
@@ -828,7 +886,34 @@ export const useStudentEntryForm = ({
             return;
           }
 
-          // Active in_progress on server -> no completed banner
+          // Active in_progress on server -> clear stale local lock artifacts & clear banner
+          const modeCheck = (cfg?.examMode || "UJIAN").trim().toUpperCase() === "PR";
+          const lockCheck = shouldTreatSessionAsForceClosed({
+            isPR: modeCheck,
+            serverResult: serverRes,
+            queuedSubmission: queuedNow,
+            localCompleted,
+          });
+          if (lockCheck.isForceClosed && queuedNow?.status === "force_closed") {
+            const qClosed = buildClosedStatus(cfg, queuedNow.status, queuedNow.timestamp);
+            setMatchedSessionState({
+              inputSignature: currentInputSignature,
+              examCode: cleanCode,
+              student: queuedNow.student,
+              config: cfg,
+              kind: "queued_force_closed",
+              result: { ...queuedNow, isSynced: false },
+              isExamClosed: qClosed.isExamClosed,
+              closureReason: qClosed.closureReason,
+              allowRetakes: Boolean(cfg?.allowRetakes),
+              isPR: qClosed.isPR,
+              canResumeOvertime: qClosed.canResumeOvertime,
+            });
+            return;
+          }
+          if (lockCheck.shouldClearStaleLocal) {
+            void clearLocalStudentLockArtifacts(cleanCode, serverRes.student || candidateStudent);
+          }
           setMatchedSessionState(null);
           return;
         }
@@ -866,10 +951,7 @@ export const useStudentEntryForm = ({
 
   useEffect(() => {
     if (isTouchCapableDevice()) return;
-    if (initialCode) {
-      const t = setTimeout(() => nameInputRef.current?.focus(), 100);
-      return () => clearTimeout(t);
-    } else {
+    if (!initialCode) {
       const t = setTimeout(() => examCodeInputRef.current?.focus(), 100);
       return () => clearTimeout(t);
     }
@@ -894,7 +976,7 @@ export const useStudentEntryForm = ({
       } catch {
         // ignore
       }
-      setExamCode(code.substring(0, 6).toUpperCase());
+      handleExamCodeChange(code.substring(0, 6).toUpperCase());
     }
   };
 
@@ -907,7 +989,7 @@ export const useStudentEntryForm = ({
           studentClass: overrides?.studentClass ?? studentClass,
           absentNumber: overrides?.absentNumber ?? absentNumber,
         };
-        localStorage.setItem(`student_pref_${cleanExamCode}`, JSON.stringify(scopedPref));
+        safeLocalStorage.setItem(`student_pref_${cleanExamCode}`, JSON.stringify(scopedPref));
       } catch {
         /* ignore */
       }
@@ -972,14 +1054,23 @@ export const useStudentEntryForm = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!examCode || !fullName || !studentClass || !absentNumber || !schoolName) {
-      setError("Mohon lengkapi semua data");
-      return;
-    }
-
     const cleanExamCode = examCode.toUpperCase().trim();
     if (cleanExamCode.length !== 6) {
-      setError("Kode ujian tidak valid (harus 6 karakter)");
+      setError("Masukkan 6 karakter Kode Ujian terlebih dahulu.");
+      return;
+    }
+    if (!isExamDetected) {
+      setError(
+        codeDetectionStatus === "checking"
+          ? "Sedang memeriksa Kode Ujian, harap tunggu sebentar..."
+          : codeDetectionStatus === "network_error"
+            ? "Gagal memeriksa Kode Ujian. Periksa koneksi internet Anda lalu coba lagi."
+            : "Kode ujian belum terdeteksi oleh sistem. Pastikan kode ujian sudah benar dan aktif.",
+      );
+      return;
+    }
+    if (!fullName || !studentClass || !absentNumber || !schoolName) {
+      setError("Mohon lengkapi semua data identitas Anda.");
       return;
     }
 
@@ -1049,11 +1140,9 @@ export const useStudentEntryForm = ({
 
       if (config.targetClasses && config.targetClasses.length > 0) {
         const matchesTarget = config.targetClasses.some((tc) => {
-          const parsedTcName = parseClassConfig(tc).name || tc;
           return (
             tc === studentClass ||
-            isClassMatch(parsedTcName, cleanClassName) ||
-            isClassMatch(tc, cleanClassName)
+            isClassMatch(tc, cleanClassName, cleanSchoolName)
           );
         });
         if (!matchesTarget) {
@@ -1197,14 +1286,22 @@ export const useStudentEntryForm = ({
       }
 
       // 3. PRIORITY: force_closed state (both during open exam and after closure!)
-      const isForceClosed =
-        !isPR &&
-        (result?.status === "force_closed" ||
-          queuedEarly?.status === "force_closed" ||
-          localProgressEarly?.status === "force_closed" ||
-          localDoneEarly?.status === "force_closed");
+      const forceClosedCheck = shouldTreatSessionAsForceClosed({
+        isPR,
+        serverResult: result,
+        queuedSubmission: queuedEarly,
+        localProgress: localProgressEarly,
+        localCompleted: localDoneEarly,
+      });
 
-      if (isForceClosed) {
+      if (forceClosedCheck.shouldClearStaleLocal) {
+        const activeDevId = safeLocalStorage.getItem("deviceId") || "";
+        await clearLocalStudentLockArtifacts(cleanExamCode, resolvedStudent, {
+          currentDeviceId: activeDevId || undefined,
+        });
+      }
+
+      if (forceClosedCheck.isForceClosed) {
         persistScopedPref(cleanExamCode);
         if (config.detectBehavior && config.continueWithPermission) {
           if (closedInfo.isExamClosed) {
@@ -1252,12 +1349,7 @@ export const useStudentEntryForm = ({
       if (isOfflineFlow && !result) {
         const isNotPR = !isPR;
         const requiresLock = isNotPR && !!config.detectBehavior && !!config.continueWithPermission;
-        let hasLocalLock = false;
-        try {
-          hasLocalLock = localStorage.getItem(lockKey) === "1";
-        } catch {
-          /* ignore */
-        }
+        const hasLocalLock = safeLocalStorage.getItem(lockKey) === "1";
 
         const localProgress = localProgressEarly;
 
@@ -1292,10 +1384,10 @@ export const useStudentEntryForm = ({
       } else if (result) {
         const isNotPR = !isPR;
         if (isNotPR && result.status === "in_progress" && config.detectBehavior) {
-          let deviceId = localStorage.getItem("deviceId");
+          let deviceId = safeLocalStorage.getItem("deviceId") || "";
           if (!deviceId) {
             deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
-            localStorage.setItem("deviceId", deviceId);
+            safeLocalStorage.setItem("deviceId", deviceId);
           }
           const existingDeviceId = result.device_id || result.answers?._deviceId;
           if (existingDeviceId && existingDeviceId !== deviceId) {
@@ -1339,11 +1431,7 @@ export const useStudentEntryForm = ({
       persistScopedPref(cleanExamCode);
 
       if (!isOfflineFlow) {
-        try {
-          localStorage.removeItem(lockKey);
-        } catch {
-          /* ignore */
-        }
+        safeLocalStorage.removeItem(lockKey);
       }
 
       setPendingStudentData({
@@ -1365,10 +1453,10 @@ export const useStudentEntryForm = ({
     setUnlockError("");
     setIsUnlocking(true);
     try {
-      let deviceId = localStorage.getItem("deviceId");
+      let deviceId = safeLocalStorage.getItem("deviceId") || "";
       if (!deviceId) {
         deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
-        localStorage.setItem("deviceId", deviceId);
+        safeLocalStorage.setItem("deviceId", deviceId);
       }
       const isValid = await storageService.verifyUnlockToken(
         pendingStudentData.cleanExamCode,
@@ -1377,16 +1465,17 @@ export const useStudentEntryForm = ({
         deviceId,
       );
       if (isValid) {
+        const targetExamCode = pendingStudentData.cleanExamCode;
+        const targetStudent = pendingStudentData.studentData;
+        await clearLocalStudentLockArtifacts(targetExamCode, targetStudent, {
+          currentDeviceId: deviceId,
+        });
         setIsLocked(false);
         setLockReason(null);
         setUnlockError("");
-        const lockKey = `exam_lock_${pendingStudentData.cleanExamCode}_${pendingStudentData.studentData.studentId}`;
-        localStorage.removeItem(lockKey);
+        setPendingStudentData(null);
 
-        onLoginSuccess(
-          pendingStudentData.cleanExamCode,
-          pendingStudentData.studentData,
-        );
+        onLoginSuccess(targetExamCode, targetStudent);
       } else {
         setUnlockError("Token tidak valid. Periksa kembali 4 angka token dari pengawas.");
       }
@@ -1408,18 +1497,30 @@ export const useStudentEntryForm = ({
     }
   }, [retakeChoiceData, onViewResult, onLoginSuccess]);
 
-  const handleRetakeChoiceStartOver = useCallback(() => {
+  const prepareRetakeSession = useCallback(
+    async (
+      code: string,
+      student: Student,
+      config?: ExamConfig,
+    ) => {
+      await clearExamAttemptArtifacts(code, student);
+      setPendingStudentData({
+        cleanExamCode: code,
+        studentData: student,
+        config,
+        canResumeOvertime: false,
+      });
+    },
+    [],
+  );
+
+  const handleRetakeChoiceStartOver = useCallback(async () => {
     if (!retakeChoiceData) return;
     const { examCode: code, student, config, isExamClosed } = retakeChoiceData;
     if (isExamClosed) return;
     setRetakeChoiceData(null);
-    setPendingStudentData({
-      cleanExamCode: code,
-      studentData: student,
-      config,
-      canResumeOvertime: false,
-    });
-  }, [retakeChoiceData]);
+    await prepareRetakeSession(code, student, config);
+  }, [retakeChoiceData, prepareRetakeSession]);
 
   return {
     isLoading,
@@ -1430,7 +1531,7 @@ export const useStudentEntryForm = ({
     isQrScannerOpen,
     setIsQrScannerOpen,
     examCode,
-    setExamCode,
+    setExamCode: handleExamCodeChange,
     fullName,
     setFullName,
     schoolName,
@@ -1440,6 +1541,10 @@ export const useStudentEntryForm = ({
     absentNumber,
     setAbsentNumber,
     isCheckingCode,
+    codeDetectionStatus,
+    detectedExamSubject,
+    isExamDetected,
+    areIdentityFieldsLocked,
     error,
     unlockError,
     setUnlockError,
@@ -1473,5 +1578,6 @@ export const useStudentEntryForm = ({
     setRetakeChoiceData,
     handleRetakeChoiceViewResult,
     handleRetakeChoiceStartOver,
+    prepareRetakeSession,
   };
 };

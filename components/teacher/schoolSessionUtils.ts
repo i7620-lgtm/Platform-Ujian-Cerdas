@@ -40,6 +40,38 @@ export const resolveSchoolAndClassFromTag = (
   return { schoolName: hostSchool, className: clean };
 };
 
+const normTargetClassComparisonKey = (raw: string): string => {
+  const clean = String(raw || "")
+    .replace(/(?:\s*\(\s*\d+\s*\)|:\s*\d+)\s*$/, "")
+    .trim();
+  if (!clean) return "";
+  const resolved = resolveSchoolAndClassFromTag(clean, "");
+  const normSchool = resolved.schoolName
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const normClass = (resolved.className || clean)
+    .toLowerCase()
+    .replace(/^(?:kelas|kls)\s+/i, "")
+    .replace(/[^a-z0-9]/g, "")
+    .trim();
+  if (!normClass) return clean.toLowerCase();
+  return `${normSchool}::${normClass}`;
+};
+
+const pushUniqueTargetClassTag = (list: string[], candidate: string): void => {
+  const cleanCandidate = String(candidate || "").trim();
+  if (!cleanCandidate) return;
+  const candidateKey = normTargetClassComparisonKey(cleanCandidate);
+  const exists = list.some(
+    (item) => normTargetClassComparisonKey(item) === candidateKey,
+  );
+  if (!exists) {
+    list.push(cleanCandidate);
+  }
+};
+
 /**
  * Extracts and aggregates participating schools, their sessions, registered students,
  * and target classes from an Exam object.
@@ -472,14 +504,12 @@ export function mergeSchoolRegistrationIntoConfig(
     : [];
 
   const newClassesWithSchool: string[] = [];
+  const updatedTargetClasses = [...existingTargetClasses];
   for (const c of registration.classes) {
     const formatted = `${registration.schoolName} - ${c}`;
     newClassesWithSchool.push(formatted);
+    pushUniqueTargetClassTag(updatedTargetClasses, formatted);
   }
-
-  const updatedTargetClasses = Array.from(
-    new Set([...existingTargetClasses, ...newClassesWithSchool]),
-  );
 
   const existingStudents: any[] = Array.isArray(currentConfig.registeredStudents)
     ? [...currentConfig.registeredStudents]
@@ -544,9 +574,7 @@ export function mergeSchoolRegistrationIntoConfig(
           const list = Array.isArray(session.targetClasses)
             ? [...session.targetClasses]
             : [];
-          if (!list.includes(fullClassName)) {
-            list.push(fullClassName);
-          }
+          pushUniqueTargetClassTag(list, fullClassName);
           if (!existingLinkMap.has(session.id)) {
             existingLinkMap.set(session.id, new Set());
           }
@@ -578,9 +606,7 @@ export function mergeSchoolRegistrationIntoConfig(
         const clsList = Array.isArray(existingTarget.targetClasses)
           ? [...existingTarget.targetClasses]
           : [];
-        if (!clsList.includes(fullClassName)) {
-          clsList.push(fullClassName);
-        }
+        pushUniqueTargetClassTag(clsList, fullClassName);
         updatedSessions[matchingIdx] = {
           ...existingTarget,
           targetClasses: clsList,
@@ -650,9 +676,9 @@ export function mergeSupplementalSchoolDataIntoConfig(
       ? { ...baseConfigRaw }
       : {};
 
-  const targetClasses = new Set<string>(
-    Array.isArray(baseConfig.targetClasses) ? baseConfig.targetClasses : [],
-  );
+  const targetClasses: string[] = Array.isArray(baseConfig.targetClasses)
+    ? [...baseConfig.targetClasses]
+    : [];
 
   const mergedStudents: any[] = Array.isArray(baseConfig.registeredStudents)
     ? [...baseConfig.registeredStudents]
@@ -719,11 +745,11 @@ export function mergeSupplementalSchoolDataIntoConfig(
 
     if (Array.isArray(rec.targetClasses)) {
       rec.targetClasses.forEach((tc) => {
-        if (tc) targetClasses.add(tc);
+        if (tc) pushUniqueTargetClassTag(targetClasses, tc);
       });
     } else if (Array.isArray(rec.classes)) {
       rec.classes.forEach((c) => {
-        if (c) targetClasses.add(`${rec.schoolName} - ${c}`);
+        if (c) pushUniqueTargetClassTag(targetClasses, `${rec.schoolName} - ${c}`);
       });
     }
 
@@ -822,7 +848,7 @@ export function mergeSupplementalSchoolDataIntoConfig(
 
     if (sSchool && sClass) {
       const formatted = `${sSchool} - ${sClass}`;
-      targetClasses.add(formatted);
+      pushUniqueTargetClassTag(targetClasses, formatted);
     }
     if (sName) {
       const key = studentDedupeKey(sSchool, sClass, sName, sAbsent);
@@ -844,7 +870,7 @@ export function mergeSupplementalSchoolDataIntoConfig(
 
   return {
     ...baseConfig,
-    targetClasses: Array.from(targetClasses),
+    targetClasses,
     registeredStudents: mergedStudents,
     dailySessions: mergedSessions,
     enableDailyWindow:

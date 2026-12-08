@@ -20,6 +20,12 @@ import {
   CompactSegmentedControl,
   InfoIconButton,
 } from "./ConfigSharedControls";
+import {
+  buildAvailableTargetClassLabels,
+  buildSessionClassOptions,
+  normalizeSessionTargetClassList,
+  toggleSessionTargetClass,
+} from "../../../dailySessionClassUtils";
 
 interface DailySessionsSettingsProps {
   config: ExamConfig;
@@ -45,12 +51,12 @@ export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
   );
   const examTz = config.timezone || detectUserIndonesianTimezone();
 
-  const availableTargetClasses = useMemo(() => {
-    if (!config.targetClasses || !Array.isArray(config.targetClasses)) return [];
-    return config.targetClasses
-      .map((c) => c.split(":")[0].trim())
-      .filter(Boolean);
-  }, [config.targetClasses]);
+  const hostSchool = config.schoolName;
+
+  const availableTargetClasses = useMemo(
+    () => buildAvailableTargetClassLabels(config.targetClasses, hostSchool),
+    [config.targetClasses, hostSchool],
+  );
 
   const conflictInfo = useMemo(() => {
     if (!isEnabled) return { hasConflict: false, conflicts: [] };
@@ -170,14 +176,15 @@ export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
   };
 
   const handleToggleClass = (session: DailyExamSession, className: string) => {
-    const current = session.targetClasses || [];
-    const updated = current.includes(className)
-      ? current.filter((c) => c !== className)
-      : [...current, className];
+    const { targetClasses, isGeneral } = toggleSessionTargetClass(
+      session.targetClasses,
+      className,
+      hostSchool,
+    );
 
     handleUpdateSession(session.id, {
-      targetClasses: updated,
-      isGeneral: updated.length === 0,
+      targetClasses,
+      isGeneral,
     });
   };
 
@@ -240,10 +247,16 @@ export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
 
           <div className="space-y-2.5">
             {sessions.map((session, index) => {
+              const normalizedSessionTargets = normalizeSessionTargetClassList(
+                session.targetClasses,
+              );
               const isSessionGeneral =
-                session.isGeneral ||
-                !session.targetClasses ||
-                session.targetClasses.length === 0;
+                session.isGeneral || normalizedSessionTargets.length === 0;
+              const sessionClassOptions = buildSessionClassOptions(
+                availableTargetClasses,
+                session.targetClasses,
+                hostSchool,
+              );
 
               const sessionIssues = validateSessionAgainstGlobal(
                 session,
@@ -396,13 +409,15 @@ export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
                             targetClasses: [],
                           });
                         } else {
-                          const defaultClass =
-                            availableTargetClasses.length > 0
-                              ? [availableTargetClasses[0]]
-                              : [];
+                          const preservedOrDefault =
+                            normalizedSessionTargets.length > 0
+                              ? normalizedSessionTargets
+                              : availableTargetClasses.length > 0
+                                ? [availableTargetClasses[0]]
+                                : [];
                           handleUpdateSession(session.id, {
                             isGeneral: false,
-                            targetClasses: defaultClass,
+                            targetClasses: preservedOrDefault,
                           });
                         }
                       }}
@@ -413,36 +428,62 @@ export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
                     />
                   </div>
 
+                  {isSessionGeneral && normalizedSessionTargets.length > 0 && (
+                    <div className="px-2.5 py-2 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 text-[11px] text-indigo-800 dark:text-indigo-200 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Tercatat <strong>{normalizedSessionTargets.length} kelas</strong> pada sesi ini ({normalizedSessionTargets.slice(0, 2).join(", ")}
+                        {normalizedSessionTargets.length > 2 ? `, +${normalizedSessionTargets.length - 2} lainnya` : ""}), namun saat ini berstatus Kelas Umum.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateSession(session.id, {
+                            isGeneral: false,
+                            targetClasses: normalizedSessionTargets,
+                          })
+                        }
+                        className="px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] transition-colors cursor-pointer shrink-0"
+                      >
+                        Tampilkan Kelas Sesi
+                      </button>
+                    </div>
+                  )}
+
                   {!isSessionGeneral && (
                     <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700/60">
-                      {availableTargetClasses.length > 0 ? (
+                      {sessionClassOptions.length > 0 ? (
                         <div className="flex flex-wrap gap-1.5">
-                          {availableTargetClasses.map((cls) => {
-                            const isSelected = (
-                              session.targetClasses || []
-                            ).includes(cls);
-                            return (
-                              <button
-                                key={cls}
-                                type="button"
-                                onClick={() => handleToggleClass(session, cls)}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-                                  isSelected
-                                    ? "bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-700"
-                                    : "bg-white text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 hover:bg-slate-100"
+                          {sessionClassOptions.map((opt) => (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => handleToggleClass(session, opt.label)}
+                              title={
+                                opt.isFromGlobalConfig
+                                  ? undefined
+                                  : "Kelas tercatat pada sesi ini (belum ada di daftar Target Kelas Umum)"
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                                opt.isSelected
+                                  ? "bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-950/70 dark:text-indigo-300 dark:border-indigo-700"
+                                  : "bg-white text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 hover:bg-slate-100"
+                              }`}
+                            >
+                              <CheckCircleIcon
+                                className={`w-3.5 h-3.5 ${
+                                  opt.isSelected
+                                    ? "text-indigo-600 dark:text-indigo-400"
+                                    : "text-slate-300 dark:text-slate-600"
                                 }`}
-                              >
-                                <CheckCircleIcon
-                                  className={`w-3.5 h-3.5 ${
-                                    isSelected
-                                      ? "text-indigo-600 dark:text-indigo-400"
-                                      : "text-slate-300 dark:text-slate-600"
-                                  }`}
-                                />
-                                <span>{cls}</span>
-                              </button>
-                            );
-                          })}
+                              />
+                              <span>{opt.label}</span>
+                              {!opt.isFromGlobalConfig && (
+                                <span className="text-[10px] font-semibold px-1 py-0.2 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
+                                  Sesi
+                                </span>
+                              )}
+                            </button>
+                          ))}
                         </div>
                       ) : (
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">

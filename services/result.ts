@@ -7,8 +7,10 @@ import {
   isSameStudentIdentity,
   normalizeAbsentNumber,
   normalizeTextToken,
+  stripClassCapacity,
   type StudentIdentityCandidate,
 } from '../utils/studentIdentity';
+import { formatTimeInIndonesianTimezone } from '../utils/timezoneUtils';
 
 export class ResultService {
   parseStudentFromRow(row: Record<string, unknown>) {
@@ -761,12 +763,37 @@ export class ResultService {
       });
   }
 
-  async finishAllExams(examCode: string): Promise<void> {
+  async finishAllExams(examCode: string, proctorToken?: string): Promise<void> {
+      const cleanCode = (examCode || '').trim().toUpperCase();
+      if (!cleanCode) return;
+
       try {
+          const { error: rpcError } = await supabase.rpc('teacher_finish_all_exams', {
+              p_exam_code: cleanCode,
+              p_proctor_token: proctorToken || null,
+          });
+
+          if (!rpcError) {
+              return;
+          }
+
+          const errCode = String((rpcError as { code?: string })?.code || '');
+          const errMsg = String(rpcError.message || '').toLowerCase();
+          const isMissingRpc =
+              errCode === '42883' ||
+              errCode === 'PGRST202' ||
+              errMsg.includes('could not find the function') ||
+              errMsg.includes('does not exist');
+
+          if (!isMissingRpc) {
+              console.warn("finishAllExams RPC warning:", rpcError);
+              return;
+          }
+
           const { error } = await supabase
               .from('results')
               .update({ status: 'completed' })
-              .eq('exam_code', examCode)
+              .eq('exam_code', cleanCode)
               .in('status', ['in_progress', 'force_closed']);
           if (error) {
               console.warn("finishAllExams update warning:", error);
@@ -780,7 +807,8 @@ export class ResultService {
       const cleanCode = (examCode || '').trim().toUpperCase();
       const now = new Date();
       const nowIso = now.toISOString();
-      const nowTime = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+      let resolvedTz = providedExam?.config?.timezone || "WIB";
+      let nowTime = formatTimeInIndonesianTimezone(now, resolvedTz);
 
       // 1. Finish all student exams in Supabase DB (graceful fallback)
       await this.finishAllExams(cleanCode);
@@ -791,6 +819,8 @@ export class ResultService {
           const localTeacherExams = await examService.getLocalTeacherExamsAsync();
           const target = providedExam || localTeacherExams[cleanCode];
           if (target) {
+              resolvedTz = target.config?.timezone || resolvedTz;
+              nowTime = formatTimeInIndonesianTimezone(now, resolvedTz);
               const updatedConfig: ExamConfig = {
                   ...target.config,
                   isFinished: true,
@@ -817,6 +847,8 @@ export class ResultService {
           const rawExamData = data as any;
           if (rawExamData) {
               const existingConfig = (rawExamData.config || {}) as ExamConfig;
+              resolvedTz = existingConfig.timezone || resolvedTz;
+              nowTime = formatTimeInIndonesianTimezone(now, resolvedTz);
               const newConfig: ExamConfig = {
                   ...existingConfig,
                   isFinished: true,
@@ -905,10 +937,11 @@ export class ResultService {
                   dateObj.setMinutes(dateObj.getMinutes() + additionalMinutes);
                   newEndDate = dateObj.toISOString();
                   
-                  // Also update endTime string for UI consistency (HH:mm)
-                  const hours = dateObj.getHours().toString().padStart(2, '0');
-                  const mins = dateObj.getMinutes().toString().padStart(2, '0');
-                  newEndTime = `${hours}:${mins}`;
+                  // Also update endTime string in the exam's Indonesian timezone (HH:mm)
+                  newEndTime = formatTimeInIndonesianTimezone(
+                      dateObj,
+                      oldConfig.timezone || "WIB",
+                  );
               }
           } else if (oldConfig.endTime) {
               const [h, m] = oldConfig.endTime.split(':').map(Number);
@@ -1140,16 +1173,17 @@ export class ResultService {
       if (fetchError || !currentResult) throw new Error(`Data siswa tidak ditemukan. (ID: ${resultId})`);
 
       // Construct new Student ID (Format 2: @school#name$class%absent)
-      const cleanSchool = (newData.schoolName || '').trim();
+      const parsedClass = stripClassCapacity(newData.class);
+      const cleanSchool = (newData.schoolName || parsedClass.schoolName || '').trim();
       const cleanName = newData.fullName.trim();
-      const cleanClass = newData.class.replace(/\(\d+\)$/, '').trim();
+      const cleanClass = (parsedClass.className || newData.class).trim();
       const cleanAbsent = newData.absentNumber.trim();
 
       const newStudentId = `@${cleanSchool}#${cleanName}$${cleanClass}%${cleanAbsent}`;
 
-      const classNameWithSchool = newData.schoolName 
-          ? `${newData.schoolName}::${newData.class}`
-          : newData.class;
+      const classNameWithSchool = cleanSchool 
+          ? `${cleanSchool}::${cleanClass}`
+          : cleanClass;
 
       const { error: updateError } = await supabase
           .from('results')

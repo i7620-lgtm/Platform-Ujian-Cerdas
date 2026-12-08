@@ -1,9 +1,14 @@
 import { createClient } from '@supabase/supabase-js';
 import { mergeSupplementalSchoolDataIntoConfig } from './schoolRegistrationCore.ts';
 import {
+  fetchDecryptedExamBundleFromTursoServer,
   fetchRegisteredStudentsForExamServer,
+  fetchTursoPublicKisiKisiRow,
   fetchTursoSchoolRegistrations,
 } from './tursoSchoolStore.ts';
+import { evaluateExamContentScheduleGate } from './examScheduleGate.ts';
+import { extractSafeKisiKisiItems, type KisiKisiItem } from './kisiKisiUtils.ts';
+export { extractSafeKisiKisiItems, type KisiKisiItem };
 
 const DEFAULT_SUPABASE_URL = 'https://fidxmkjpdlfawagawrrm.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY =
@@ -94,6 +99,15 @@ export interface CachedSolutionsBundle {
   timestamp: number;
 }
 
+export interface CachedKisiKisiBundle {
+  code: string;
+  status: string;
+  version: number;
+  subject: string;
+  items: KisiKisiItem[];
+  timestamp: number;
+}
+
 export interface SolutionOwnershipProof {
   deviceId?: string;
   resultId?: string | number;
@@ -115,13 +129,16 @@ export const EXAM_CONTENT_CORS_HEADERS: Record<string, string> = {
 const memoryMetaCache = new Map<string, CachedMetaBundle>();
 const memoryBundleCache = new Map<string, CachedQuestionBundle>();
 const memorySolutionsCache = new Map<string, CachedSolutionsBundle>();
+const memoryKisiKisiCache = new Map<string, CachedKisiKisiBundle>();
 
 const META_CACHE_TTL_MS = 10 * 1000;
 const BUNDLE_CACHE_TTL_MS = 10 * 60 * 1000;
 const SOLUTIONS_CACHE_TTL_MS = 60 * 1000;
+const KISI_KISI_CACHE_TTL_MS = 60 * 1000;
 const MAX_META_CACHE_SIZE = 200;
 const MAX_BUNDLE_CACHE_SIZE = 150;
 const MAX_SOLUTIONS_CACHE_SIZE = 100;
+const MAX_KISI_KISI_CACHE_SIZE = 200;
 
 function setBoundedCache<T extends { timestamp: number }>(
   cache: Map<string, T>,
@@ -155,6 +172,9 @@ export function invalidateExamCache(rawCode: string) {
   }
   for (const k of Array.from(memoryBundleCache.keys())) {
     if (k.startsWith(prefix)) memoryBundleCache.delete(k);
+  }
+  for (const k of Array.from(memoryKisiKisiCache.keys())) {
+    if (k.startsWith(prefix)) memoryKisiKisiCache.delete(k);
   }
 }
 
@@ -217,6 +237,203 @@ export function stripAnswersFromQuestion<T extends Record<string, any>>(q: T): T
   return sanitizedQ as T;
 }
 
+export async function getExamKisiKisiBundle(
+  rawCode: string,
+  isPreview = false,
+  options?: { fresh?: boolean }
+) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) {
+    return { success: false as const, status: 400, error: 'EXAM_CODE_REQUIRED' };
+  }
+
+  const forceFresh = Boolean(options?.fresh);
+  const cacheKey = `${code}:${isPreview ? 'preview' : 'std'}`;
+
+  if (!forceFresh) {
+    const cached = memoryKisiKisiCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < KISI_KISI_CACHE_TTL_MS) {
+      return {
+        success: true as const,
+        code: cached.code,
+        status: cached.status,
+        version: cached.version,
+        subject: cached.subject,
+        items: cached.items,
+        source: 'memory_edge_kisi',
+      };
+    }
+
+    if (!isPreview) {
+      const warmedBundle = memoryBundleCache.get(`${code}:latest:std`);
+      if (warmedBundle && Date.now() - warmedBundle.timestamp < BUNDLE_CACHE_TTL_MS) {
+        const items = extractSafeKisiKisiItems(warmedBundle.questions);
+        return {
+          success: true as const,
+          code: warmedBundle.code,
+          status: warmedBundle.status,
+          version: warmedBundle.version,
+          subject: String(warmedBundle.config?.subject || ''),
+          items,
+          source: 'memory_edge_bundle',
+        };
+      }
+    }
+  }
+
+  if (!isPreview) {
+    // 1. Primary separated Turso table: unlocked `turso_exam_kisi_kisi` (zero decryption, zero questions/options)
+    const tursoPublicRow = await fetchTursoPublicKisiKisiRow(code).catch(() => null);
+    if (tursoPublicRow) {
+      const items = extractSafeKisiKisiItems(tursoPublicRow.items);
+      const entry: CachedKisiKisiBundle = {
+        code: tursoPublicRow.code,
+        status: tursoPublicRow.status,
+        version: tursoPublicRow.version,
+        subject: tursoPublicRow.subject,
+        items,
+        timestamp: Date.now(),
+      };
+      setBoundedCache(memoryKisiKisiCache, cacheKey, entry, MAX_KISI_KISI_CACHE_SIZE, KISI_KISI_CACHE_TTL_MS);
+      return {
+        success: true as const,
+        code: entry.code,
+        status: entry.status,
+        version: entry.version,
+        subject: entry.subject,
+        items: entry.items,
+        source: 'turso_public_kisi_kisi',
+      };
+    }
+
+    // 2. Legacy Turso table (`turso_exams`) fallback for exams synced before table separation
+    const tursoBundle = await fetchDecryptedExamBundleFromTursoServer(code).catch(() => null);
+    if (tursoBundle) {
+      const items = extractSafeKisiKisiItems(tursoBundle.questions);
+      const entry: CachedKisiKisiBundle = {
+        code: tursoBundle.code,
+        status: tursoBundle.status,
+        version: tursoBundle.version,
+        subject: String(tursoBundle.config?.subject || ''),
+        items,
+        timestamp: Date.now(),
+      };
+      setBoundedCache(memoryKisiKisiCache, cacheKey, entry, MAX_KISI_KISI_CACHE_SIZE, KISI_KISI_CACHE_TTL_MS);
+      return {
+        success: true as const,
+        code: entry.code,
+        status: entry.status,
+        version: entry.version,
+        subject: entry.subject,
+        items: entry.items,
+        source: 'turso_encrypted_server',
+      };
+    }
+  }
+
+  const { primaryDb, fallbackDb, isServiceRole } = getServerSupabase();
+  let { data, error } = await primaryDb
+    .from('exams')
+    .select('code, status, config, questions')
+    .eq('code', code)
+    .maybeSingle();
+
+  if ((error || !data) && isServiceRole) {
+    const retryRes = await fallbackDb
+      .from('exams')
+      .select('code, status, config, questions')
+      .eq('code', code)
+      .maybeSingle();
+    if (!retryRes.error && retryRes.data) {
+      data = retryRes.data;
+      error = null;
+    }
+  }
+
+  if (data) {
+    if (data.status === 'DRAFT' && !isPreview) {
+      return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
+    }
+    const cfg = (data.config && typeof data.config === 'object' ? data.config : {}) as Record<string, any>;
+    const items = extractSafeKisiKisiItems(Array.isArray(data.questions) ? data.questions : []);
+    const version = typeof cfg.version === 'number' ? cfg.version : 1;
+    const entry: CachedKisiKisiBundle = {
+      code: data.code,
+      status: data.status,
+      version,
+      subject: String(cfg.subject || ''),
+      items,
+      timestamp: Date.now(),
+    };
+    setBoundedCache(memoryKisiKisiCache, cacheKey, entry, MAX_KISI_KISI_CACHE_SIZE, KISI_KISI_CACHE_TTL_MS);
+    return {
+      success: true as const,
+      code: entry.code,
+      status: entry.status,
+      version: entry.version,
+      subject: entry.subject,
+      items: entry.items,
+      source: 'origin_database',
+    };
+  }
+
+  // Fallback when running without SUPABASE_SERVICE_ROLE_KEY (anon SELECT on `questions` is revoked)
+  const { data: rpcData, error: rpcError } = await fallbackDb.rpc('get_exam_kisi_kisi', {
+    p_exam_code: code,
+  });
+  if (!rpcError && rpcData && (rpcData as any).success) {
+    const rpcPayload = rpcData as Record<string, any>;
+    const items = extractSafeKisiKisiItems(Array.isArray(rpcPayload.items) ? rpcPayload.items : []);
+    const entry: CachedKisiKisiBundle = {
+      code,
+      status: String(rpcPayload.status || 'PUBLISHED'),
+      version: typeof rpcPayload.version === 'number' ? rpcPayload.version : 1,
+      subject: String(rpcPayload.subject || ''),
+      items,
+      timestamp: Date.now(),
+    };
+    setBoundedCache(memoryKisiKisiCache, cacheKey, entry, MAX_KISI_KISI_CACHE_SIZE, KISI_KISI_CACHE_TTL_MS);
+    return {
+      success: true as const,
+      code: entry.code,
+      status: entry.status,
+      version: entry.version,
+      subject: entry.subject,
+      items: entry.items,
+      source: 'supabase_rpc',
+    };
+  }
+
+  const rpcErrCode = String((rpcData as any)?.error || '');
+  if (rpcErrCode === 'EXAM_IS_DRAFT' && !isPreview) {
+    return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
+  }
+  if (rpcErrCode === 'EXAM_NOT_FOUND') {
+    return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
+  }
+
+  if (error && String(error.message || '').toLowerCase().includes('permission denied')) {
+    const { data: safeRow } = await fallbackDb
+      .from('exams')
+      .select('code, status')
+      .eq('code', code)
+      .maybeSingle();
+    if (!safeRow) {
+      return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
+    }
+    if (safeRow.status === 'DRAFT' && !isPreview) {
+      return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
+    }
+    return { success: false as const, status: 404, error: 'KISI_KISI_UNAVAILABLE' };
+  }
+
+  return {
+    success: false as const,
+    status: error ? 500 : 404,
+    error: error?.message || 'EXAM_NOT_FOUND',
+  };
+}
+
 export async function getExamMetaBundle(
   rawCode: string,
   isPreview = false,
@@ -261,6 +478,51 @@ export async function getExamMetaBundle(
           source: 'memory_edge_bundle',
         };
       }
+    }
+  }
+
+  if (!isPreview && !forceFresh) {
+    const [tursoPublicRow, tursoRegs] = await Promise.all([
+      fetchTursoPublicKisiKisiRow(code).catch(() => null),
+      fetchTursoSchoolRegistrations(code).catch(() => []),
+    ]);
+
+    if (tursoPublicRow && tursoPublicRow.status !== 'DRAFT') {
+      const mergedConfig = mergeSupplementalSchoolDataIntoConfig(
+        tursoPublicRow.config,
+        tursoRegs,
+        []
+      );
+      const sanitizedConfig = sanitizeConfigForStudent(mergedConfig, tursoPublicRow.status);
+      const version =
+        typeof sanitizedConfig.version === 'number'
+          ? sanitizedConfig.version
+          : tursoPublicRow.version || 1;
+      const authorName = String(sanitizedConfig.authorName || 'Pengajar');
+
+      const entry: CachedMetaBundle = {
+        code: tursoPublicRow.code,
+        authorName,
+        authorSchool: String(sanitizedConfig.authorSchool || ''),
+        status: tursoPublicRow.status,
+        version,
+        config: sanitizedConfig,
+        timestamp: Date.now(),
+      };
+
+      setBoundedCache(memoryMetaCache, metaCacheKey, entry, MAX_META_CACHE_SIZE, META_CACHE_TTL_MS);
+
+      return {
+        success: true as const,
+        code: entry.code,
+        authorId: entry.authorId,
+        authorName: entry.authorName,
+        authorSchool: entry.authorSchool,
+        status: entry.status,
+        version: entry.version,
+        config: entry.config,
+        source: 'turso_public_meta',
+      };
     }
   }
 
@@ -338,18 +600,21 @@ export async function getExamMetaBundle(
 export async function getStudentQuestionBundle(
   rawCode: string,
   requestedVersion?: number,
-  isPreview = false
+  isPreview = false,
+  options?: { fresh?: boolean }
 ) {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!code) {
     return { success: false as const, status: 400, error: 'EXAM_CODE_REQUIRED' };
   }
 
+  const forceFresh = Boolean(options?.fresh);
   const modeKey = isPreview ? 'preview' : 'std';
   const cacheKey = `${code}:${requestedVersion || 'latest'}:${modeKey}`;
-  const cached =
-    memoryBundleCache.get(cacheKey) ||
-    (!isPreview ? memoryBundleCache.get(`${code}:latest:std`) : undefined);
+  const cached = !forceFresh
+    ? memoryBundleCache.get(cacheKey) ||
+      (!isPreview ? memoryBundleCache.get(`${code}:latest:std`) : undefined)
+    : undefined;
 
   if (
     cached &&
@@ -697,14 +962,30 @@ export async function handleExamMetaRequest(params: {
     headers['Vercel-CDN-Cache-Control'] = 'public, s-maxage=10';
   }
 
-  return { status: 200, headers, body: meta };
+  let tursoPublicConn: { tursoUrl?: string; tursoReadToken?: string } = {};
+  if (!isPreview) {
+    try {
+      const { getServerTursoConfig, inspectTursoJwtRole } = await import('./tursoServerCore.ts');
+      const tursoCfg = getServerTursoConfig();
+      const rawRoToken = String(
+        process.env.VITE_TURSO_READ_TOKEN || process.env.TURSO_READ_TOKEN || ''
+      ).trim();
+      const safeRoToken = inspectTursoJwtRole(rawRoToken) === 'ro' ? rawRoToken : undefined;
+      if (tursoCfg.url && safeRoToken) {
+        tursoPublicConn = { tursoUrl: tursoCfg.url, tursoReadToken: safeRoToken };
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return { status: 200, headers, body: { ...meta, ...tursoPublicConn } };
 }
 
-export async function handleExamTestRequest(params: {
+export async function handleExamKisiKisiRequest(params: {
   code: string;
-  versionNum?: number;
   isPreview?: boolean;
-  ifNoneMatch?: string;
+  fresh?: boolean;
 }): Promise<ExamContentHttpResult> {
   const code = String(params.code || '').trim().toUpperCase();
   if (!code) {
@@ -716,7 +997,81 @@ export async function handleExamTestRequest(params: {
   }
 
   const isPreview = Boolean(params.isPreview);
-  const bundle = await getStudentQuestionBundle(code, params.versionNum, isPreview);
+  const isFresh = Boolean(params.fresh);
+  const kisi = await getExamKisiKisiBundle(code, isPreview, { fresh: isFresh });
+
+  if (!kisi.success) {
+    return {
+      status: kisi.status || 500,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      body: kisi,
+    };
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+
+  if (isPreview || isFresh) {
+    headers['Cache-Control'] = 'no-store';
+  } else {
+    headers['Cache-Control'] = 'public, max-age=0, s-maxage=60, stale-while-revalidate=300';
+    headers['CDN-Cache-Control'] = 'public, s-maxage=60';
+    headers['Vercel-CDN-Cache-Control'] = 'public, s-maxage=60';
+  }
+
+  let tursoPublicConn: { tursoUrl?: string; tursoReadToken?: string } = {};
+  if (!isPreview) {
+    try {
+      const { getServerTursoConfig, inspectTursoJwtRole } = await import('./tursoServerCore.ts');
+      const tursoCfg = getServerTursoConfig();
+      const rawRoToken = String(
+        process.env.VITE_TURSO_READ_TOKEN || process.env.TURSO_READ_TOKEN || ''
+      ).trim();
+      const safeRoToken = inspectTursoJwtRole(rawRoToken) === 'ro' ? rawRoToken : undefined;
+      if (tursoCfg.url && safeRoToken) {
+        tursoPublicConn = { tursoUrl: tursoCfg.url, tursoReadToken: safeRoToken };
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return { status: 200, headers, body: { ...kisi, ...tursoPublicConn } };
+}
+
+export async function handleExamTestRequest(params: {
+  code: string;
+  versionNum?: number;
+  isPreview?: boolean;
+  fresh?: boolean;
+  ifNoneMatch?: string;
+  bearerToken?: string;
+  proctorToken?: string;
+}): Promise<ExamContentHttpResult> {
+  const code = String(params.code || '').trim().toUpperCase();
+  if (!code) {
+    return {
+      status: 400,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      body: { success: false, error: 'Exam code is required' },
+    };
+  }
+
+  let hasStaffAuth = false;
+  if (params.bearerToken || params.proctorToken) {
+    const { verifyTeacherOrProctorBypass } = await import('./tursoServerCore.ts');
+    hasStaffAuth = await verifyTeacherOrProctorBypass({
+      code,
+      bearerToken: params.bearerToken,
+      proctorToken: params.proctorToken,
+    }).catch(() => false);
+  }
+
+  const effectivePreview = Boolean(params.isPreview && hasStaffAuth);
+  const bundle = await getStudentQuestionBundle(code, params.versionNum, effectivePreview, {
+    fresh: params.fresh,
+  });
 
   if (!bundle.success) {
     return {
@@ -726,7 +1081,22 @@ export async function handleExamTestRequest(params: {
     };
   }
 
-  if (!isPreview) {
+  if (!hasStaffAuth) {
+    const gate = evaluateExamContentScheduleGate(bundle.config, bundle.status);
+    if (!gate.allowed) {
+      return {
+        status: 403,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+        body: {
+          success: false,
+          error: gate.reason || 'EXAM_NOT_STARTED_YET',
+          startsAt: gate.startsAt,
+        },
+      };
+    }
+  }
+
+  if (!effectivePreview && !params.fresh) {
     const etag = `"${code}-v${bundle.version}"`;
     const cacheHeaders: Record<string, string> = {
       ETag: etag,

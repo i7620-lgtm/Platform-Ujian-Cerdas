@@ -80,7 +80,9 @@ const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
 const BAR_CHART_MARGIN = { top: 30, right: 25, left: -10, bottom: 5 };
 
 export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox = false }) => {
-  const { type, title, labels, datasets } = data;
+  const { type, title } = data;
+  const labels = Array.isArray(data.labels) ? data.labels : [];
+  const datasets = Array.isArray(data.datasets) ? data.datasets : [];
   const isMobile = useIsMobileViewport();
 
   const legendItems = React.useMemo(() => {
@@ -246,7 +248,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox =
               )}
               {datasets.map((dataset, index) => (
                 <Bar
-                  key={dataset.label}
+                  key={`bar-${dataset.label || "ds"}-${index}`}
                   dataKey={dataset.label}
                   fill={
                     dataset.backgroundColor?.[0] ||
@@ -314,7 +316,7 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox =
               )}
               {datasets.map((dataset, index) => (
                 <Line
-                  key={dataset.label}
+                  key={`line-${dataset.label || "ds"}-${index}`}
                   type="monotone"
                   dataKey={dataset.label}
                   stroke={

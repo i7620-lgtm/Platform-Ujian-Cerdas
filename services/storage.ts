@@ -88,6 +88,10 @@ class StorageService {
       return examService.ensureExamQuestions(exam, options);
   }
 
+  async getExamKisiKisi(code: string, isPreview = false, fallbackExam?: Exam | null): Promise<Question[]> {
+      return examService.getExamKisiKisi(code, isPreview, fallbackExam);
+  }
+
   async checkLiveExamStatusForStudent(code: string): Promise<{ status?: string; config?: ExamConfig } | null> {
       return examService.checkLiveExamStatusForStudent(code);
   }
@@ -225,6 +229,10 @@ class StorageService {
 
   async retryQueuedSubmission(examCode: string, studentId: string, studentHint?: StudentIdentityCandidate): Promise<boolean> {
       return offlineService.retryQueuedSubmission(examCode, studentId, studentHint);
+  }
+
+  async discardQueuedForceClosed(examCode: string, studentOrId: string | StudentIdentityCandidate, studentHint?: StudentIdentityCandidate): Promise<boolean> {
+      return offlineService.discardQueuedForceClosed(examCode, studentOrId, studentHint);
   }
 
   async getStudentResult(examCode: string, studentId: string, studentHint?: StudentIdentityCandidate): Promise<Result | null> {

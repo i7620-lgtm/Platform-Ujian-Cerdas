@@ -2,7 +2,7 @@ import { useEffect, useCallback, useMemo, useRef, useState } from "react";
 import { supabase } from "../../lib/supabase";
 import { storageService } from "../../services/storage";
 import { offlineService } from "../../services/offline";
-import type { Exam, ExamConfig } from "../../types";
+import type { Exam, ExamConfig, Question } from "../../types";
 import { parseTimeMinutes } from "../../utils/scheduleUtils";
 import {
   detectUserIndonesianTimezone,
@@ -60,7 +60,10 @@ export const useInvitationModal = ({
     source: Exam;
     value: Exam;
   } | null>(null);
-  const [hydrationDoneCode, setHydrationDoneCode] = useState<string | null>(null);
+  const [loadedKisiKisi, setLoadedKisiKisi] = useState<{
+    code: string;
+    items: Question[];
+  } | null>(null);
   const [students, setStudents] = useState<Student[]>([]);
   const [parsedSchoolName, setParsedSchoolName] = useState("");
   const [parsedClasses, setParsedClasses] = useState<string[]>([]);
@@ -80,11 +83,30 @@ export const useInvitationModal = ({
     return exam;
   }, [exam, examOverride]);
 
+  const effectiveExamCode = (liveExam?.code || exam?.code || "").trim().toUpperCase();
+  const effectiveExamStatus = liveExam?.status || exam?.status || "PUBLISHED";
+  const hasEmbeddedQuestions = Boolean(
+    !liveExam?.questionsDeferred &&
+      Array.isArray(liveExam?.questions) &&
+      liveExam.questions.length > 0,
+  );
+
+  const kisiKisiQuestions = useMemo<Question[]>(() => {
+    if (hasEmbeddedQuestions && liveExam?.questions) {
+      return liveExam.questions;
+    }
+    if (loadedKisiKisi && loadedKisiKisi.code === effectiveExamCode) {
+      return loadedKisiKisi.items;
+    }
+    return [];
+  }, [hasEmbeddedQuestions, liveExam?.questions, loadedKisiKisi, effectiveExamCode]);
+
   const isLoadingQuestions = Boolean(
     isOpen &&
       showKisiKisi &&
-      liveExam?.questionsDeferred &&
-      hydrationDoneCode !== liveExam.code,
+      effectiveExamCode &&
+      !hasEmbeddedQuestions &&
+      loadedKisiKisi?.code !== effectiveExamCode,
   );
 
   // Live hydrate fresh registered schools, classes, students, and dailySessions whenever modal opens
@@ -195,42 +217,54 @@ export const useInvitationModal = ({
     };
   }, [isOpen, exam]);
 
-  // Hydrate questions lazily once if user opens Baca Kisi-Kisi on a deferred exam
+  // Load public Kisi-Kisi metadata safely whenever user opens Baca Kisi-Kisi (works for students, guests, & owners)
   useEffect(() => {
-    if (!isOpen || !showKisiKisi || !exam || !liveExam?.questionsDeferred) return;
-    if (hydratingCodeRef.current === liveExam.code) return;
+    if (!isOpen || !showKisiKisi || !effectiveExamCode || hasEmbeddedQuestions) return;
+    if (
+      loadedKisiKisi?.code === effectiveExamCode ||
+      hydratingCodeRef.current === effectiveExamCode
+    ) {
+      return;
+    }
 
     let cancelled = false;
-    const targetCode = liveExam.code;
-    hydratingCodeRef.current = targetCode;
+    hydratingCodeRef.current = effectiveExamCode;
+    const isDraft = effectiveExamStatus === "DRAFT";
 
     storageService
-      .ensureExamQuestions(liveExam)
-      .then((hydrated) => {
+      .getExamKisiKisi(effectiveExamCode, isDraft, liveExam || exam)
+      .then((items) => {
         if (cancelled) return;
-        setHydrationDoneCode(targetCode);
-        setExamOverride((prev) => {
-          const base = prev && prev.source === exam ? prev.value : exam;
-          return {
-            source: exam,
-            value: {
-              ...hydrated,
-              config: base.config || hydrated.config,
-            },
-          };
-        });
+        if (hydratingCodeRef.current === effectiveExamCode) {
+          hydratingCodeRef.current = null;
+        }
+        setLoadedKisiKisi({ code: effectiveExamCode, items });
       })
       .catch(() => {
         if (!cancelled) {
-          hydratingCodeRef.current = null;
-          setHydrationDoneCode(targetCode);
+          if (hydratingCodeRef.current === effectiveExamCode) {
+            hydratingCodeRef.current = null;
+          }
+          setLoadedKisiKisi({ code: effectiveExamCode, items: [] });
         }
       });
 
     return () => {
       cancelled = true;
+      if (hydratingCodeRef.current === effectiveExamCode) {
+        hydratingCodeRef.current = null;
+      }
     };
-  }, [isOpen, showKisiKisi, exam, liveExam]);
+  }, [
+    isOpen,
+    showKisiKisi,
+    effectiveExamCode,
+    effectiveExamStatus,
+    hasEmbeddedQuestions,
+    loadedKisiKisi?.code,
+    liveExam,
+    exam,
+  ]);
 
   const updateClassSessionAssignment = useCallback(
     (className: string, update: Partial<ClassSessionAssignment>) => {
@@ -251,7 +285,7 @@ export const useInvitationModal = ({
     setShowRegisterModal(false);
     setShowSchoolsModal(false);
     setExamOverride(null);
-    setHydrationDoneCode(null);
+    setLoadedKisiKisi(null);
     hydratingCodeRef.current = null;
     hasLocalRegistrationOverrideRef.current = false;
     setStudents([]);
@@ -661,6 +695,7 @@ export const useInvitationModal = ({
     showRegisterModal,
     showSchoolsModal,
     liveExam,
+    kisiKisiQuestions,
     isLoadingQuestions,
     students,
     parsedSchoolName,

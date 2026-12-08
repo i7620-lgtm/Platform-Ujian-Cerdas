@@ -120,22 +120,22 @@ export const convertLlmFormattingToHtml = (
     }
   );
 
-  // 3. Protect Inline Code (`code`)
+  // 3. Protect Inline Code (`code`) without regex lookbehind for older browser compatibility
   const inlineCodePlaceholders: string[] = [];
   text = text.replace(
-    /(?<!`)(`)([^`\r\n]+?)\1(?!`)/g,
-    (_match, _delim, codeContent) => {
+    /(^|[^`])`([^`\r\n]+?)`(?!`)/g,
+    (_match, prefix, codeContent) => {
       const placeholder = `%%%LLM_INLINE_CODE_${inlineCodePlaceholders.length}%%%`;
       const escapedCode = escapeHtmlEntities(codeContent);
       const htmlInline = `<code class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/60 text-slate-800 dark:text-slate-200 font-mono text-[0.9em] border border-slate-200 dark:border-slate-700">${escapedCode}</code>`;
       inlineCodePlaceholders.push(htmlInline);
-      return placeholder;
+      return prefix + placeholder;
     }
   );
 
-  // 3b. Convert Bold & Bold-Italic with underscores before fill-in-the-blank protection
-  text = text.replace(/___(?!\s)([^_\r\n]+?)(?<!\s)___/g, "<b><i>$1</i></b>");
-  text = text.replace(/__(?!\s)([^_\r\n]+?)(?<!\s)__/g, "<b>$1</b>");
+  // 3b. Convert Bold & Bold-Italic with underscores before fill-in-the-blank protection (without regex lookbehind)
+  text = text.replace(/___(?!\s)([^_\r\n]*?[^\s_\r\n])___/g, "<b><i>$1</i></b>");
+  text = text.replace(/__(?!\s)([^_\r\n]*?[^\s_\r\n])__/g, "<b>$1</b>");
 
   // 4. Protect fill-in-the-blank long underscores (2 or more consecutive underscores like "__", "___", "_____")
   const blankFillPlaceholders: string[] = [];
@@ -228,17 +228,17 @@ export const convertLlmFormattingToHtml = (
   // 9c. Strikethrough: ~~text~~
   text = text.replace(/~~([^~\r\n]+?)~~/g, "<s>$1</s>");
 
-  // 9d. Italic: *text* (prevent matching lone asterisks or inside formulas/multiplication)
+  // 9d. Italic: *text* (prevent matching lone asterisks or inside formulas/multiplication, without lookbehind)
   // Ensure boundaries: start of string/whitespace/punctuation/placeholder on left, and end/whitespace/punctuation/placeholder on right
   text = text.replace(
-    /(^|[\s(>[\],;:.!?"'«“‘\-/]|%%%[A-Z0-9_]+%%%)\*(?!\s)([^*\r\n]+?)(?<!\s)\*(?=$|[\s)<[\],;:.!?"'»”’\-/]|%%%[A-Z0-9_]+%%%)/g,
+    /(^|[\s(>[\],;:.!?"'«“‘\-/]|%%%[A-Z0-9_]+%%%)\*(?!\s)([^^*\r\n]*?[^\s*\r\n])\*(?=$|[\s)<[\],;:.!?"'»”’\-/]|%%%[A-Z0-9_]+%%%)/g,
     "$1<i>$2</i>"
   );
 
-  // 9e. Underline: _text_ (strictly single underscore delimiter)
+  // 9e. Underline: _text_ (strictly single underscore delimiter, without lookbehind)
   // Ensure boundaries: start of string/whitespace/punctuation/placeholder on left, and end/whitespace/punctuation/placeholder on right
   text = text.replace(
-    /(^|[\s(>[\],;:.!?"'«“‘\-/]|%%%[A-Z0-9_]+%%%)(?<!_)_(?!\s)([^_\r\n]+?)(?<!\s)_(?!_)(?=$|[\s)<[\],;:.!?"'»”’\-/]|%%%[A-Z0-9_]+%%%)/g,
+    /(^|[\s(>[\],;:.!?"'«“‘\-/]|%%%[A-Z0-9_]+%%%)_(?!\s)([^_\r\n]*?[^\s_\r\n])_(?!_)(?=$|[\s)<[\],;:.!?"'»”’\-/]|%%%[A-Z0-9_]+%%%)/g,
     "$1<u>$2</u>"
   );
 

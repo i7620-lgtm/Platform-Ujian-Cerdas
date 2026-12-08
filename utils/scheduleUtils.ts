@@ -29,41 +29,187 @@ export const formatMinutesToTime = (minutes: number): string => {
   return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
 };
 
+const SCHEDULE_GRADE_PREFIX_PATTERN =
+  /^(?:(?:[1-9]|1[0-2])[a-z]?|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i|(?:kelas|kls)\b.*)$/i;
+
+const SCHEDULE_GRADE_WITH_TRACK_PATTERN =
+  /^(?:[1-9]|1[0-2]|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)\s+(?:ipa|ips|mipa|iis|bahasa|agama|umum|reguler|unggulan)\b/i;
+
+const SCHEDULE_SCHOOL_KEYWORD_PATTERN =
+  /^(?:tk|paud|kb|ra|slb|sd|sdn|sdi|sdit|sdk|smp|smpn|smpit|sma|sman|smait|smk|smkn|mi|min|mts|mtsn|ma|man|pkbm|sekolah|madrasah|yayasan|ponpes|bimbel|kursus|univ|universitas|institut|akademi)\d*\b/i;
+
+const isGradeTokenSegment = (segment: string): boolean => {
+  const s = segment.trim();
+  return (
+    SCHEDULE_GRADE_PREFIX_PATTERN.test(s) ||
+    SCHEDULE_GRADE_WITH_TRACK_PATTERN.test(s)
+  );
+};
+
 /**
- * Normalisasi string nama kelas untuk perbandingan yang andal
- * contoh: "Kelas 8A" -> "8a", "8-A" -> "8a", "8A" -> "8a"
+ * Memisahkan tag target kelas seperti "SD Negeri 2 Padangsambian - 6A (30)" atau "SDN2::6A"
+ * menjadi { schoolName, className } tanpa salah memecah nama kelas bertanda hubung seperti "Kelas 8-A".
  */
-export const normalizeClassName = (name?: string): string => {
-  if (!name) return "";
-  return name
+export const parseClassTargetTag = (
+  raw?: string | null,
+): { schoolName: string; className: string } => {
+  const input = String(raw || "").trim();
+  if (!input) return { schoolName: "", className: "" };
+
+  let working = input;
+  let schoolName = "";
+
+  if (working.includes("::")) {
+    const idx = working.indexOf("::");
+    schoolName = working.slice(0, idx).trim();
+    working = working.slice(idx + 2).trim();
+  }
+
+  working = working
+    .replace(/\(\s*\d+\s*\)\s*$/, "")
+    .replace(/:\s*\d+\s*$/, "")
+    .trim();
+
+  if (!schoolName && working.includes(" - ")) {
+    const firstIdx = working.indexOf(" - ");
+    const beforeFirst = working.slice(0, firstIdx).trim();
+    const afterFirst = working.slice(firstIdx + 3).trim();
+
+    if (
+      beforeFirst &&
+      afterFirst &&
+      !isGradeTokenSegment(beforeFirst)
+    ) {
+      const lastIdx = working.lastIndexOf(" - ");
+      if (lastIdx !== firstIdx) {
+        const beforeLast = working.slice(0, lastIdx).trim();
+        const afterLast = working.slice(lastIdx + 3).trim();
+        const endsWithGrade =
+          /(?:^|\s)(?:kelas|kls|[1-9]|1[0-2]|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)$/i.test(
+            beforeLast,
+          );
+        if (!endsWithGrade && afterLast) {
+          schoolName = beforeLast;
+          working = afterLast;
+        } else {
+          schoolName = beforeFirst;
+          working = afterFirst;
+        }
+      } else {
+        schoolName = beforeFirst;
+        working = afterFirst;
+      }
+    }
+  } else if (!schoolName && working.includes("-") && !working.startsWith("-")) {
+    const firstIdx = working.indexOf("-");
+    const lastIdx = working.lastIndexOf("-");
+    const beforeFirst = working.slice(0, firstIdx).trim();
+    const afterFirst = working.slice(firstIdx + 1).trim();
+    const beforeLast = working.slice(0, lastIdx).trim();
+    const afterLast = working.slice(lastIdx + 1).trim();
+
+    let chosenBefore = beforeFirst;
+    let chosenAfter = afterFirst;
+
+    if (lastIdx !== firstIdx) {
+      const endsWithGrade =
+        /(?:^|[\s-])(?:kelas\s*\S+|kls\s*\S+|[1-9]|1[0-2]|xii|xi|x|ix|viii|vii|vi|iv|v|iii|ii|i)$/i.test(
+          beforeLast,
+        );
+      if (!endsWithGrade && afterLast && !isGradeTokenSegment(beforeLast)) {
+        chosenBefore = beforeLast;
+        chosenAfter = afterLast;
+      }
+    }
+
+    const looksLikeSchool =
+      !isGradeTokenSegment(chosenBefore) &&
+      (SCHEDULE_SCHOOL_KEYWORD_PATTERN.test(chosenBefore) ||
+        chosenBefore.includes(" ") ||
+        chosenBefore.length > 5);
+
+    if (chosenBefore && chosenAfter && looksLikeSchool) {
+      schoolName = chosenBefore;
+      working = chosenAfter;
+    }
+  }
+
+  return {
+    schoolName,
+    className: working.replace(/\s+/g, " ").trim(),
+  };
+};
+
+const normalizeSchoolNameForMatch = (school?: string | null): string => {
+  if (!school) return "";
+  return String(school)
     .toLowerCase()
-    .replace(/^kelas\s+/i, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+};
+
+const normalizePureClassToken = (rawClass?: string): string => {
+  if (!rawClass) return "";
+  return rawClass
+    .toLowerCase()
+    .replace(/^(?:kelas|kls)\s+/i, "")
     .replace(/[^a-z0-9]/g, "")
     .trim();
 };
 
 /**
- * Memeriksa apakah nama kelas siswa cocok dengan target kelas
+ * Normalisasi string nama kelas untuk perbandingan yang andal
+ * contoh: "Kelas 8A" -> "8a", "8-A" -> "8a", "SDN 2 - 6A (30)" -> "6a"
  */
-export const isClassMatch = (targetClass: string, studentClass?: string): boolean => {
-  if (!studentClass) return false;
-  const normTarget = normalizeClassName(targetClass);
-  const normStudent = normalizeClassName(studentClass);
-  if (!normTarget || !normStudent) return false;
-  return normTarget === normStudent;
+export const normalizeClassName = (name?: string): string => {
+  if (!name) return "";
+  const { className } = parseClassTargetTag(name);
+  return normalizePureClassToken(className || name);
 };
 
 /**
- * Memeriksa apakah suatu sesi berlaku bagi kelas siswa.
+ * Memeriksa apakah nama kelas (dan sekolah jika tersedia) siswa cocok dengan target kelas sesi
+ */
+export const isClassMatch = (
+  targetClass: string,
+  studentClass?: string,
+  studentSchool?: string,
+): boolean => {
+  if (!studentClass) return false;
+  const parsedTarget = parseClassTargetTag(targetClass);
+  const parsedStudent = parseClassTargetTag(studentClass);
+
+  const normTarget = normalizePureClassToken(parsedTarget.className || targetClass);
+  const normStudent = normalizePureClassToken(parsedStudent.className || studentClass);
+  if (!normTarget || !normStudent || normTarget !== normStudent) return false;
+
+  const targetSchoolNorm = normalizeSchoolNameForMatch(parsedTarget.schoolName);
+  const effectiveStudentSchool = studentSchool?.trim() || parsedStudent.schoolName;
+  const studentSchoolNorm = normalizeSchoolNameForMatch(effectiveStudentSchool);
+
+  if (targetSchoolNorm && studentSchoolNorm && targetSchoolNorm !== studentSchoolNorm) {
+    return false;
+  }
+
+  return true;
+};
+
+/**
+ * Memeriksa apakah suatu sesi berlaku bagi kelas (dan sekolah) siswa.
  */
 export const isSessionApplicableForStudent = (
   session: DailyExamSession,
-  studentClass?: string
+  studentClass?: string,
+  studentSchool?: string,
 ): boolean => {
-  const isGeneral = session.isGeneral || !session.targetClasses || session.targetClasses.length === 0;
+  const nonEmptyTargets = (session.targetClasses || []).filter(
+    (tc) => String(tc || "").trim().length > 0,
+  );
+  const isGeneral = session.isGeneral || nonEmptyTargets.length === 0;
   if (isGeneral) return true;
   if (!studentClass) return false;
-  return session.targetClasses.some((tc) => isClassMatch(tc, studentClass));
+  return nonEmptyTargets.some((tc) => isClassMatch(tc, studentClass, studentSchool));
 };
 
 /**
@@ -71,10 +217,11 @@ export const isSessionApplicableForStudent = (
  */
 export const getApplicableSessionsForStudent = (
   sessions: DailyExamSession[],
-  studentClass?: string
+  studentClass?: string,
+  studentSchool?: string,
 ): DailyExamSession[] => {
   if (!sessions || sessions.length === 0) return [];
-  return sessions.filter((s) => isSessionApplicableForStudent(s, studentClass));
+  return sessions.filter((s) => isSessionApplicableForStudent(s, studentClass, studentSchool));
 };
 
 /**
@@ -157,7 +304,8 @@ export interface StudentAccessCheckResult {
 export const calculateStudentAccess = (
   config: ExamConfig,
   studentClass?: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  studentSchool?: string,
 ): StudentAccessCheckResult => {
   const isPR = (config.examMode || "").trim().toUpperCase() === "PR";
   const nowTs = now.getTime();
@@ -262,8 +410,12 @@ export const calculateStudentAccess = (
     };
   }
 
-  // Filter sesi yang berlaku khusus untuk kelas siswa ini
-  const applicableSessions = getApplicableSessionsForStudent(allSessions, studentClass);
+  // Filter sesi yang berlaku khusus untuk kelas (dan sekolah) siswa ini
+  const applicableSessions = getApplicableSessionsForStudent(
+    allSessions,
+    studentClass,
+    studentSchool,
+  );
 
   if (applicableSessions.length === 0) {
     return {
@@ -496,16 +648,16 @@ export const findSessionConflicts = (
         continue;
       }
 
-      // Periksa apakah kelas beririsan
-      const s1General = s1.isGeneral || !s1.targetClasses || s1.targetClasses.length === 0;
-      const s2General = s2.isGeneral || !s2.targetClasses || s2.targetClasses.length === 0;
+      const s1Targets = (s1.targetClasses || []).filter((c) => String(c || "").trim().length > 0);
+      const s2Targets = (s2.targetClasses || []).filter((c) => String(c || "").trim().length > 0);
+      const s1General = s1.isGeneral || s1Targets.length === 0;
+      const s2General = s2.isGeneral || s2Targets.length === 0;
 
       let shareClasses = false;
       if (s1General || s2General) {
         shareClasses = true;
       } else {
-        const set1 = new Set((s1.targetClasses || []).map(normalizeClassName));
-        shareClasses = (s2.targetClasses || []).some((c) => set1.has(normalizeClassName(c)));
+        shareClasses = s1Targets.some((c1) => s2Targets.some((c2) => isClassMatch(c1, c2)));
       }
 
       if (shareClasses) {
@@ -573,7 +725,8 @@ export const getGlobalExamEndTimestamp = (config: ExamConfig): number => {
 export const getActiveSessionEndTimestamp = (
   config: ExamConfig,
   studentClass?: string,
-  referenceTimeMs: number = Date.now()
+  referenceTimeMs: number = Date.now(),
+  studentSchool?: string,
 ): {
   sessionEndTs: number;
   sessionEndTimeLabel?: string;
@@ -589,7 +742,11 @@ export const getActiveSessionEndTimestamp = (
     return { sessionEndTs: Infinity };
   }
 
-  const applicableSessions = getApplicableSessionsForStudent(allSessions, studentClass);
+  const applicableSessions = getApplicableSessionsForStudent(
+    allSessions,
+    studentClass,
+    studentSchool,
+  );
   if (applicableSessions.length === 0) {
     return { sessionEndTs: Infinity };
   }
@@ -664,7 +821,8 @@ export const getActiveSessionEndTimestamp = (
 export const computeStudentExamDeadline = (
   config: ExamConfig,
   studentClass: string | undefined,
-  actualStartTimeMs: number
+  actualStartTimeMs: number,
+  studentSchool?: string,
 ): number => {
   const mode = (config.examMode || "UJIAN").trim().toUpperCase();
   const isPR = mode === "PR";
@@ -685,7 +843,8 @@ export const computeStudentExamDeadline = (
   const { sessionEndTs } = getActiveSessionEndTimestamp(
     config,
     studentClass,
-    actualStartTimeMs
+    actualStartTimeMs,
+    studentSchool,
   );
   const effectiveWindowEndTs = Math.min(globalEndTs, sessionEndTs);
 
@@ -704,7 +863,8 @@ export const getOvertimeGraceStatus = (
   config: ExamConfig,
   studentClass: string | undefined,
   actualStartTimeMs: number,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  studentSchool?: string,
 ): { isGraceActive: boolean; boundaryEndTimeLabel: string } => {
   if (!isOvertimeAllowedForExam(config) || config.isFinished) {
     return { isGraceActive: false, boundaryEndTimeLabel: "" };
@@ -715,7 +875,8 @@ export const getOvertimeGraceStatus = (
   const { sessionEndTs, sessionEndTimeLabel } = getActiveSessionEndTimestamp(
     config,
     studentClass,
-    actualStartTimeMs
+    actualStartTimeMs,
+    studentSchool,
   );
 
   if (sessionEndTs !== Infinity && nowMs > sessionEndTs) {
@@ -735,7 +896,7 @@ export const getOvertimeGraceStatus = (
   }
 
   if (config.enableDailyWindow) {
-    const access = calculateStudentAccess(config, studentClass, new Date(nowMs));
+    const access = calculateStudentAccess(config, studentClass, new Date(nowMs), studentSchool);
     if (access.status === "OUTSIDE_DAILY_SESSION") {
       const fallbackLabel =
         access.applicableSessions.find((s) => s.endTime)?.endTime ||

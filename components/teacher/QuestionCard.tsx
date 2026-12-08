@@ -69,7 +69,11 @@ export const QuestionCard = React.memo(
     >([]);
     const [scene3dJsonText, setScene3dJsonText] = useState("");
     const [scene3dError, setScene3dError] = useState<string | null>(null);
-    const stripHtml = (html?: string) => (html ? html.replace(/<[^>]*>/g, "").trim() : "");
+    const stripHtml = (html?: unknown) => {
+      if (!html) return "";
+      const str = Array.isArray(html) ? html.join(" ") : String(html);
+      return str.replace(/<[^>]*>/g, "").trim();
+    };
     const hasHint = Boolean(stripHtml(q.hint));
     const hasSteps = Boolean(stripHtml(q.solutionSteps));
 

@@ -56,8 +56,12 @@ jobs:
           rm -rf dist
           git reset --hard HEAD
 
+          if [ -f .git/shallow ]; then
+            git fetch --unshallow origin || true
+          fi
+
           if git ls-remote --exit-code --heads origin cdn-assets >/dev/null 2>&1; then
-            git fetch origin cdn-assets --depth=1
+            git fetch origin +refs/heads/cdn-assets:refs/remotes/origin/cdn-assets
             git checkout -f -B cdn-assets origin/cdn-assets
           else
             git checkout --orphan cdn-assets
@@ -83,10 +87,9 @@ jobs:
           git add -A
           if ! git diff --cached --quiet; then
             git commit -m "chore(cdn): publish ${CDN_TAG} from ${SHORT_SHA}"
-            git push origin cdn-assets
           fi
           git tag -f "${CDN_TAG}"
-          git push -f origin "refs/tags/${CDN_TAG}"
+          git push origin "HEAD:refs/heads/cdn-assets" "+refs/tags/${CDN_TAG}:refs/tags/${CDN_TAG}"
 
       - name: Verify jsDelivr serves all entry assets with HTTP 200
         run: |

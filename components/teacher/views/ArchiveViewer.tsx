@@ -35,6 +35,7 @@ import {
 } from "../archive/archiveUtils";
 import { useArchiveViewer } from "../useArchiveViewer";
 import { lazyWithRetry } from "../../../utils/cdnFallback";
+import { saveBlobCrossPlatform } from "../../../utils/platformUtils";
 
 const ArchivePrintLayout = lazyWithRetry(
   () => import("../archive/ArchivePrintLayout").then(module => ({ default: module.ArchivePrintLayout })),
@@ -142,18 +143,17 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
     };
   }, []);
 
-  const handleDownloadJSON = React.useCallback(() => {
+  const handleDownloadJSON = React.useCallback(async () => {
     if (!archiveData) return;
     const jsonString = JSON.stringify(archiveData, null, 2);
     const blob = new Blob([jsonString], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${archiveData.exam.code}_archived.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    const fileName = `${archiveData.exam.code}_archived.json`;
+    await saveBlobCrossPlatform({
+      blob,
+      fileName,
+      title: fileName,
+      preferShareOnIOS: true,
+    });
   }, [archiveData]);
 
   if (!archiveData) {

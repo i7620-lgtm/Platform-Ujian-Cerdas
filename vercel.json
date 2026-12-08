@@ -7,6 +7,12 @@
       "memory": 1024
     }
   },
+  "crons": [
+    {
+      "path": "/api/cron/finalize-expired-exams",
+      "schedule": "0 17 * * *"
+    }
+  ],
   "rewrites": [
     { "source": "/api/exam-content/:code/:action", "destination": "/api/exam-content?code=:code&action=:action" },
     { "source": "/api/exam-content/warm", "destination": "/api/exam-content?action=warm" },

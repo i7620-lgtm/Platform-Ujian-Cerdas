@@ -18,6 +18,7 @@ const renderQuestionTextWithChart = (
   scene3d?: Scene3DSpec,
 ) => {
   let sanitized = enrichAccessibleMathHtml(sanitizeHtml(html));
+  sanitized = sanitized.replace(/(?:<p[^>]*>)?\s*\\?\[AUDIO_STIMULUS\\?\]\s*(?:<\/p>)?/gi, '');
   if (/\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]/i.test(sanitized)) {
     sanitized = sanitized.replace(
       /(?:<p>)?\s*\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]\s*(?:<\/p>)?/gi,
