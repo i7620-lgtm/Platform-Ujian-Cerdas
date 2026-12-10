@@ -635,16 +635,22 @@ export class ResultService {
 
           if (data) {
               const mapped = this.mapRowToResult(data as Record<string, unknown>);
-              return {
-                  result: {
-                      ...mapped,
-                      student: {
-                          ...mapped.student,
-                          schoolName: mapped.student.schoolName || undefined,
+              const mappedName = normalizeTextToken(mapped.student.fullName);
+              const hintName = normalizeTextToken(studentHint?.fullName);
+              const hasNameMismatch = Boolean(mappedName && hintName && mappedName !== hintName);
+
+              if (!hasNameMismatch) {
+                  return {
+                      result: {
+                          ...mapped,
+                          student: {
+                              ...mapped.student,
+                              schoolName: mapped.student.schoolName || undefined,
+                          },
                       },
-                  },
-                  isNetworkError: false,
-              };
+                      isNetworkError: false,
+                  };
+              }
           }
 
           // Fallback: 2-step tolerant identity matching (lightweight identity scan first, then single-row full fetch)

@@ -88,7 +88,7 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
     kioskStatusNotice,
     dismissKioskStatusNotice,
     liveAnnouncement,
-  } = useStudentExamLogic({ exam, student, initialData, onSubmit, onUpdate });
+  } = useStudentExamLogic({ exam, student, initialData, onSubmit, onUpdate, onBack });
 
   const mainContentRef = useRef<HTMLElement>(null);
   const [isSessionBannerDismissed, setIsSessionBannerDismissed] = useState(false);
@@ -672,7 +672,9 @@ export const StudentExamPage: React.FC<StudentExamPageProps> = ({
         isLoading={examDialog.isLoading}
         closeOnBackdrop={examDialog.closeOnBackdrop}
         onConfirm={
-          examDialog.variant === "confirm" || examDialog.unansweredItems
+          examDialog.variant === "confirm" ||
+          examDialog.unansweredItems ||
+          examDialog.action === "exit_to_home"
             ? confirmExamDialog
             : closeExamDialog
         }

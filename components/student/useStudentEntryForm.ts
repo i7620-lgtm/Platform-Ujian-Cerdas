@@ -32,6 +32,10 @@ import {
   getExamCodeGateState,
   type ExamCodeDetectionStatus,
 } from "./studentEntryCodeGate";
+import {
+  checkEmptyExpiredInProgressSession,
+  resolveSessionStartTimeMs,
+} from "../../utils/examSessionGuard";
 
 // Helper to parse "SchoolName-ClassName(Limit)" format
 export const parseClassConfig = (classString: string) => {
@@ -834,12 +838,10 @@ export const useStudentEntryForm = ({
         }
 
         if (serverRes) {
-          const startStr = serverRes.answers?._startTime;
-          const parsedStart = startStr ? parseInt(startStr, 10) : NaN;
-          const startMs =
-            (!isNaN(parsedStart) && parsedStart > 0 ? parsedStart : null) ||
-            serverRes.timestamp ||
-            null;
+          const startMs = resolveSessionStartTimeMs(
+            serverRes.answers,
+            serverRes.timestamp,
+          );
           const closed = buildClosedStatus(cfg, serverRes.status, startMs);
 
           if (serverRes.status === "completed") {
@@ -1200,17 +1202,19 @@ export const useStudentEntryForm = ({
           localDoneEarly?.status ||
           (localProgressEarly ? "in_progress" : undefined);
 
-      const existingStartStr = result
-        ? result.answers?._startTime
-        : localProgressEarly?.answers?._startTime || queuedEarly?.answers?._startTime;
-      const parsedExistingStart = existingStartStr ? parseInt(existingStartStr, 10) : NaN;
-      const existingStartMs =
-        (!isNaN(parsedExistingStart) && parsedExistingStart > 0 ? parsedExistingStart : null) ||
+      const existingAnswers = result
+        ? result.answers
+        : localProgressEarly?.answers || queuedEarly?.answers;
+      const existingFallbackTs =
         result?.timestamp ||
         queuedEarly?.timestamp ||
         localProgressEarly?.lastUpdated ||
         localDoneEarly?.timestamp ||
         null;
+      const existingStartMs = resolveSessionStartTimeMs(
+        existingAnswers,
+        existingFallbackTs,
+      );
 
       const closedInfo = buildClosedStatus(config, existingStatus, existingStartMs);
       const mode = (config.examMode || "UJIAN").trim().toUpperCase();
@@ -1382,6 +1386,24 @@ export const useStudentEntryForm = ({
           return;
         }
       } else if (result) {
+        if (result.status === "in_progress") {
+          const emptyExpiredCheck = checkEmptyExpiredInProgressSession({
+            config,
+            status: result.status,
+            answers: result.answers,
+            studentClass: cleanClassName,
+            studentSchool: cleanSchoolName,
+            fallbackTimestampMs: result.timestamp,
+          });
+          if (emptyExpiredCheck.shouldHold) {
+            setError(
+              emptyExpiredCheck.reason ||
+                "Sesi ujian sebelumnya belum memiliki jawaban dan batas waktunya telah terlewati. Hubungi guru atau pengawas untuk memeriksa sesi Anda.",
+            );
+            setIsLoading(false);
+            return;
+          }
+        }
         const isNotPR = !isPR;
         if (isNotPR && result.status === "in_progress" && config.detectBehavior) {
           let deviceId = safeLocalStorage.getItem("deviceId") || "";

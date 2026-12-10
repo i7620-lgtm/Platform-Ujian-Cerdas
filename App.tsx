@@ -29,6 +29,11 @@ import {
   clearLocalStudentLockArtifacts,
   shouldTreatSessionAsForceClosed,
 } from './utils/studentLockState';
+import {
+  checkEmptyExpiredInProgressSession,
+  hasQuestionAnswers,
+  resolveSessionStartTimeMs,
+} from './utils/examSessionGuard';
 import { safeLocalStorage, safeSessionStorage } from './utils/legacyPolyfills';
 import { FeedbackHost } from './components/FeedbackHost';
 import { showAlertModal, showConfirmModal, showToast } from './stores/feedbackStore';
@@ -595,13 +600,9 @@ const App: React.FC = () => {
           );
           if (!access.canAccess) {
               const resumeStatus = res?.status || localProgressForResume?.status || (localProgressForResume ? 'in_progress' : undefined);
-              const resumeStartStr = res?.answers?._startTime || localProgressForResume?.answers?._startTime;
-              const parsedResumeStart = resumeStartStr ? parseInt(resumeStartStr, 10) : NaN;
-              const resumeStartMs =
-                (!isNaN(parsedResumeStart) && parsedResumeStart > 0 ? parsedResumeStart : null) ||
-                res?.timestamp ||
-                localProgressForResume?.lastUpdated ||
-                null;
+              const resumeAnswers = res?.answers || localProgressForResume?.answers;
+              const resumeFallbackTs = res?.timestamp || localProgressForResume?.lastUpdated || null;
+              const resumeStartMs = resolveSessionStartTimeMs(resumeAnswers, resumeFallbackTs);
 
               const canResumeOvertime = canStudentResumeInOvertime(
                 exam.config,
@@ -660,6 +661,25 @@ const App: React.FC = () => {
           setView('STUDENT_RESULT');
           return;
         }
+        const emptyExpiredCheck = checkEmptyExpiredInProgressSession({
+          config: exam.config,
+          status: res.status,
+          answers: res.answers,
+          studentClass: resolvedStudent.class,
+          studentSchool: resolvedStudent.schoolName,
+          fallbackTimestampMs: res.timestamp,
+        });
+        if (emptyExpiredCheck.shouldHold) {
+          safeLocalStorage.removeItem('ujiancerdas_active_exam_session');
+          safeSessionStorage.removeItem('is_exam_in_progress');
+          showAppDialog(
+            "warning",
+            "Sesi Ujian Ditahan",
+            emptyExpiredCheck.reason ||
+              "Sesi ujian sebelumnya belum memiliki jawaban dan batas waktunya telah terlewati. Hubungi guru atau pengawas untuk memeriksa sesi Anda.",
+          );
+          return;
+        }
         const activeDeviceId = safeLocalStorage.getItem('deviceId') || '';
         await clearLocalStudentLockArtifacts(cleanCode, resolvedStudent, {
           currentDeviceId: activeDeviceId || undefined,
@@ -696,6 +716,26 @@ const App: React.FC = () => {
           return;
         }
 
+        const offlineEmptyExpiredCheck = checkEmptyExpiredInProgressSession({
+          config: exam.config,
+          status: localProgress.status === 'force_closed' ? 'force_closed' : 'in_progress',
+          answers: localProgress.answers || {},
+          studentClass: resolvedStudent.class,
+          studentSchool: resolvedStudent.schoolName,
+          fallbackTimestampMs: localProgress.lastUpdated,
+        });
+        if (offlineEmptyExpiredCheck.shouldHold) {
+          safeLocalStorage.removeItem('ujiancerdas_active_exam_session');
+          safeSessionStorage.removeItem('is_exam_in_progress');
+          showAppDialog(
+            "warning",
+            "Sesi Ujian Ditahan",
+            offlineEmptyExpiredCheck.reason ||
+              "Sesi ujian sebelumnya belum memiliki jawaban dan batas waktunya telah terlewati. Hubungi guru atau pengawas untuk memeriksa sesi Anda.",
+          );
+          return;
+        }
+
         const resolvedResultId = localProgress.resultId ?? resolvedStudent.resultId;
         studentWithId = { ...resolvedStudent, resultId: resolvedResultId };
         const offlineResumedResult: Result = {
@@ -718,11 +758,15 @@ const App: React.FC = () => {
           safeLocalStorage.setItem('deviceId', deviceId);
         }
 
-        // Initial creation (online)
+        // Initial creation (online) — _startTime resmi dicatat saat siswa menekan "Mulai Mengerjakan"
         const newRes = await storageService.submitExamResult({
           student: resolvedStudent,
           examCode: cleanCode,
-          answers: { _startTime: Date.now().toString(), ...(deviceId ? { _deviceId: deviceId } : {}) },
+          answers: {
+            _enteredAt: Date.now().toString(),
+            _examStarted: '0',
+            ...(deviceId ? { _deviceId: deviceId } : {}),
+          },
           score: 0,
           totalQuestions: exam.questions.length,
           correctAnswers: 0,
@@ -1106,9 +1150,12 @@ const App: React.FC = () => {
       // Add additional safety to ensure duration and telemetry are populated
       const finalAnswers = { ...answers };
       if (status === 'completed' || status === 'force_closed') {
-        if (finalAnswers['_startTime']) {
-          const startTime = parseInt(finalAnswers['_startTime']);
-          if (!isNaN(startTime)) {
+        const hasStartedOrAnswered =
+          finalAnswers['_examStarted'] === '1' ||
+          hasQuestionAnswers(finalAnswers);
+        if (finalAnswers['_startTime'] && hasStartedOrAnswered) {
+          const startTime = parseInt(finalAnswers['_startTime'], 10);
+          if (!isNaN(startTime) && startTime > 0) {
             const seconds = Math.floor((Date.now() - startTime) / 1000);
             finalAnswers['_duration'] = Math.max(0, seconds).toString();
           }

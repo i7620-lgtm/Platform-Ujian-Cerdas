@@ -20,6 +20,10 @@ import type {
     KioskStatusNoticeState,
     KioskViolationOverlayState,
 } from '../components/student/exam/StudentExamKioskOverlay';
+import {
+    resolveSessionStartTimeMs,
+    shouldHoldImmediateExpiredEmptyExam,
+} from '../utils/examSessionGuard';
 
 interface UseExamAntiCheatProps {
     student: Student;
@@ -31,6 +35,7 @@ interface UseExamAntiCheatProps {
     timeLeftRef: React.MutableRefObject<number>;
     onForceSubmit: (isAuto: boolean, status: ResultStatus) => void;
     onTeacherForceStop?: (message: string, status: ResultStatus) => void;
+    onHoldEmptyExpiredSession?: (info: { deadlineMs: number; startTimeMs: number | null }) => void;
     onBeforeFlush?: () => void;
     isSubmitting: boolean;
     isIntroOpen?: boolean;
@@ -47,6 +52,7 @@ export const useExamAntiCheat = ({
     timeLeftRef,
     onForceSubmit,
     onTeacherForceStop,
+    onHoldEmptyExpiredSession,
     onBeforeFlush,
     isSubmitting,
     isIntroOpen = false,
@@ -61,13 +67,18 @@ export const useExamAntiCheat = ({
 
     const examConfigRef = useRef(exam.config);
     const onForceSubmitRef = useRef(onForceSubmit);
+    const onHoldEmptyExpiredSessionRef = useRef(onHoldEmptyExpiredSession);
     const onBeforeFlushRef = useRef(onBeforeFlush);
+    const deadlineCalculatedAtRef = useRef<number>(0);
+    const deadlineStartTimeRef = useRef<number | null>(null);
+    const hasHeldEmptyExpiredRef = useRef(false);
 
     useEffect(() => {
         examConfigRef.current = exam.config;
         onForceSubmitRef.current = onForceSubmit;
+        onHoldEmptyExpiredSessionRef.current = onHoldEmptyExpiredSession;
         onBeforeFlushRef.current = onBeforeFlush;
-    }, [exam.config, onForceSubmit, onBeforeFlush]);
+    }, [exam.config, onForceSubmit, onHoldEmptyExpiredSession, onBeforeFlush]);
 
     const timeListenersRef = useRef<Set<(seconds: number) => void>>(new Set());
 
@@ -147,17 +158,17 @@ export const useExamAntiCheat = ({
 
         const cfg = examConfigRef.current;
         let calculatedDeadline: number;
+        const nowAtCalc = Date.now();
+        let resolvedStartTime: number | null = null;
 
         if (student.class === 'PREVIEW') {
             const timeLimitMs = isPR ? 0 : (timeLimit || 0) * 60 * 1000;
-            calculatedDeadline = timeLimitMs > 0 ? Date.now() + timeLimitMs : Infinity;
+            calculatedDeadline = timeLimitMs > 0 ? nowAtCalc + timeLimitMs : Infinity;
         } else {
-            const storedStartTime = answersRef.current?.['_startTime']
-                ? parseInt(answersRef.current['_startTime'])
-                : initialData?.answers?._startTime
-                    ? parseInt(initialData.answers._startTime)
-                    : null;
-            const actualStartTime = storedStartTime || initialData?.timestamp || Date.now();
+            resolvedStartTime =
+                resolveSessionStartTimeMs(answersRef.current, null) ??
+                resolveSessionStartTimeMs(initialData?.answers, initialData?.timestamp);
+            const actualStartTime = resolvedStartTime || nowAtCalc;
             calculatedDeadline = computeStudentExamDeadline(
                 cfg,
                 student.class,
@@ -165,6 +176,10 @@ export const useExamAntiCheat = ({
                 student.schoolName,
             );
         }
+
+        hasHeldEmptyExpiredRef.current = false;
+        deadlineCalculatedAtRef.current = nowAtCalc;
+        deadlineStartTimeRef.current = resolvedStartTime;
 
         const timeoutId = setTimeout(() => {
             setDeadline(calculatedDeadline);
@@ -188,7 +203,8 @@ export const useExamAntiCheat = ({
         student.class,
         student.schoolName,
         initialData?.timestamp,
-        initialData?.answers?._startTime,
+        initialData?.answers,
+        answersRef,
     ]);
 
     // Setup active timers/clocks without causing parent page re-renders every second
@@ -222,7 +238,26 @@ export const useExamAntiCheat = ({
 
             if (diff <= 0 && student.class !== 'PREVIEW' && !isSubmittingRef.current) {
                 const mode = (examMode || 'UJIAN').trim().toUpperCase();
-                if (mode !== 'PR') {
+                const isPR = mode === 'PR';
+                if (
+                    shouldHoldImmediateExpiredEmptyExam({
+                        isPreview: false,
+                        isPR,
+                        deadlineMs: deadline,
+                        calculatedAtMs: deadlineCalculatedAtRef.current || now,
+                        answers: answersRef.current,
+                    })
+                ) {
+                    if (!hasHeldEmptyExpiredRef.current) {
+                        hasHeldEmptyExpiredRef.current = true;
+                        onHoldEmptyExpiredSessionRef.current?.({
+                            deadlineMs: deadline,
+                            startTimeMs: deadlineStartTimeRef.current,
+                        });
+                    }
+                    return;
+                }
+                if (mode !== 'PR' && !hasHeldEmptyExpiredRef.current) {
                     onForceSubmitRef.current(true, 'completed');
                 }
             }
@@ -231,7 +266,7 @@ export const useExamAntiCheat = ({
         tick();
         const timer = setInterval(tick, 1000);
         return () => clearInterval(timer);
-    }, [deadline, student.class, timeLeftRef, examMode]);
+    }, [deadline, student.class, timeLeftRef, examMode, answersRef]);
 
     const detectBehavior = Boolean(exam.config.detectBehavior);
     const continueWithPermission = Boolean(exam.config.continueWithPermission);
