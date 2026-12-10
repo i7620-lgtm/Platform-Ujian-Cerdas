@@ -111,18 +111,21 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
       ref={chartBoxRef}
       data-chart-renderer="true"
       onClick={!isLightbox ? handleOpenFullscreen : undefined}
-      className={`chart-renderer-container w-full flex flex-col items-center justify-center relative select-none group my-1 ${!isLightbox ? "cursor-pointer" : ""} ${className}`}
+      style={{ colorScheme: "light", forcedColorAdjust: "none" }}
+      className={`chart-renderer-container w-full flex flex-col items-center justify-center relative select-none group my-1 bg-white text-slate-900 rounded-xl ${!isLightbox ? "cursor-pointer" : ""} ${className}`}
     >
       {data.title && (
-        <div className="text-center font-bold text-slate-800 dark:text-slate-100 text-xs sm:text-sm mb-1 truncate max-w-full px-2">
+        <div className="text-center font-bold text-slate-800 text-xs sm:text-sm mb-1 truncate max-w-full px-2">
           {data.title}
         </div>
       )}
       <div className="relative inline-block max-w-[320px] sm:max-w-[350px] w-full">
         <svg
           viewBox={`0 0 ${w} ${h}`}
-          className="w-full max-w-[320px] sm:max-w-[350px] max-h-[35vh] h-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs zoomable-svg transition-transform hover:scale-[1.01]"
+          style={{ colorScheme: "light", forcedColorAdjust: "none", backgroundColor: "#ffffff" }}
+          className="w-full max-w-[320px] sm:max-w-[350px] max-h-[35vh] h-auto bg-white rounded-xl border border-slate-200 shadow-xs zoomable-svg transition-transform hover:scale-[1.01]"
         >
+        <rect x="0" y="0" width={w} height={h} fill="#FFFFFF" />
         <defs>
           <marker
             id={arrowXId}
@@ -132,7 +135,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
             refY="3"
             orient="auto"
           >
-            <polygon points="0 0, 8 3, 0 6" fill="#334155" className="dark:fill-slate-400" />
+            <polygon points="0 0, 8 3, 0 6" fill="#334155" />
           </marker>
           <marker
             id={arrowYId}
@@ -142,7 +145,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
             refY="3"
             orient="auto"
           >
-            <polygon points="0 0, 8 3, 0 6" fill="#334155" className="dark:fill-slate-400" />
+            <polygon points="0 0, 8 3, 0 6" fill="#334155" />
           </marker>
           <marker
             id={arrowLineId}
@@ -167,7 +170,6 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                 x2={mapX(x)}
                 y2={h - padding}
                 stroke="#e2e8f0"
-                className="dark:stroke-slate-800"
                 strokeWidth={x === 0 ? "1.5" : "1"}
               />
             ))}
@@ -179,7 +181,6 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                 x2={w - padding}
                 y2={mapY(y)}
                 stroke="#e2e8f0"
-                className="dark:stroke-slate-800"
                 strokeWidth={y === 0 ? "1.5" : "1"}
               />
             ))}
@@ -193,7 +194,6 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
           x2={w - padding + 12}
           y2={originY}
           stroke="#334155"
-          className="dark:stroke-slate-300"
           strokeWidth="2"
           markerEnd={`url(#${arrowXId})`}
         />
@@ -203,7 +203,6 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
           x2={originX}
           y2={padding - 12}
           stroke="#334155"
-          className="dark:stroke-slate-300"
           strokeWidth="2"
           markerEnd={`url(#${arrowYId})`}
         />
@@ -215,7 +214,6 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
           fontSize="13"
           fontWeight="700"
           fill="#334155"
-          className="dark:fill-slate-200"
           fontStyle="italic"
         >
           {config.xLabel || "X"}
@@ -226,7 +224,6 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
           fontSize="13"
           fontWeight="700"
           fill="#334155"
-          className="dark:fill-slate-200"
           fontStyle="italic"
         >
           {config.yLabel || "Y"}
@@ -245,7 +242,6 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                       x2={mapX(x)}
                       y2={originY + 3}
                       stroke="#475569"
-                      className="dark:stroke-slate-400"
                       strokeWidth="1.5"
                     />
                     <text
@@ -253,8 +249,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                       y={originY + 14}
                       fontSize="9.5"
                       textAnchor="middle"
-                      fill="#64748b"
-                      className="dark:fill-slate-400"
+                      fill="#475569"
                       fontWeight="600"
                     >
                       {x}
@@ -272,7 +267,6 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                       x2={originX + 3}
                       y2={mapY(y)}
                       stroke="#475569"
-                      className="dark:stroke-slate-400"
                       strokeWidth="1.5"
                     />
                     <text
@@ -280,8 +274,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                       y={mapY(y) + 3.5}
                       fontSize="9.5"
                       textAnchor="end"
-                      fill="#64748b"
-                      className="dark:fill-slate-400"
+                      fill="#475569"
                       fontWeight="600"
                     >
                       {y}
@@ -296,8 +289,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
               y={originY + 12}
               fontSize="9.5"
               textAnchor="end"
-              fill="#64748b"
-              className="dark:fill-slate-400"
+              fill="#475569"
               fontWeight="600"
             >
               0
@@ -532,8 +524,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                       width="72"
                       height="20"
                       rx="4"
-                      fill="rgba(255, 255, 255, 0.85)"
-                      className="dark:fill-slate-900/85"
+                      fill="rgba(255, 255, 255, 0.92)"
                       stroke={color}
                       strokeWidth="1"
                     />
@@ -619,8 +610,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                         cx={ptX}
                         cy={ptY}
                         r="4.5"
-                        fill="#fff"
-                        className="dark:fill-slate-900"
+                        fill="#ffffff"
                         stroke={ptColor}
                         strokeWidth="2"
                       />
@@ -635,8 +625,7 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
                         cy={ptY}
                         r="4.5"
                         fill={ptColor}
-                        stroke="#fff"
-                        className="dark:stroke-slate-900"
+                        stroke="#ffffff"
                         strokeWidth="1.5"
                       />
                     )}

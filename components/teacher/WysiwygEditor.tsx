@@ -19,7 +19,7 @@ import { useWysiwygEditor } from "./useWysiwygEditor";
 import { transliterate } from "../../utils/aksaraBali";
 import { generateGeometrySVG, parseGeometryLabels } from "./geometryUtils";
 import { cleanOrphanedSvgMarkup, repairGeometrySvgInHtml, sanitizeHtml } from "./examUtils";
-import { ensureSvgIntrinsicDimensions } from "../../utils/svgRepair";
+import { ensureSvgIntrinsicDimensions, sanitizeSvgElementInDom } from "../../utils/svgRepair";
 import { hydrateMathInContainer, renderMathInHtml } from "../../utils/mathRenderer";
 import {
   isEditorActive,
@@ -658,6 +658,7 @@ export const WysiwygEditor: React.FC<{
               return;
             }
             ensureSvgIntrinsicDimensions(svg as unknown as SVGSVGElement);
+            sanitizeSvgElementInDom(svg as unknown as SVGSVGElement);
             const wrapper = document.createElement("span");
             wrapper.className = "ai-svg-wrapper";
             wrapper.setAttribute("contenteditable", "false");
@@ -668,6 +669,8 @@ export const WysiwygEditor: React.FC<{
             wrapper.style.margin = "0.5rem auto";
             wrapper.style.textAlign = "center";
             wrapper.style.userSelect = "none";
+            wrapper.style.color = "#0f172a";
+            wrapper.style.colorScheme = "light";
             svg.parentNode?.insertBefore(wrapper, svg);
             wrapper.appendChild(svg);
           });

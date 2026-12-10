@@ -84,10 +84,11 @@ Jika butir soal membutuhkan representasi visual 2D (diagram sains, grafik fungsi
 2. **PENEMPATAN BLOK MANDIRI (WAJIB TERPISAH DARI BARIS KALIMAT):**
    - Simpan kode SVG di properti \`"svgContent"\` (sangat disarankan) ATAU pada baris baru tersendiri di dalam \`"questionText"\` menggantikan penanda \`[STIMULUS]\` dengan baris kosong pemisah.
    - **DILARANG KERAS** menyelipkan tag \`<svg>\` di tengah kalimat (*inline*) yang memecah paragraf!
-3. **GRID KANVAS, SAFE ZONE & KONTRAS TEMA (ANTI-TERPOTONG & ANTI-HILANG DI DARK MODE):**
+3. **GRID KANVAS, SAFE ZONE & KONTRAS TEMA (BEBAS DARI MODE TERANG/GELAP PERANGKAT):**
    - Gunakan \`viewBox="0 0 480 320"\` (atau \`viewBox="0 0 520 340"\` untuk poster/infografis kaya informasi) dan \`xmlns="http://www.w3.org/2000/svg"\`.
    - **SAFE MARGIN WAJIB >= 28px:** Seluruh titik sudut, panah, dan teks label HARUS berada di dalam area aman \`x: 28..452\` dan \`y: 28..292\` (untuk 480x320) agar tidak pernah terpotong di tepi!
-   - **KARTU LATAR TERANG WAJIB:** Awali isi \`<svg>\` dengan bingkai latar terang bersih (\`<rect x="0" y="0" width="480" height="320" rx="14" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>\` atau \`#F8FAFC\`) agar garis dan teks tetap terbaca kontras di Mode Gelap maupun saat dicetak ke PDF.
+   - **LATAR PUTIH SOLID WAJIB (#FFFFFF):** Selalu awali elemen gambar pertama di dalam \`<svg>\` (tepat setelah \`<defs>\`) dengan \`<rect x="0" y="0" width="480" height="320" fill="#FFFFFF"/>\` (sesuaikan dengan \`viewBox\`) agar kanvas SVG 100% buram putih dan bebas dari Mode Gelap maupun *Force Dark* perangkat siswa.
+   - **DILARANG WARNA BERGANTUNG TEMA:** JANGAN PERNAH memakai \`fill="currentColor"\`, \`stroke="currentColor"\`, \`fill="inherit"\`, atau membiarkan \`<text>\`/\`<tspan>\` tanpa atribut \`fill\` eksplisit! Setiap \`<text>\`, \`<tspan>\`, dan garis WAJIB memakai kode warna hex eksplisit berkontras tinggi.
 4. **PUSTAKA ESTETIKA \`<defs>\` RINGAN & HEMAT MEMORI:**
    - Sertakan blok \`<defs>\` berisi:
      - Gradien lembut (\`<linearGradient>\` / \`<radialGradient>\`) untuk mengisi bidang bangun, tabung, cairan, atau kartu header poster.
@@ -95,7 +96,7 @@ Jika butir soal membutuhkan representasi visual 2D (diagram sains, grafik fungsi
      - Penanda panah tajam (\`<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#1E293B"/></marker>\`).
      - Pola grid halus (\`<pattern>\`) bila menggambar bidang koordinat Kartesius atau kertas grafik sains.
 5. **TIPOGRAFI TERHIERARKI & ANTI-TUMPANG-TINDIH LABEL:**
-   - Gunakan \`font-family="system-ui, -apple-system, sans-serif"\`: Judul diagram \`15px–18px\` bold \`#0F172A\`, label ukuran/konsep \`12px–13px\` bold \`#1E293B\`, keterangan sekunder \`11px\` \`#475569\`.
+   - Gunakan \`font-family="system-ui, -apple-system, sans-serif"\`: Judul diagram \`15px–18px\` bold \`fill="#0F172A"\` (atau \`fill="#FFFFFF"\` HANYA jika berada di atas spanduk/kotak berlatar warna gelap/pekat), label ukuran/tabel/isi kartu \`12px–13px\` bold \`fill="#0F172A"\` / \`fill="#1E293B"\`, keterangan sekunder \`11px\` \`fill="#334155"\`. DILARANG memakai warna teks pucat (seperti biru muda, abu-abu muda, atau putih) di atas kartu berlatar putih/biru muda!
    - Wajib pasang \`text-anchor="middle"|"start"|"end"\` dan \`dominant-baseline="central"\`.
    - Beri **halo putih** pada teks yang berada di dekat garis atau arsir: \`paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round"\`.
    - Jaga jarak antar teks label minimal \`18px\`. Gunakan garis penunjuk (*leader line*) jika ruang sempit.

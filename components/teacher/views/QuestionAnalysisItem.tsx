@@ -306,7 +306,7 @@ export const QuestionAnalysisItem: React.FC<{
               html={sanitizeHtml(q.questionText || "-")}
               scene3d={q.scene3d}
               compact3d={true}
-              className="text-sm text-slate-800 dark:text-slate-200 font-medium option-content leading-relaxed [&_img]:max-w-full [&_img]:max-h-72 [&_img]:object-contain [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 dark:[&_img]:border-slate-700 [&_img]:bg-white dark:[&_img]:bg-slate-900 [&_img]:p-1 [&_img]:mx-auto [&_img]:my-2 [&_svg]:max-w-full [&_svg]:max-h-72 [&_svg]:mx-auto [&_svg]:my-2 [&_table]:max-w-full [&_table]:overflow-x-auto"
+              className="text-sm text-slate-800 dark:text-slate-200 font-medium option-content leading-relaxed [&_img]:max-w-full [&_img]:max-h-72 [&_img]:object-contain [&_img]:rounded-xl [&_img]:border [&_img]:border-slate-200 dark:[&_img]:border-slate-600 [&_img]:bg-white [&_img]:p-1 [&_img]:mx-auto [&_img]:my-2 [&_svg]:max-w-full [&_svg]:max-h-72 [&_svg]:mx-auto [&_svg]:my-2 [&_table]:max-w-full [&_table]:overflow-x-auto"
             />
 
             {/* Dedicated Stimulus Image (q.imageUrl) */}
@@ -315,13 +315,14 @@ export const QuestionAnalysisItem: React.FC<{
               if (!safeImageUrl) return null;
               return (
                 <div
-                  className="my-3 flex flex-col items-center justify-center p-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700"
+                  style={{ colorScheme: "light", forcedColorAdjust: "none" }}
+                  className="my-3 flex flex-col items-center justify-center p-3 rounded-xl bg-white text-slate-900 border border-slate-200 dark:border-slate-600"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <img
                     src={safeImageUrl}
                     alt={`Stimulus Soal ${index + 1}`}
-                    className="max-w-full max-h-64 sm:max-h-72 object-contain rounded-lg shadow-xs hover:opacity-95 transition-opacity cursor-pointer border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    className="max-w-full max-h-64 sm:max-h-72 object-contain rounded-lg shadow-xs hover:opacity-95 transition-opacity cursor-pointer border border-slate-200 bg-white"
                     loading="lazy"
                     referrerPolicy="no-referrer"
                     onClick={() =>

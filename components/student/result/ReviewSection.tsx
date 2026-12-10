@@ -26,7 +26,7 @@ const renderQuestionTextWithChart = (
     );
   }
   const questionProseClass =
-    "text-sm font-medium text-slate-800 dark:text-slate-200 mb-4 leading-relaxed prose prose-sm max-w-full min-w-0 break-words dark:prose-invert [&_img]:max-w-full [&_img]:h-auto [&_svg]:max-w-full [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-1 [&_table]:text-xs";
+    "text-sm font-medium text-slate-800 dark:text-slate-200 mb-4 leading-relaxed prose prose-sm max-w-full min-w-0 break-words dark:prose-invert [&_img]:max-w-full [&_img]:h-auto [&_img]:bg-white [&_img]:p-1 [&_img]:rounded-lg [&_img]:border [&_img]:border-slate-200 [&_svg]:max-w-full [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-1 [&_table]:text-xs";
 
   if (!chartData) {
     return (
@@ -374,7 +374,7 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                         >
                           <SafeHtmlStimulus
                             html={enrichAccessibleMathHtml(sanitizeHtml(q.hint))}
-                            className="prose prose-sm dark:prose-invert max-w-full min-w-0 break-words text-slate-700 dark:text-slate-200 [&_p]:my-1 [&_img]:max-w-full [&_img]:h-auto [&_svg]:max-w-full [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_table]:text-xs"
+                            className="prose prose-sm dark:prose-invert max-w-full min-w-0 break-words text-slate-700 dark:text-slate-200 [&_p]:my-1 [&_img]:max-w-full [&_img]:h-auto [&_img]:bg-white [&_img]:p-1 [&_img]:rounded-lg [&_img]:border [&_img]:border-slate-200 [&_svg]:max-w-full [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_table]:text-xs"
                           />
                         </div>
                       )}
@@ -414,7 +414,7 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                         >
                           <SafeHtmlStimulus
                             html={enrichAccessibleMathHtml(sanitizeHtml(solutionContent))}
-                            className="prose prose-sm dark:prose-invert max-w-full min-w-0 break-words text-slate-700 dark:text-slate-200 [&_p]:my-1 [&_img]:max-w-full [&_img]:h-auto [&_svg]:max-w-full [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_table]:text-xs"
+                            className="prose prose-sm dark:prose-invert max-w-full min-w-0 break-words text-slate-700 dark:text-slate-200 [&_p]:my-1 [&_img]:max-w-full [&_img]:h-auto [&_img]:bg-white [&_img]:p-1 [&_img]:rounded-lg [&_img]:border [&_img]:border-slate-200 [&_svg]:max-w-full [&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_table]:text-xs"
                           />
                         </div>
                       )}

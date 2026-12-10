@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { X, ZoomIn, ZoomOut, RotateCcw, Maximize2 } from "lucide-react";
 import { LightboxData, openVisualLightbox } from "../utils/lightboxUtils";
+import { sanitizeSvgElementInDom } from "../utils/svgRepair";
 import { ChartRenderer } from "./ChartRenderer";
 
 function processSvgStringsInHtml(html: string): string {
@@ -10,6 +11,7 @@ function processSvgStringsInHtml(html: string): string {
     const doc = parser.parseFromString(html, "text/html");
     const svgs = doc.querySelectorAll("svg");
     svgs.forEach((svg) => {
+      sanitizeSvgElementInDom(svg as unknown as SVGSVGElement);
       if (!svg.getAttribute("viewBox")) {
         const bbox = svg.getBoundingClientRect();
         const w = bbox.width || parseFloat(svg.getAttribute("width") || "500") || 500;
@@ -27,8 +29,10 @@ function processSvgStringsInHtml(html: string): string {
   }
 }
 
-export const VisualLightboxModal: React.FC = () => {
-  const [data, setData] = useState<LightboxData | null>(null);
+export const VisualLightboxModal: React.FC<{ initialData?: LightboxData | null }> = ({
+  initialData = null,
+}) => {
+  const [data, setData] = useState<LightboxData | null>(initialData);
   const [scale, setScale] = useState<number>(1);
   const [position, setPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState<boolean>(false);
@@ -353,28 +357,30 @@ export const VisualLightboxModal: React.FC = () => {
           style={{
             transform: `translate(${position.x}px, ${position.y}px) scale(${scale})`,
             cursor: scale > 1 ? (isDragging ? "grabbing" : "grab") : "default",
+            colorScheme: "light",
+            forcedColorAdjust: "none",
           }}
-          className="transition-transform duration-75 ease-out max-w-[92vw] max-h-[82vh] flex items-center justify-center p-3 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl"
+          className="transition-transform duration-75 ease-out max-w-[92vw] max-h-[82vh] flex items-center justify-center p-3 sm:p-5 rounded-2xl bg-white text-slate-900 border border-slate-200 shadow-2xl"
         >
           {data.chartData ? (
-            <div className="lightbox-chart-container w-[88vw] max-w-[780px] h-[360px] sm:h-[480px] max-h-[75vh] p-3 sm:p-5 bg-white dark:bg-slate-900 rounded-xl flex flex-col justify-center items-center overflow-hidden">
+            <div className="lightbox-chart-container w-[88vw] max-w-[780px] h-[360px] sm:h-[480px] max-h-[75vh] p-3 sm:p-5 bg-white text-slate-900 rounded-xl flex flex-col justify-center items-center overflow-hidden">
               <ChartRenderer data={data.chartData} isLightbox={true} />
             </div>
           ) : data.src ? (
             <img
               src={data.src}
               alt={data.alt || "Visual Soal"}
-              className="max-w-[88vw] max-h-[78vh] w-auto h-auto object-contain rounded-xl select-none"
+              className="max-w-[88vw] max-h-[78vh] w-auto h-auto object-contain bg-white rounded-xl select-none"
               draggable={false}
             />
           ) : data.htmlContent ? (
             <div
-              className="lightbox-html-container max-w-[88vw] max-h-[78vh] w-full overflow-y-auto flex flex-col items-center justify-center p-3 sm:p-5 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-xl select-none [&_svg]:max-w-full [&_svg]:max-h-[62vh] [&_svg]:w-auto [&_svg]:h-auto [&_svg]:min-w-[280px] [&_svg]:min-h-[200px] [&_svg]:mx-auto"
+              className="lightbox-html-container max-w-[88vw] max-h-[78vh] w-full overflow-y-auto flex flex-col items-center justify-center p-3 sm:p-5 bg-white text-slate-900 rounded-xl select-none [&_svg]:max-w-full [&_svg]:max-h-[62vh] [&_svg]:w-auto [&_svg]:h-auto [&_svg]:min-w-[280px] [&_svg]:min-h-[200px] [&_svg]:mx-auto"
               dangerouslySetInnerHTML={{ __html: processSvgStringsInHtml(data.htmlContent) }}
             />
           ) : data.svgHtml ? (
             <div
-              className="lightbox-svg-container max-w-[88vw] max-h-[78vh] flex items-center justify-center select-none p-3 sm:p-5 bg-white dark:bg-slate-900 rounded-xl [&_svg]:max-w-full [&_svg]:max-h-[72vh] [&_svg]:min-w-[280px] [&_svg]:min-h-[200px] [&_svg]:w-auto [&_svg]:h-auto [&_svg]:mx-auto"
+              className="lightbox-svg-container max-w-[88vw] max-h-[78vh] flex items-center justify-center select-none p-3 sm:p-5 bg-white text-slate-900 rounded-xl [&_svg]:max-w-full [&_svg]:max-h-[72vh] [&_svg]:min-w-[280px] [&_svg]:min-h-[200px] [&_svg]:w-auto [&_svg]:h-auto [&_svg]:mx-auto"
               dangerouslySetInnerHTML={{ __html: processSvgStringsInHtml(data.svgHtml) }}
             />
           ) : null}

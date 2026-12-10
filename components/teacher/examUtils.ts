@@ -2501,6 +2501,7 @@ const DOMPURIFY_CONFIG = {
     "data-shape",
     "data-labels",
     "data-lang",
+    "data-uc-canvas-bg",
     "target",
     "rel",
     "role",

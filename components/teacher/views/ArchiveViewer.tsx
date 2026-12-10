@@ -121,12 +121,14 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
     const isDark = document.documentElement.classList.contains("dark");
     if (isDark) {
       document.documentElement.classList.remove("dark");
+      document.documentElement.style.colorScheme = "light";
     }
     // Beri waktu 250ms agar DOM ArchivePrintLayout termuat & siap dicetak
     setTimeout(() => {
       window.print();
       if (isDark) {
         document.documentElement.classList.add("dark");
+        document.documentElement.style.colorScheme = "dark";
       }
       setIsPrintingActive(false);
     }, 250);

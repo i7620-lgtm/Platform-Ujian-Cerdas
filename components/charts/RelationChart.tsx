@@ -29,11 +29,16 @@ export const RelationChart: React.FC<{ data: ChartData }> = ({ data }) => {
   };
 
   return (
-    <div className="w-full h-auto flex items-center justify-center relative">
+    <div
+      style={{ colorScheme: "light", forcedColorAdjust: "none" }}
+      className="w-full h-auto flex items-center justify-center relative bg-white text-slate-900 rounded-xl"
+    >
       <svg
         viewBox={`0 0 ${svgW} ${svgH}`}
-        className="w-full max-w-[340px] max-h-[35vh] h-auto cursor-zoom-in zoomable-svg"
+        style={{ colorScheme: "light", forcedColorAdjust: "none", backgroundColor: "#ffffff" }}
+        className="w-full max-w-[340px] max-h-[35vh] h-auto cursor-zoom-in zoomable-svg bg-white rounded-xl"
       >
+        <rect x="0" y="0" width={svgW} height={svgH} fill="#FFFFFF" />
         <defs>
           <marker
             id={markerId}
