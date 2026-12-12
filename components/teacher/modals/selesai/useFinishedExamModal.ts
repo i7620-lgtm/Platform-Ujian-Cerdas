@@ -4,9 +4,8 @@ import { storageService } from "../../../../services/storage";
 import {
   calculateAggregateStats,
   analyzeQuestionTypePerformance,
-  parseList,
   calculateExamScore,
-  isAnswerMatch,
+  evaluateQuestionAnswerStatus,
   normalize,
 } from "../../examUtils";
 import { showAlertModal, showConfirmModal, showToast } from "../../../../stores/feedbackStore";
@@ -302,52 +301,8 @@ export const useFinishedExamModal = ({
   };
 
   const checkAnswerStatus = useCallback(
-    (q: Question, studentAnswers: Record<string, string>) => {
-      const manualGradeKey = `_grade_${q.id}`;
-      if (studentAnswers[manualGradeKey]) {
-        return studentAnswers[manualGradeKey]; // 'CORRECT' or 'WRONG'
-      }
-
-      const ans = studentAnswers[q.id];
-      if (ans === undefined || ans === null || String(ans).trim() === "") return "EMPTY";
-
-      if (
-        q.questionType === "MULTIPLE_CHOICE" ||
-        q.questionType === "FILL_IN_THE_BLANK"
-      ) {
-        return isAnswerMatch(q.correctAnswer, ans, q.questionType, q.options) ? "CORRECT" : "WRONG";
-      } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-        const studentList = parseList(String(ans), q.options);
-        const correctList = parseList(String(q.correctAnswer || ""), q.options);
-        const sSet = new Set(studentList.map((a) => normalize(a, q.questionType)));
-        const cSet = new Set(correctList.map((a) => normalize(a, q.questionType)));
-        if (sSet.size === cSet.size && [...sSet].every((x) => cSet.has(x)))
-          return "CORRECT";
-        return "WRONG";
-      } else if (q.questionType === "TRUE_FALSE") {
-        try {
-          const ansObj = JSON.parse(ans);
-          const allCorrect = q.trueFalseRows?.every(
-            (row, idx) => ansObj[idx] === row.answer,
-          );
-          return allCorrect ? "CORRECT" : "WRONG";
-        } catch {
-          return "WRONG";
-        }
-      } else if (q.questionType === "MATCHING") {
-        try {
-          const ansObj = JSON.parse(ans);
-          const allCorrect = q.matchingPairs?.every(
-            (pair, idx) => isAnswerMatch(pair.right, ansObj[idx], q.questionType),
-          );
-          return allCorrect ? "CORRECT" : "WRONG";
-        } catch {
-          return "WRONG";
-        }
-      }
-
-      return "WRONG";
-    },
+    (q: Question, studentAnswers: Record<string, string>) =>
+      evaluateQuestionAnswerStatus(q, studentAnswers),
     [],
   );
 

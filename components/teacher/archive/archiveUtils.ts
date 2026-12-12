@@ -1,5 +1,5 @@
 import type { Exam, Result, Question } from "../../../types";
-import { isAnswerMatch, parseList, compressImage, calculateExamScore } from "../examUtils";
+import { compressImage, calculateExamScore, evaluateQuestionAnswerStatus } from "../examUtils";
 import { storageService } from "../../../services/storage";
 import { getSafeAudioUrl, getSafeImageUrl, getSafeVideoUrl } from "../../../utils/mediaWhitelist";
 
@@ -23,62 +23,7 @@ export type ArchiveMetadata = {
 export const checkAnswerStatus = (
   q: Question,
   studentAnswers: Record<string, string>,
-): string => {
-  // 1. Check for manual grade override first
-  const manualGradeKey = `_grade_${q.id}`;
-  if (studentAnswers[manualGradeKey]) {
-    return studentAnswers[manualGradeKey]; // 'CORRECT' or 'WRONG'
-  }
-
-  const ans = studentAnswers[q.id];
-  if (!ans) return "EMPTY";
-
-  if (
-    q.questionType === "MULTIPLE_CHOICE" ||
-    q.questionType === "FILL_IN_THE_BLANK"
-  ) {
-    return isAnswerMatch(
-      String(ans),
-      String(q.correctAnswer || ""),
-      q.questionType,
-    )
-      ? "CORRECT"
-      : "WRONG";
-  } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-    const sList = parseList(String(ans));
-    const cList = parseList(String(q.correctAnswer || ""));
-    if (
-      sList.length === cList.length &&
-      sList.every((s) => cList.some((c) => isAnswerMatch(s, c, q.questionType)))
-    )
-      return "CORRECT";
-    return "WRONG";
-  } else if (q.questionType === "TRUE_FALSE") {
-    try {
-      const ansObj = JSON.parse(ans);
-      const allCorrect = q.trueFalseRows?.every((row, idx) => {
-        if (ansObj[idx] === undefined) return false;
-        return ansObj[idx] === row.answer;
-      });
-      return allCorrect ? "CORRECT" : "WRONG";
-    } catch {
-      return "WRONG";
-    }
-  } else if (q.questionType === "MATCHING") {
-    try {
-      const ansObj = JSON.parse(ans);
-      const allCorrect = q.matchingPairs?.every((pair, idx) => {
-        if (ansObj[idx] === undefined) return false;
-        return isAnswerMatch(ansObj[idx], pair.right, q.questionType);
-      });
-      return allCorrect ? "CORRECT" : "WRONG";
-    } catch {
-      return "WRONG";
-    }
-  }
-
-  return "WRONG";
-};
+): string => evaluateQuestionAnswerStatus(q, studentAnswers);
 
 export const getCalculatedStats = (r: Result, exam: Exam) => {
   const grading = calculateExamScore(exam, r.answers || {});
@@ -207,6 +152,7 @@ export const normalizeQuestion = (q: any): any => {
     right: pair.right || "",
     leftChart: pair.leftChart || pair.left_chart,
     rightChart: pair.rightChart || pair.right_chart,
+    weight: pair.weight,
   }));
 
   let trueFalseRows = q.trueFalseRows || q.true_false_rows || [];
@@ -241,6 +187,8 @@ export const normalizeQuestion = (q: any): any => {
       text: row.text || "",
       answer: isTrue,
       chartData: row.chartData || row.chart_data,
+      trueWeight: row.trueWeight ?? row.true_weight,
+      falseWeight: row.falseWeight ?? row.false_weight,
     };
   });
 
@@ -270,6 +218,8 @@ export const normalizeQuestion = (q: any): any => {
     category,
     level,
     scoreWeight,
+    useCustomWeights: q.useCustomWeights ?? q.use_custom_weights,
+    optionWeights: q.optionWeights || q.option_weights,
     kisiKisi,
     explanation,
     matchingPairs,

@@ -93,57 +93,9 @@ export const analyzeQuestionTypePerformance = (
 
   const checkAnswer = (
     q: Question,
-    ans: string,
+    _ans: string,
     allAnswers: Record<string, string>,
-  ) => {
-    // Check if teacher has manually graded this question
-    const manualGradeKey = `_grade_${q.id}`;
-    if (allAnswers[manualGradeKey]) {
-      return allAnswers[manualGradeKey] === "CORRECT";
-    }
-
-    if (!ans) return false;
-    const normAns = normalize(String(ans), q.questionType);
-    const normKey = normalize(String(q.correctAnswer || ""), q.questionType);
-
-    if (
-      q.questionType === "MULTIPLE_CHOICE" ||
-      q.questionType === "FILL_IN_THE_BLANK"
-    ) {
-      return isAnswerMatch(q.correctAnswer, ans, q.questionType, q.options);
-    } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-      const sSet = new Set(
-        parseList(String(ans)).map((a) => normalize(a, q.questionType)),
-      );
-      const cSet = new Set(
-        parseList(String(q.correctAnswer || "")).map((a) =>
-          normalize(a, q.questionType),
-        ),
-      );
-      return sSet.size === cSet.size && [...sSet].every((x) => cSet.has(x));
-    } else if (q.questionType === "TRUE_FALSE") {
-      try {
-        const ansObj = JSON.parse(ans);
-        return (
-          q.trueFalseRows?.every((row, idx) => ansObj[idx] === row.answer) ??
-          false
-        );
-      } catch {
-        return false;
-      }
-    } else if (q.questionType === "MATCHING") {
-      try {
-        const ansObj = JSON.parse(ans);
-        return (
-          q.matchingPairs?.every((pair, idx) => ansObj[idx] === pair.right) ??
-          false
-        );
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  };
+  ) => evaluateQuestionAnswerStatus(q, allAnswers) === "CORRECT";
 
   // Calculate stats
   resultArray.forEach((result) => {
@@ -450,30 +402,47 @@ export const isAnswerMatch = (
     return true;
   }
 
-  // Handle letter index matching using optionsContext (A/B/C/D/E or 0-4 <-> actual option content)
+  // Handle letter index matching using optionsContext (A/B/C/D/E, A./B., or 0-4 <-> actual option content)
   if (optionsContext && optionsContext.length > 0) {
-    const trimmedAns = String(ans).replace(/<[^>]*>/g, "").trim();
-    const trimmedOpt = String(opt).replace(/<[^>]*>/g, "").trim();
+    const cleanPlain = (val: string) =>
+      String(val || "")
+        .replace(/<[^>]*>/g, "")
+        .replace(/&nbsp;|\u00A0/gi, " ")
+        .trim();
 
-    // If ans is single letter A-E or index 0-4
-    let ansIdx = -1;
-    if (/^[A-E]$/i.test(trimmedAns)) {
-      ansIdx = trimmedAns.toUpperCase().charCodeAt(0) - 65;
-    } else if (/^[0-4]$/.test(trimmedAns)) {
-      ansIdx = parseInt(trimmedAns, 10);
+    const trimmedAns = cleanPlain(ans);
+    const trimmedOpt = cleanPlain(opt);
+
+    const resolveOptionIndex = (token: string): number => {
+      if (!token) return -1;
+      // Avoid treating a numeric option value (e.g. "2") as index 2 when it directly matches an option
+      const directIdx = optionsContext.findIndex(
+        (o) => cleanPlain(o).toLowerCase() === token.toLowerCase(),
+      );
+      if (directIdx !== -1 && /^[0-4]$/.test(token)) {
+        return directIdx;
+      }
+      if (/^[A-E][.)]?$/i.test(token)) {
+        const idx = token.charAt(0).toUpperCase().charCodeAt(0) - 65;
+        return idx >= 0 && idx < optionsContext.length ? idx : -1;
+      }
+      if (/^[0-4]$/.test(token)) {
+        const idx = parseInt(token, 10);
+        return idx >= 0 && idx < optionsContext.length ? idx : -1;
+      }
+      return -1;
+    };
+
+    const ansIdx = resolveOptionIndex(trimmedAns);
+    const optIdx = resolveOptionIndex(trimmedOpt);
+
+    if (ansIdx !== -1 && optIdx !== -1) {
+      return ansIdx === optIdx;
     }
 
     if (ansIdx >= 0 && ansIdx < optionsContext.length) {
       const canonicalOpt = optionsContext[ansIdx];
       if (isAnswerMatch(canonicalOpt, opt, type)) return true;
-    }
-
-    // If opt is single letter A-E or index 0-4
-    let optIdx = -1;
-    if (/^[A-E]$/i.test(trimmedOpt)) {
-      optIdx = trimmedOpt.toUpperCase().charCodeAt(0) - 65;
-    } else if (/^[0-4]$/.test(trimmedOpt)) {
-      optIdx = parseInt(trimmedOpt, 10);
     }
 
     if (optIdx >= 0 && optIdx < optionsContext.length) {
@@ -498,29 +467,114 @@ export const isAnswerMatch = (
 
 export const parseList = (
   str: string | undefined | null,
-  optionsContext?: string[]
+  optionsContext?: string[],
 ): string[] => {
   if (!str) return [];
+
+  const resolveItemWithOptionsContext = (
+    item: string,
+    opts?: string[],
+  ): string => {
+    const trimmed = String(item || "").trim();
+    if (!trimmed || !opts || opts.length === 0) return trimmed;
+
+    const cleanToken = trimmed
+      .replace(/<[^>]*>/g, "")
+      .replace(/&nbsp;|\u00A0/gi, " ")
+      .trim();
+
+    // If item already directly matches an option text, keep it as-is
+    const directMatched = opts.some(
+      (o) =>
+        o === trimmed ||
+        o.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().toLowerCase() ===
+          cleanToken.replace(/\s+/g, " ").toLowerCase(),
+    );
+    if (directMatched) return trimmed;
+
+    if (/^[A-E][.)]?$/i.test(cleanToken)) {
+      const idx = cleanToken.charAt(0).toUpperCase().charCodeAt(0) - 65;
+      if (idx >= 0 && idx < opts.length) return opts[idx];
+    } else if (/^[0-4]$/.test(cleanToken)) {
+      const idx = parseInt(cleanToken, 10);
+      if (idx >= 0 && idx < opts.length) return opts[idx];
+    }
+
+    return trimmed;
+  };
+
+  const resolveArrayWithOptionsContext = (
+    items: string[],
+    opts?: string[],
+  ): string[] =>
+    items
+      .map((item) => resolveItemWithOptionsContext(item, opts))
+      .filter((s) => s !== "");
 
   // Helper to extract options from optionsContext if available
   const matchFromOptionsContext = (rawText: string, opts: string[]): string[] => {
     if (!opts || opts.length === 0) return [];
+
+    const trimmedRaw = rawText.trim();
+    const rawNoHtml = trimmedRaw
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;|\u00A0/gi, " ")
+      .trim();
+
+    // Exact match to a single option text takes priority
+    const directSingle = opts.find(
+      (opt) =>
+        opt === trimmedRaw ||
+        opt.replace(/<[^>]+>/g, "").replace(/&nbsp;|\u00A0/gi, " ").trim() ===
+          rawNoHtml,
+    );
+    if (directSingle) return [directSingle];
+
+    // Pure delimited or uppercase space-separated letter/index list (e.g. "A,C", "A, C", "A C", "0, 2", "A. ||| C.")
+    if (
+      /^(?:[A-Ea-e][.)]?|[0-4])(?:\s*(?:[,;|/]|\|\|\|)\s*(?:[A-Ea-e][.)]?|[0-4]))*$/.test(
+        rawNoHtml,
+      ) ||
+      /^[A-E][.)]?(?:\s+[A-E][.)]?)+$/.test(rawNoHtml)
+    ) {
+      const tokens = rawNoHtml
+        .split(/\s*(?:[,;|/]|\|\|\||\s)\s*/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const resolved = tokens
+        .map((t) => resolveItemWithOptionsContext(t, opts))
+        .filter((item, idx, arr) => item !== "" && arr.indexOf(item) === idx);
+      if (resolved.length > 0) return resolved;
+    }
+
     const matched: string[] = [];
+    const rawPlain = rawText
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .replace(/\s+/g, " ");
+
     opts.forEach((opt, idx) => {
       const letter = String.fromCharCode(65 + idx);
-      if (new RegExp(`(?:^|[^a-zA-Z0-9])${letter}(?:[^a-zA-Z0-9]|$)`, "i").test(rawText)) {
-        if (rawText.trim().length < 50 && (rawText.includes(letter) || rawText.toUpperCase().includes(letter))) {
-          matched.push(opt);
-          return;
-        }
+      // Only match uppercase standalone option letter in short text (avoids English "a" false-match)
+      if (
+        trimmedRaw.length < 50 &&
+        new RegExp(`(?:^|[^a-zA-Z0-9])${letter}(?:[^a-zA-Z0-9]|$)`).test(
+          rawNoHtml,
+        )
+      ) {
+        matched.push(opt);
+        return;
       }
       if (rawText.includes(opt)) {
         matched.push(opt);
         return;
       }
-      const optPlain = opt.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+      const optPlain = opt
+        .replace(/<[^>]+>/g, "")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
       if (optPlain.length >= 3) {
-        const rawPlain = rawText.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
         const chunk = optPlain.slice(0, Math.min(optPlain.length, 30));
         if (rawPlain.includes(chunk)) {
           matched.push(opt);
@@ -587,7 +641,6 @@ export const parseList = (
   try {
     const parsed = deepParse(str);
     if (Array.isArray(parsed)) {
-      // Flatten the array in case it contains stringified arrays
       const flattened: string[] = [];
       const processItem = (item: unknown) => {
         if (typeof item === "string") {
@@ -615,7 +668,7 @@ export const parseList = (
         }
       };
       parsed.forEach(processItem);
-      return flattened;
+      return resolveArrayWithOptionsContext(flattened, optionsContext);
     }
 
     if (typeof parsed === "string") {
@@ -624,98 +677,109 @@ export const parseList = (
         if (contextual.length > 0) return contextual;
       }
 
-      // Try splitting by ||| first as it's the most robust delimiter
       if (parsed.includes("|||")) {
-        return parsed
-          .split("|||")
-          .map((s) => s.trim())
-          .filter(Boolean);
+        return resolveArrayWithOptionsContext(
+          parsed
+            .split("|||")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          optionsContext,
+        );
       }
 
-      // If it looks like a single HTML snippet without separated items
-      if (parsed.startsWith("<") && parsed.endsWith(">") && !parsed.includes('","')) {
+      if (
+        parsed.startsWith("<") &&
+        parsed.endsWith(">") &&
+        !parsed.includes('","')
+      ) {
         return [parsed.trim()];
       }
 
-      // Try splitting by `","` if it looks like array items
       if (parsed.includes('","') || parsed.includes('", "')) {
-        return parsed
-          .split(/",\s*"/)
-          .map((s) => s.replace(/^"|"$/g, "").trim())
-          .filter(Boolean);
+        return resolveArrayWithOptionsContext(
+          parsed
+            .split(/",\s*"/)
+            .map((s) => s.replace(/^"|"$/g, "").trim())
+            .filter(Boolean),
+          optionsContext,
+        );
       }
 
-      // If it looks like HTML, don't split by comma as it might break equations or tags
       if (parsed.includes("<") && parsed.includes(">")) {
         return [parsed.trim()];
       }
 
-      return parsed
-        .split(",")
-        .map((s) => {
-          let trimmed = s.trim();
-          if (trimmed.startsWith('"') && trimmed.endsWith('"'))
-            trimmed = trimmed.slice(1, -1);
-          return trimmed.replace(/\\"/g, '"');
-        })
-        .filter(Boolean);
+      return resolveArrayWithOptionsContext(
+        parsed
+          .split(",")
+          .map((s) => {
+            let trimmed = s.trim();
+            if (trimmed.startsWith('"') && trimmed.endsWith('"'))
+              trimmed = trimmed.slice(1, -1);
+            return trimmed.replace(/\\"/g, '"');
+          })
+          .filter(Boolean),
+        optionsContext,
+      );
     }
-    return [String(parsed)];
+    return [resolveItemWithOptionsContext(String(parsed), optionsContext)];
   } catch {
     /* ignore */
   }
 
-  // Fallback with optionsContext
   if (optionsContext && optionsContext.length > 0) {
     const contextual = matchFromOptionsContext(str, optionsContext);
     if (contextual.length > 0) return contextual;
   }
 
-  // Fallback: handle legacy comma-separated or ||| separated
   if (str.includes("|||")) {
-    return str
-      .split("|||")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    return resolveArrayWithOptionsContext(
+      str
+        .split("|||")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      optionsContext,
+    );
   }
 
-  // If it looks like a single HTML tag
   if (str.startsWith("<") && str.endsWith(">") && !str.includes('","')) {
     return [str.trim()];
   }
 
-  // Try splitting by `","`
   if (str.includes('","') || str.includes('", "')) {
-    return str
-      .replace(/^\[|\]$/g, "")
-      .split(/",\s*"/)
-      .map((s) => s.replace(/^"|"$/g, "").trim())
-      .filter(Boolean);
+    return resolveArrayWithOptionsContext(
+      str
+        .replace(/^\[|\]$/g, "")
+        .split(/",\s*"/)
+        .map((s) => s.replace(/^"|"$/g, "").trim())
+        .filter(Boolean),
+      optionsContext,
+    );
   }
 
-  // If it looks like HTML, don't split by comma as it might break equations
   if (str.includes("<") && str.includes(">")) {
     return [str.trim()];
   }
 
-  // If it looks like a broken JSON array (starts with [ and ends with ]), strip them before splitting
   let cleanStr = str.trim();
   if (cleanStr.startsWith("[") && cleanStr.endsWith("]")) {
     cleanStr = cleanStr.slice(1, -1);
   }
 
-  // Split by comma, but try to respect quotes if possible
-  return cleanStr
-    .split(",")
-    .map((s) => {
-      let trimmed = s.trim();
-      if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-        trimmed = trimmed.slice(1, -1);
-      }
-      trimmed = trimmed.replace(/\\"/g, '"');
-      return trimmed;
-    })
-    .filter((s) => s !== "");
+  return resolveArrayWithOptionsContext(
+    cleanStr
+      .split(",")
+      .map((s) => {
+        let trimmed = s.trim();
+        if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+          trimmed = trimmed.slice(1, -1);
+        }
+        trimmed = trimmed.replace(/\\"/g, '"');
+        return trimmed;
+      })
+      .filter((s) => s !== ""),
+    optionsContext,
+  );
 };
 
 // --- HELPER: Normalize Answer String ---
@@ -738,7 +802,6 @@ export const normalize = (str: string, qType: string) => {
       .toLowerCase()
       .replace(/\s+/g, " ");
   } else if (!s.includes("math-visual") && !s.includes("<img")) {
-    // Fast-path without DOM allocation when there are no math-visual wrappers or img elements
     let html = s
       .replace(/&nbsp;|\u00A0/g, " ")
       .replace(/>\s+</g, "><")
@@ -758,7 +821,6 @@ export const normalize = (str: string, qType: string) => {
       const div = document.createElement("div");
       div.innerHTML = s;
 
-      // Remove math-visual wrappers to compare actual content
       div.querySelectorAll(".math-visual").forEach((el) => {
         const latex = el.getAttribute("data-latex");
         if (latex) {
@@ -771,7 +833,6 @@ export const normalize = (str: string, qType: string) => {
         }
       });
 
-      // Standardize images: remove unnecessary attributes that might differ
       div.querySelectorAll("img").forEach((img) => {
         const src = img.getAttribute("src");
         const alt = img.getAttribute("alt");
@@ -812,55 +873,304 @@ export const normalize = (str: string, qType: string) => {
   return result;
 };
 
+export type QuestionAnswerStatus = "CORRECT" | "WRONG" | "EMPTY";
+
+const toCanonicalComplexToken = (
+  item: string,
+  optionsContext?: string[],
+): string => {
+  if (optionsContext && optionsContext.length > 0) {
+    const idx = optionsContext.findIndex((opt) =>
+      isAnswerMatch(item, opt, "COMPLEX_MULTIPLE_CHOICE", optionsContext),
+    );
+    if (idx !== -1) {
+      return `__OPT_IDX_${idx}__`;
+    }
+  }
+  return normalize(item, "COMPLEX_MULTIPLE_CHOICE");
+};
+
+export const isComplexMultipleChoiceMatch = (
+  studentAnswer: string | undefined | null,
+  correctAnswer: string | undefined | null,
+  optionsContext?: string[],
+): boolean => {
+  const sList = parseList(String(studentAnswer || ""), optionsContext);
+  const cList = parseList(String(correctAnswer || ""), optionsContext);
+  if (sList.length === 0 || cList.length === 0) return false;
+
+  const sSet = new Set(
+    sList.map((a) => toCanonicalComplexToken(a, optionsContext)).filter(Boolean),
+  );
+  const cSet = new Set(
+    cList.map((a) => toCanonicalComplexToken(a, optionsContext)).filter(Boolean),
+  );
+
+  return sSet.size > 0 && sSet.size === cSet.size && [...sSet].every((x) => cSet.has(x));
+};
+
+const parseFlexibleBool = (val: unknown): boolean | undefined => {
+  if (val === true) return true;
+  if (val === false) return false;
+  if (typeof val === "string") {
+    const s = val.trim().toLowerCase();
+    if (s === "true" || s === "benar" || s === "1" || s === "ya") return true;
+    if (s === "false" || s === "salah" || s === "0" || s === "tidak") return false;
+  }
+  if (val === 1) return true;
+  if (val === 0) return false;
+  return undefined;
+};
+
+/**
+ * Evaluasi status kebenaran jawaban satu butir soal untuk semua tipe soal
+ * (PG, PG Kompleks, Benar/Salah, Menjodohkan, Isian Singkat, Esai, serta koreksi manual & bobot kustom).
+ */
+export const evaluateQuestionAnswerStatus = (
+  q: Question,
+  studentAnswers: Record<string, string> | undefined | null,
+): QuestionAnswerStatus => {
+  const answers = studentAnswers || {};
+
+  // 1. Hormati koreksi manual guru (_grade_*) terlebih dahulu
+  const manualGradeKey = `_grade_${q.id}`;
+  const manualGrade = answers[manualGradeKey];
+  if (manualGrade) {
+    return manualGrade === "CORRECT" ? "CORRECT" : "WRONG";
+  }
+
+  // 2. Soal non-skor tidak dievaluasi benar/salah
+  if (q.questionType === "INFO" || q.questionType === "QUESTIONNAIRE") {
+    return "EMPTY";
+  }
+
+  const rawAns = answers[q.id];
+  if (rawAns === undefined || rawAns === null) return "EMPTY";
+  const ansStr = String(rawAns).trim();
+  if (ansStr === "") return "EMPTY";
+
+  if (q.questionType === "MULTIPLE_CHOICE") {
+    if (q.useCustomWeights && q.options && q.optionWeights && q.optionWeights.length > 0) {
+      const maxW = Math.max(...q.optionWeights);
+      if (maxW > 0) {
+        const selectedIdx = q.options.findIndex((opt) =>
+          isAnswerMatch(opt, ansStr, "MULTIPLE_CHOICE", q.options),
+        );
+        return selectedIdx !== -1 && (q.optionWeights[selectedIdx] || 0) === maxW
+          ? "CORRECT"
+          : "WRONG";
+      }
+    }
+    return q.correctAnswer &&
+      isAnswerMatch(q.correctAnswer, ansStr, "MULTIPLE_CHOICE", q.options)
+      ? "CORRECT"
+      : "WRONG";
+  }
+
+  if (q.questionType === "FILL_IN_THE_BLANK") {
+    return q.correctAnswer &&
+      isAnswerMatch(q.correctAnswer, ansStr, "FILL_IN_THE_BLANK", q.options)
+      ? "CORRECT"
+      : "WRONG";
+  }
+
+  if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
+    const sList = parseList(ansStr, q.options);
+    if (sList.length === 0) return "EMPTY";
+
+    if (q.useCustomWeights && q.options && q.optionWeights && q.optionWeights.length > 0) {
+      const maxQScore = q.optionWeights.reduce((sum, w) => sum + (w > 0 ? w : 0), 0);
+      if (maxQScore > 0) {
+        let qScore = 0;
+        q.options.forEach((opt, idx) => {
+          if (sList.some((s) => isAnswerMatch(s, opt, "COMPLEX_MULTIPLE_CHOICE", q.options))) {
+            qScore += q.optionWeights![idx] || 0;
+          }
+        });
+        return qScore >= maxQScore ? "CORRECT" : "WRONG";
+      }
+    }
+
+    return isComplexMultipleChoiceMatch(ansStr, q.correctAnswer, q.options)
+      ? "CORRECT"
+      : "WRONG";
+  }
+
+  if (q.questionType === "TRUE_FALSE") {
+    let rows = q.trueFalseRows;
+    if ((!rows || rows.length === 0) && q.correctAnswer) {
+      try {
+        const parsedKey = JSON.parse(q.correctAnswer);
+        if (Array.isArray(parsedKey)) rows = parsedKey;
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      const ansObj = JSON.parse(ansStr);
+      if (!ansObj || typeof ansObj !== "object") return "EMPTY";
+      if (!Array.isArray(ansObj) && Object.keys(ansObj).length === 0) return "EMPTY";
+      if (Array.isArray(ansObj) && ansObj.length === 0) return "EMPTY";
+      if (!rows || rows.length === 0) return "WRONG";
+
+      if (
+        q.useCustomWeights &&
+        rows.some((r) => r.trueWeight !== undefined || r.falseWeight !== undefined)
+      ) {
+        const maxQScore = rows.reduce(
+          (sum, r) => sum + Math.max(r.trueWeight || 0, r.falseWeight || 0),
+          0,
+        );
+        if (maxQScore > 0) {
+          let qScore = 0;
+          rows.forEach((row, idx) => {
+            const val = parseFlexibleBool(ansObj[idx]);
+            if (val === true) qScore += row.trueWeight || 0;
+            else if (val === false) qScore += row.falseWeight || 0;
+          });
+          return qScore >= maxQScore ? "CORRECT" : "WRONG";
+        }
+      }
+
+      const allCorrect = rows.every((row, idx) => {
+        const studentBool = parseFlexibleBool(ansObj[idx]);
+        if (studentBool === undefined) return false;
+        return studentBool === Boolean(row.answer);
+      });
+      return allCorrect ? "CORRECT" : "WRONG";
+    } catch {
+      return "WRONG";
+    }
+  }
+
+  if (q.questionType === "MATCHING") {
+    let pairs = q.matchingPairs;
+    if ((!pairs || pairs.length === 0) && q.correctAnswer) {
+      try {
+        const parsedKey = JSON.parse(q.correctAnswer);
+        if (Array.isArray(parsedKey)) pairs = parsedKey;
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      const ansObj = JSON.parse(ansStr);
+      if (!ansObj || typeof ansObj !== "object") return "EMPTY";
+      if (!Array.isArray(ansObj) && Object.keys(ansObj).length === 0) return "EMPTY";
+      if (Array.isArray(ansObj) && ansObj.length === 0) return "EMPTY";
+      if (!pairs || pairs.length === 0) return "WRONG";
+
+      const allCorrect = pairs.every((pair, idx) => {
+        if (ansObj[idx] === undefined || ansObj[idx] === null || String(ansObj[idx]).trim() === "") {
+          return false;
+        }
+        return isAnswerMatch(String(pair.right || ""), String(ansObj[idx]), "MATCHING");
+      });
+      return allCorrect ? "CORRECT" : "WRONG";
+    } catch {
+      return "WRONG";
+    }
+  }
+
+  return "WRONG";
+};
+
+/**
+ * Mengubah jawaban siswa mentah (termasuk huruf opsi, array PGK, atau JSON Benar/Salah & Menjodohkan)
+ * menjadi ringkasan teks bersih yang mudah dibaca oleh guru maupun AI luar.
+ */
+export const formatStudentAnswerSummary = (
+  q: Question,
+  rawAns: unknown,
+): string => {
+  if (rawAns === null || rawAns === undefined) return "";
+  const rawStr = String(rawAns).trim();
+  if (!rawStr) return "";
+
+  const cleanText = (val: unknown): string =>
+    String(val ?? "")
+      .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual 2D] ")
+      .replace(/<img\b[^>]*>/gi, " [Gambar] ")
+      .replace(/<[^>]*>/g, " ")
+      .replace(/&nbsp;|\u00A0/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  if (q.questionType === "MULTIPLE_CHOICE" && q.options && q.options.length > 0) {
+    const idx = q.options.findIndex((opt) =>
+      isAnswerMatch(rawStr, opt, "MULTIPLE_CHOICE", q.options),
+    );
+    if (idx !== -1) {
+      const letter = String.fromCharCode(65 + idx);
+      const optPlain = cleanText(q.options[idx]);
+      return optPlain ? `${letter}. ${optPlain}` : letter;
+    }
+  }
+
+  if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
+    const items = parseList(rawStr, q.options);
+    if (items.length > 0) {
+      return items.map((item) => cleanText(item)).filter(Boolean).join(", ");
+    }
+  }
+
+  if (q.questionType === "TRUE_FALSE") {
+    try {
+      const parsed = JSON.parse(rawStr);
+      if (parsed && typeof parsed === "object") {
+        const trueLabel = q.categoryLabels?.[0] || "Benar";
+        const falseLabel = q.categoryLabels?.[1] || "Salah";
+        const rows = q.trueFalseRows || [];
+        const entries =
+          rows.length > 0
+            ? rows.map((_, i) => {
+                const b = parseFlexibleBool(parsed[i]);
+                return `P${i + 1}: ${b === true ? trueLabel : b === false ? falseLabel : "-"}`;
+              })
+            : Object.entries(parsed).map(([k, v]) => {
+                const b = parseFlexibleBool(v);
+                const idxNum = Number(k);
+                const labelPrefix = Number.isFinite(idxNum) ? `P${idxNum + 1}` : k;
+                return `${labelPrefix}: ${b === true ? trueLabel : b === false ? falseLabel : String(v)}`;
+              });
+        return entries.join(", ");
+      }
+    } catch {
+      /* fallback to cleanText */
+    }
+  }
+
+  if (q.questionType === "MATCHING") {
+    try {
+      const parsed = JSON.parse(rawStr);
+      if (parsed && typeof parsed === "object") {
+        const pairs = q.matchingPairs || [];
+        const entries =
+          pairs.length > 0
+            ? pairs.map(
+                (p, i) => `${cleanText(p.left)} -> ${cleanText(parsed[i] ?? "-")}`,
+              )
+            : Object.entries(parsed).map(([k, v]) => `${k} -> ${cleanText(v)}`);
+        return entries.join(", ");
+      }
+    } catch {
+      /* fallback to cleanText */
+    }
+  }
+
+  return cleanText(rawStr);
+};
+
 // --- ANALYTICS ENGINE (Pure Functions) ---
 
 export const calculateAggregateStats = (exam: Exam, results: Result[]) => {
   const catMap: Record<string, { total: number; correct: number }> = {};
   const lvlMap: Record<string, { total: number; correct: number }> = {};
-
-  const checkAnswer = (q: Question, ans: string) => {
-    if (!ans) return false;
-    const normAns = normalize(String(ans), q.questionType);
-    const normKey = normalize(String(q.correctAnswer || ""), q.questionType);
-
-    if (
-      q.questionType === "MULTIPLE_CHOICE" ||
-      q.questionType === "FILL_IN_THE_BLANK"
-    ) {
-      return isAnswerMatch(q.correctAnswer, ans, q.questionType, q.options);
-    } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-      const sSet = new Set(
-        parseList(String(ans)).map((a) => normalize(a, q.questionType)),
-      );
-      const cSet = new Set(
-        parseList(String(q.correctAnswer || "")).map((a) =>
-          normalize(a, q.questionType),
-        ),
-      );
-      return sSet.size === cSet.size && [...sSet].every((x) => cSet.has(x));
-    } else if (q.questionType === "TRUE_FALSE") {
-      try {
-        const ansObj = JSON.parse(ans);
-        return (
-          q.trueFalseRows?.every((row, idx) => ansObj[idx] === row.answer) ??
-          false
-        );
-      } catch {
-        return false;
-      }
-    } else if (q.questionType === "MATCHING") {
-      try {
-        const ansObj = JSON.parse(ans);
-        return (
-          q.matchingPairs?.every((pair, idx) => ansObj[idx] === pair.right) ??
-          false
-        );
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  };
 
   // 1. Initialize Maps
   exam.questions.forEach((q) => {
@@ -878,7 +1188,7 @@ export const calculateAggregateStats = (exam: Exam, results: Result[]) => {
     results.forEach((r) => {
       catMap[cat].total++;
       lvlMap[lvl].total++;
-      if (checkAnswer(q, r.answers[q.id])) {
+      if (evaluateQuestionAnswerStatus(q, r.answers) === "CORRECT") {
         catMap[cat].correct++;
         lvlMap[lvl].correct++;
       }
@@ -924,47 +1234,7 @@ export const analyzeStudentPerformance = (
 
     statsMap[category].total += 1;
 
-    // Check Correctness (Simplified Logic matching StudentResultPage)
-    const studentAns = result.answers[q.id];
-    let isCorrect = false;
-
-    // Check if teacher has manually graded this question
-    const manualGradeKey = `_grade_${q.id}`;
-    if (result.answers[manualGradeKey]) {
-      isCorrect = result.answers[manualGradeKey] === "CORRECT";
-    } else if (studentAns) {
-      if (
-        q.questionType === "MULTIPLE_CHOICE" ||
-        q.questionType === "FILL_IN_THE_BLANK"
-      ) {
-        isCorrect = isAnswerMatch(q.correctAnswer, studentAns, q.questionType, q.options);
-      } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-        const studentList = parseList(String(studentAns), q.options);
-        const correctList = parseList(String(q.correctAnswer || ""), q.options);
-        const sSet = new Set(studentList.map((a) => normalize(a, q.questionType)));
-        const cSet = new Set(correctList.map((a) => normalize(a, q.questionType)));
-        isCorrect =
-          sSet.size === cSet.size && [...sSet].every((x) => cSet.has(x));
-      } else if (q.questionType === "TRUE_FALSE") {
-        try {
-          const ansObj = JSON.parse(studentAns);
-          isCorrect =
-            q.trueFalseRows?.every((row, idx) => ansObj[idx] === row.answer) ??
-            false;
-        } catch {
-          /* ignore */
-        }
-      } else if (q.questionType === "MATCHING") {
-        try {
-          const ansObj = JSON.parse(studentAns);
-          isCorrect =
-            q.matchingPairs?.every((pair, idx) => isAnswerMatch(pair.right, ansObj[idx], q.questionType)) ??
-            false;
-        } catch {
-          /* ignore */
-        }
-      }
-    }
+    const isCorrect = evaluateQuestionAnswerStatus(q, result.answers) === "CORRECT";
 
     if (isCorrect) {
       statsMap[category].correct += 1;

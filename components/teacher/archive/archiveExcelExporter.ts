@@ -6,7 +6,7 @@ import {
   formatDuration,
   formatStudentIdForExport,
 } from "./archiveUtils";
-import { isAnswerMatch, parseList } from "../examUtils";
+import { isAnswerMatch } from "../examUtils";
 
 export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
   // 1. Detail Ujian Sheet
@@ -234,7 +234,12 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
             .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " [Diagram Visual] ")
             .replace(/<[^>]*>/g, "")
             .trim();
-          const count = answerCounts[cleanOpt] || 0;
+          const count = results.reduce((acc, r) => {
+            const ans = r.answers[q.id];
+            return isAnswerMatch(ans, opt, "MULTIPLE_CHOICE", q.options)
+              ? acc + 1
+              : acc;
+          }, 0);
           return `${cleanOpt}: ${count}`;
         })
         .join(", ");

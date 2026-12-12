@@ -1,4 +1,5 @@
 import type { Exam, Result } from "../../../types";
+import { evaluateQuestionAnswerStatus, formatStudentAnswerSummary } from "../examUtils";
 
 export interface AnalysisTargetOption {
   key: string;
@@ -144,45 +145,57 @@ export function extractTargetStats(
     else tierMahir.push(name);
   });
 
-  const itemStats = questions.map((q, idx) => {
-    let correctCount = 0;
-    const wrongDist: Record<string, number> = {};
+  const itemStats = questions
+    .filter((q) => q.questionType !== "INFO")
+    .map((q, idx) => {
+      if (q.questionType === "QUESTIONNAIRE") return null;
 
-    filtered.forEach((r) => {
-      const studentAns = r.answers?.[q.id];
-      if (studentAns !== undefined && studentAns !== null) {
-        const cleanAns = stripHtmlToPlainText(studentAns);
-        const cleanCorrect = stripHtmlToPlainText(q.correctAnswer);
-        const isCorrect = cleanAns.toUpperCase() === cleanCorrect.toUpperCase();
+      let correctCount = 0;
+      const wrongDist: Record<string, number> = {};
 
-        if (isCorrect) {
+      filtered.forEach((r) => {
+        const status = evaluateQuestionAnswerStatus(q, r.answers || {});
+        if (status === "CORRECT") {
           correctCount++;
-        } else if (cleanAns) {
-          const val = cleanAns.substring(0, 40);
-          wrongDist[val] = (wrongDist[val] || 0) + 1;
+        } else if (status === "WRONG") {
+          const studentAns = r.answers?.[q.id];
+          if (
+            studentAns !== undefined &&
+            studentAns !== null &&
+            String(studentAns).trim() !== ""
+          ) {
+            const formattedWrong =
+              formatStudentAnswerSummary(q, studentAns) ||
+              stripHtmlToPlainText(studentAns);
+            if (formattedWrong) {
+              const val = formattedWrong.substring(0, 60);
+              wrongDist[val] = (wrongDist[val] || 0) + 1;
+            }
+          }
         }
-      }
-    });
+      });
 
-    const accuracy = totalStudents > 0 ? Math.round((correctCount / totalStudents) * 100) : 0;
-    const topWrong = Object.entries(wrongDist).sort((a, b) => b[1] - a[1])[0];
+      const accuracy =
+        totalStudents > 0 ? Math.round((correctCount / totalStudents) * 100) : 0;
+      const topWrong = Object.entries(wrongDist).sort((a, b) => b[1] - a[1])[0];
 
-    const baseText = stripHtmlToPlainText(q.questionText).substring(0, 100);
-    const visual3dNote = q.scene3d
-      ? ` [Visual 3D: ${stripHtmlToPlainText(q.scene3d.title) || "Model 3D"}]`
-      : "";
+      const baseText = stripHtmlToPlainText(q.questionText).substring(0, 100);
+      const visual3dNote = q.scene3d
+        ? ` [Visual 3D: ${stripHtmlToPlainText(q.scene3d.title) || "Model 3D"}]`
+        : "";
 
-    return {
-      num: idx + 1,
-      id: q.id,
-      text: `${baseText}${visual3dNote}`.trim(),
-      type: q.questionType,
-      level: stripHtmlToPlainText(q.level) || "Standar",
-      category: stripHtmlToPlainText(q.category) || "Umum",
-      accuracy,
-      topWrongVal: topWrong ? topWrong[0] : null,
-    };
-  });
+      return {
+        num: idx + 1,
+        id: q.id,
+        text: `${baseText}${visual3dNote}`.trim(),
+        type: q.questionType,
+        level: stripHtmlToPlainText(q.level) || "Standar",
+        category: stripHtmlToPlainText(q.category) || "Umum",
+        accuracy,
+        topWrongVal: topWrong ? topWrong[0] : null,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
 
   const criticalItems = itemStats.filter((item) => item.accuracy < 60);
 
@@ -274,7 +287,7 @@ INFORMASI UJIAN
 ==================================================
 - Mata Pelajaran: ${cleanSubject}
 - Jenjang / Kurikulum: ${cleanJenjang} / ${cleanExamType}
-- Jumlah Soal: ${(exam.questions || []).length} Butir Soal
+- Jumlah Soal: ${(exam.questions || []).filter((q) => q.questionType !== "INFO").length} Butir Soal
 - Cakupan Analisis: ${targetsToInclude.map((t) => t.label).join(", ")}
 
 ==================================================
