@@ -11,7 +11,13 @@ import { measureClientBandwidthBytes, detectClientDevice, countIntegrityViolatio
 import { useTursoSessionStore } from "../../stores/tursoSessionStore";
 import { clearExamMediaPlayCounts } from "../../utils/mediaPlayLimit";
 import { enrichAccessibleMathHtml } from "../../utils/mathRenderer";
-import { safeLocalStorage } from "../../utils/legacyPolyfills";
+import { safeLocalStorage, safeSessionStorage } from "../../utils/legacyPolyfills";
+import {
+  formatSessionStartTimeForDisplay,
+  hasQuestionAnswers,
+  isLocalProgressCompatibleWithSession,
+  shouldRefreshStartTimeOnStart,
+} from "../../utils/examSessionGuard";
 
 export interface ExamDialogState {
   isOpen: boolean;
@@ -23,6 +29,7 @@ export interface ExamDialogState {
   cancelLabel?: string;
   isLoading?: boolean;
   closeOnBackdrop?: boolean;
+  action?: "confirm_submit" | "exit_to_home";
 }
 
 interface UseStudentExamLogicProps {
@@ -38,6 +45,7 @@ interface UseStudentExamLogicProps {
     grading?: Record<string, unknown>,
   ) => void;
   onUpdate?: (answers: Record<string, string>, timeLeft: number) => void;
+  onBack?: () => void;
 }
 
 const getQuestionAnswersSignature = (ans?: Record<string, string> | null): string => {
@@ -89,6 +97,7 @@ export const useStudentExamLogic = ({
   initialData,
   onSubmit,
   onUpdate: _onUpdate,
+  onBack,
 }: UseStudentExamLogicProps) => {
   const STORAGE_KEY = `exam_local_${exam.code}_${student.studentId}`;
   const CACHED_EXAM_KEY = `exam_def_${exam.code}`;
@@ -111,14 +120,17 @@ export const useStudentExamLogic = ({
       return true;
     }
     // Jika siswa sedang melanjutkan ujian yang sudah dijawab sebelumnya (resume mid-exam), langsung buka lembar soal
-    if (initialData?.answers && Object.keys(initialData.answers).some((k) => !k.startsWith("_"))) {
+    if (hasQuestionAnswers(initialData?.answers)) {
       return false;
     }
     try {
       const localRaw = safeLocalStorage.getItem(`exam_local_${exam.code}_${student.studentId}`);
       if (localRaw) {
         const parsed = JSON.parse(localRaw);
-        if (parsed?.answers && Object.keys(parsed.answers).some((k: string) => !k.startsWith("_"))) {
+        if (
+          isLocalProgressCompatibleWithSession(parsed, initialData?.id, student.fullName) &&
+          hasQuestionAnswers(parsed?.answers)
+        ) {
           return false;
         }
       }
@@ -233,6 +245,7 @@ export const useStudentExamLogic = ({
         answers: answersRef.current,
         logs: logRef.current,
         resultId: studentResultIdRef.current,
+        studentName: student.fullName,
         lastUpdated: Date.now(),
       })
       .catch(() => {});
@@ -245,7 +258,7 @@ export const useStudentExamLogic = ({
         pendingLastQ,
       );
     }
-  }, [STORAGE_KEY, activeExam.code, student.class, student.studentId]);
+  }, [STORAGE_KEY, activeExam.code, student.class, student.fullName, student.studentId]);
 
   const scheduleLocalSave = useCallback(
     (qId: string, delayMs: number) => {
@@ -285,12 +298,18 @@ export const useStudentExamLogic = ({
       try {
         if (resolvedStatus === "completed" || resolvedStatus === "force_closed") {
           const startTimeStr = answersRef.current["_startTime"];
-          if (startTimeStr) {
-            const startTime = parseInt(startTimeStr);
-            const durationInSeconds = Math.floor(
-              (Date.now() - startTime) / 1000,
-            );
-            answersRef.current["_duration"] = durationInSeconds.toString();
+          const hasStartedOrAnswered =
+            answersRef.current["_examStarted"] === "1" ||
+            hasQuestionAnswers(answersRef.current);
+          if (startTimeStr && hasStartedOrAnswered) {
+            const startTime = parseInt(startTimeStr, 10);
+            if (!isNaN(startTime) && startTime > 0) {
+              const durationInSeconds = Math.max(
+                0,
+                Math.floor((Date.now() - startTime) / 1000),
+              );
+              answersRef.current["_duration"] = durationInSeconds.toString();
+            }
           }
 
           // Catat telemetri transfer kuota riil, perangkat/OS siswa, dan pelanggaran integritas
@@ -447,17 +466,59 @@ export const useStudentExamLogic = ({
     [executeSubmit, student.class],
   );
 
+  const exitHeldSessionToHome = useCallback(() => {
+    try {
+      safeLocalStorage.removeItem("ujiancerdas_active_exam_session");
+      safeSessionStorage.removeItem("is_exam_in_progress");
+    } catch {
+      // ignore
+    }
+    setExamDialog((prev) => ({ ...prev, isOpen: false, action: undefined }));
+    onBack?.();
+  }, [onBack]);
+
+  const handleHoldEmptyExpiredSession = useCallback(
+    ({ startTimeMs }: { deadlineMs: number; startTimeMs: number | null }) => {
+      if (isSubmittingRef.current) return;
+      const tz = activeExam.config.timezone || "WIB";
+      const startDetail =
+        startTimeMs && startTimeMs > 0
+          ? ` (tercatat dimulai pada ${formatSessionStartTimeForDisplay(startTimeMs, tz)})`
+          : "";
+      setExamDialog({
+        isOpen: true,
+        variant: "warning",
+        title: "Sesi Ujian Ditahan",
+        message:
+          `Waktu ujian untuk sesi ini${startDetail} terdeteksi sudah habis sebelum ada jawaban yang tersimpan.\n\n` +
+          `Untuk mencegah nilai otomatis menjadi 0, sistem menahan pengumpulan jawaban. Periksa pengaturan tanggal dan jam di HP Anda, lalu hubungi guru atau pengawas untuk memeriksa sesi Anda.`,
+        confirmLabel: "Kembali ke Beranda",
+        closeOnBackdrop: false,
+        action: "exit_to_home",
+      });
+    },
+    [activeExam.config.timezone],
+  );
+
   const closeExamDialog = useCallback(() => {
+    if (examDialog.action === "exit_to_home") {
+      exitHeldSessionToHome();
+      return;
+    }
     setExamDialog((prev) => (prev.isLoading ? prev : { ...prev, isOpen: false }));
-  }, []);
+  }, [examDialog.action, exitHeldSessionToHome]);
 
   const confirmExamDialog = useCallback(() => {
+    if (examDialog.action === "exit_to_home") {
+      exitHeldSessionToHome();
+      return;
+    }
     setExamDialog((prev) => ({
       ...prev,
       isOpen: false,
     }));
     executeSubmit("completed");
-  }, [executeSubmit]);
+  }, [examDialog.action, executeSubmit, exitHeldSessionToHome]);
 
   const permissionGraceUntilRef = useRef(0);
 
@@ -479,6 +540,7 @@ export const useStudentExamLogic = ({
     timeLeftRef,
     onForceSubmit: handleSubmit,
     onTeacherForceStop: triggerTeacherForceStop,
+    onHoldEmptyExpiredSession: handleHoldEmptyExpiredSession,
     onBeforeFlush: flushLocalProgress,
     isSubmitting,
     isIntroOpen: showConfigIntro,
@@ -509,13 +571,67 @@ export const useStudentExamLogic = ({
   }, [subscribeTimeLeft, showConfigIntro, announce]);
 
   const handleStartExam = useCallback(() => {
-    if (!answersRef.current["_startTime"]) {
+    const currentAnswers = answersRef.current;
+    if (shouldRefreshStartTimeOnStart(currentAnswers)) {
       const nowStr = Date.now().toString();
-      answersRef.current["_startTime"] = nowStr;
-      setAnswers((prev) => ({ ...prev, _startTime: nowStr }));
+      const updated: Record<string, string> = {
+        ...currentAnswers,
+        _startTime: nowStr,
+        _examStarted: "1",
+      };
+      answersRef.current = updated;
+      setAnswers(updated);
+      if (student.class !== "PREVIEW") {
+        storageService
+          .saveLocalProgress(STORAGE_KEY, {
+            answers: updated,
+            logs: logRef.current,
+            resultId: studentResultIdRef.current,
+            studentName: student.fullName,
+            lastUpdated: Date.now(),
+          })
+          .catch(() => {});
+        if (typeof navigator === "undefined" || navigator.onLine !== false) {
+          storageService
+            .autoSaveStudentAnswers({
+              resultId: studentResultIdRef.current,
+              examCode: activeExam.code,
+              studentId: student.studentId,
+              studentName: student.fullName,
+              className: student.class,
+              schoolName: student.schoolName || "",
+              answers: updated,
+            })
+            .then((res) => {
+              if (res.lockedStatus && !isSubmittingRef.current) {
+                handleSubmit(true, res.lockedStatus);
+                return;
+              }
+              if (res.ok) {
+                lastServerSyncAtRef.current = Date.now();
+                if (typeof res.resultId === "number" && res.resultId > 0) {
+                  studentResultIdRef.current = res.resultId;
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    } else if (currentAnswers["_examStarted"] !== "1") {
+      const updated = { ...currentAnswers, _examStarted: "1" };
+      answersRef.current = updated;
+      setAnswers(updated);
     }
     setShowConfigIntro(false);
-  }, []);
+  }, [
+    STORAGE_KEY,
+    activeExam.code,
+    handleSubmit,
+    student.class,
+    student.fullName,
+    student.schoolName,
+    student.studentId,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -778,13 +894,14 @@ export const useStudentExamLogic = ({
           answers: answersRef.current,
           logs: logRef.current,
           resultId: studentResultIdRef.current,
+          studentName: student.fullName,
           lastUpdated: Date.now(),
         });
         storageService.clearLocalProgress(oldKey);
       };
       copyData();
     }
-  }, [STORAGE_KEY]);
+  }, [STORAGE_KEY, student.fullName]);
 
   useEffect(() => {
     const loadState = async () => {
@@ -807,9 +924,26 @@ export const useStudentExamLogic = ({
             return devId;
           };
 
-          const localData = (await storageService.getLocalProgress(
+          const rawLocalData = (await storageService.getLocalProgress(
             STORAGE_KEY,
-          )) as { answers?: Record<string, string>; logs?: string[]; resultId?: number; status?: string } | null;
+          )) as {
+            answers?: Record<string, string>;
+            logs?: string[];
+            resultId?: number;
+            studentName?: string;
+            status?: string;
+          } | null;
+
+          const isLocalCompatible = isLocalProgressCompatibleWithSession(
+            rawLocalData,
+            initialData?.id,
+            student.fullName,
+          );
+          if (rawLocalData && !isLocalCompatible) {
+            storageService.clearLocalProgress(STORAGE_KEY).catch(() => {});
+          }
+          const localData = isLocalCompatible ? rawLocalData : null;
+
           if (localData) {
             if (typeof localData.resultId === "number" && localData.resultId > 0 && !studentResultIdRef.current) {
               studentResultIdRef.current = localData.resultId;
@@ -860,8 +994,9 @@ export const useStudentExamLogic = ({
               }
             });
             const deviceId = getOrCreateDeviceId();
-            if (!loadedAnswers["_startTime"]) {
+            if (!loadedAnswers["_startTime"] && hasQuestionAnswers(loadedAnswers)) {
               loadedAnswers["_startTime"] = Date.now().toString();
+              loadedAnswers["_examStarted"] = "1";
             }
             if (
               !loadedAnswers["_deviceId"] ||
@@ -876,6 +1011,7 @@ export const useStudentExamLogic = ({
                   answers: loadedAnswers,
                   logs: localData.logs,
                   resultId: localData.resultId || studentResultIdRef.current,
+                  studentName: student.fullName,
                   status: "in_progress",
                   lastUpdated: Date.now(),
                 })
@@ -945,8 +1081,9 @@ export const useStudentExamLogic = ({
               }
             });
             const deviceId = getOrCreateDeviceId();
-            if (!loadedAnswers["_startTime"]) {
+            if (!loadedAnswers["_startTime"] && hasQuestionAnswers(loadedAnswers)) {
               loadedAnswers["_startTime"] = Date.now().toString();
+              loadedAnswers["_examStarted"] = "1";
             }
             if (!loadedAnswers["_deviceId"]) {
               loadedAnswers["_deviceId"] = deviceId;
@@ -958,7 +1095,11 @@ export const useStudentExamLogic = ({
             lastSyncedDirtyVersionRef.current = 0;
           } else {
             const deviceId = getOrCreateDeviceId();
-            const loadedAnswers = { _startTime: Date.now().toString(), _deviceId: deviceId };
+            const loadedAnswers: Record<string, string> = {
+              _enteredAt: Date.now().toString(),
+              _examStarted: "0",
+              _deviceId: deviceId,
+            };
             setAnswers(loadedAnswers);
             answersRef.current = loadedAnswers;
             lastSyncedSignatureRef.current = "{}";
@@ -972,7 +1113,7 @@ export const useStudentExamLogic = ({
       await loadPromiseRef.current;
     };
     loadState();
-  }, [STORAGE_KEY, CACHED_EXAM_KEY, initialData, exam, activeExam.questions]);
+  }, [STORAGE_KEY, CACHED_EXAM_KEY, initialData, exam, activeExam.questions, student.fullName]);
 
   useEffect(() => {
     isSubmittingRef.current = isSubmitting;
@@ -1052,6 +1193,7 @@ export const useStudentExamLogic = ({
               answers: answersRef.current,
               logs: logRef.current,
               resultId: res.resultId,
+              studentName: student.fullName,
               lastUpdated: Date.now(),
             }).catch(() => {});
             try {
