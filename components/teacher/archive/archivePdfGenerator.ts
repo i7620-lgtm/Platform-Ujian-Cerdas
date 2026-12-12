@@ -1,5 +1,22 @@
 import type { Exam, Result } from "../../../types";
-import { buildArchiveAnalysisPrompt, type AnalysisTargetOption } from "./archivePromptBuilder";
+import {
+  buildArchiveAnalysisPrompt,
+  getUniqueTargetStudentCount,
+  type AnalysisTargetOption,
+} from "./archivePromptBuilder";
+
+const toPdfSafeText = (text: string): string =>
+  String(text || "")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/\u2026/g, "...")
+    .replace(/\u2022/g, "*")
+    .replace(/\u2265/g, ">=")
+    .replace(/\u2264/g, "<=")
+    .replace(/\u2192/g, "->")
+    .replace(/\u00D7/g, "x")
+    .replace(/\u00F7/g, "/");
 
 /**
  * Menghasilkan dan mengunduh berkas PDF dokumen prompt analisis AI
@@ -29,13 +46,20 @@ export async function generateArchivePromptPdf(
   const targetLabel = isBatch
     ? "Semua Target (Umum & Seluruh Kelas)"
     : targetsToInclude[0]?.label || "Target Analisis";
+  const uniqueParticipantCount = getUniqueTargetStudentCount(
+    exam,
+    results,
+    targetsToInclude,
+  );
 
   const renderRunningHeader = () => {
     pdf.setFont("helvetica", "normal");
     pdf.setFontSize(8);
     pdf.setTextColor(120, 120, 120);
     pdf.text(
-      `DOKUMEN PROMPT ANALISIS HASIL BELAJAR • KODE UJIAN: ${exam.code} • ${targetLabel}`,
+      toPdfSafeText(
+        `DOKUMEN PROMPT ANALISIS HASIL BELAJAR • KODE UJIAN: ${exam.code} • ${targetLabel}`,
+      ),
       margin,
       y
     );
@@ -66,12 +90,16 @@ export async function generateArchivePromptPdf(
   pdf.setFontSize(8.5);
   pdf.setTextColor(230, 230, 255);
   pdf.text(
-    `Mata Pelajaran: ${exam.config.subject || "Umum"} (${exam.config.jenjang || "SD/MI"}) • Sekolah: ${exam.authorSchool || "-"}`,
+    toPdfSafeText(
+      `Mata Pelajaran: ${exam.config.subject || "Umum"} (${exam.config.jenjang || exam.config.classLevel || "SD/MI"}) • Sekolah: ${exam.authorSchool || "-"}`,
+    ),
     margin + 5,
     y + 14
   );
   pdf.text(
-    `Target: ${targetLabel} (${targetsToInclude.reduce((sum, t) => sum + (t.studentCount || 0), 0)} Peserta) • Tanggal: ${exam.config.date || new Date().toLocaleDateString("id-ID")}`,
+    toPdfSafeText(
+      `Target: ${targetLabel} (${uniqueParticipantCount} Peserta Unik) • Tanggal: ${exam.config.date || new Date().toLocaleDateString("id-ID")}`,
+    ),
     margin + 5,
     y + 19
   );
@@ -85,7 +113,7 @@ export async function generateArchivePromptPdf(
 
   y += 32;
 
-  // Build prompt text with complete stats and 4-tier rosters
+  // Build prompt text with complete question bank, dedup logs, median & 4-tier rosters
   const promptText = buildArchiveAnalysisPrompt(exam, results, targetsToInclude);
   const lines = promptText.split("\n");
 
@@ -94,7 +122,7 @@ export async function generateArchivePromptPdf(
   pdf.setTextColor(30, 30, 30);
 
   for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
+    const rawLine = toPdfSafeText(lines[i]);
 
     // Divider baris
     if (rawLine.startsWith("===") || rawLine.startsWith("---")) {
@@ -105,20 +133,29 @@ export async function generateArchivePromptPdf(
       continue;
     }
 
-    // Judul Bagian Utama
+    // Judul Bagian Utama & Sub-Header Soal
     if (
       rawLine.startsWith("TARGET KEY:") ||
       rawLine.startsWith("INFORMASI UJIAN") ||
+      rawLine.startsWith("ATURAN PENANGANAN ANOMALI") ||
+      rawLine.startsWith("BANK NASKAH SOAL") ||
       rawLine.startsWith("DATA STATISTIK PER TARGET") ||
       rawLine.startsWith("STRUKTUR ISI LAPORAN") ||
-      rawLine.startsWith("INSTRUKSI FORMATTING KETAT")
+      rawLine.startsWith("INSTRUKSI FORMATTING KETAT") ||
+      rawLine.startsWith("### Soal #")
     ) {
-      checkPageBreak(11);
+      const isQuestionHeader = rawLine.startsWith("### Soal #");
+      checkPageBreak(isQuestionHeader ? 9 : 11);
       pdf.setFont("helvetica", "bold");
-      pdf.setFontSize(9.5);
-      pdf.setTextColor(67, 56, 202); // Indigo-700
-      pdf.text(rawLine, margin, y);
-      y += 5.5;
+      pdf.setFontSize(isQuestionHeader ? 8.8 : 9.5);
+      pdf.setTextColor(isQuestionHeader ? 30 : 67, isQuestionHeader ? 64 : 56, isQuestionHeader ? 175 : 202);
+      const wrappedHeading = pdf.splitTextToSize(rawLine, contentWidth);
+      for (const hLine of wrappedHeading) {
+        checkPageBreak(5);
+        pdf.text(hLine, margin, y);
+        y += 4.5;
+      }
+      y += 0.8;
       pdf.setFont("courier", "normal");
       pdf.setFontSize(8);
       pdf.setTextColor(30, 30, 30);
@@ -129,14 +166,19 @@ export async function generateArchivePromptPdf(
     if (
       rawLine.startsWith("PERINGATAN KETAT") ||
       rawLine.startsWith("PENTING:") ||
-      rawLine.includes("DILARANG KERAS")
+      rawLine.includes("DILARANG KERAS") ||
+      rawLine.includes("[AUDIT KUNCI") ||
+      rawLine.includes("[PERHATIAN AUDIT KUNCI")
     ) {
-      checkPageBreak(8);
       pdf.setFont("helvetica", "bold");
       pdf.setFontSize(8.2);
       pdf.setTextColor(190, 24, 24); // Red
-      pdf.text(rawLine, margin, y);
-      y += 4.5;
+      const wrappedWarning = pdf.splitTextToSize(rawLine, contentWidth);
+      for (const wLine of wrappedWarning) {
+        checkPageBreak(4.8);
+        pdf.text(wLine, margin, y);
+        y += 4.3;
+      }
       pdf.setFont("courier", "normal");
       pdf.setFontSize(8);
       pdf.setTextColor(30, 30, 30);

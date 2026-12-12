@@ -11,7 +11,11 @@ import {
 import { checkAnswerStatus, normalizeQuestion } from "../components/teacher/archive/archiveUtils";
 import {
   buildArchiveAnalysisPrompt,
+  cleanAlienStudentsFromClassReport,
+  deduplicateStudentResults,
   extractTargetStats,
+  formatCorrectAnswerSummary,
+  getUniqueTargetStudentCount,
 } from "../components/teacher/archive/archivePromptBuilder";
 import type { Exam, Question, Result } from "../types";
 
@@ -27,20 +31,25 @@ const makeBaseExam = (questions: Exam["questions"]): Exam => ({
   questions,
 });
 
-const makeResult = (answers: Record<string, string>): Result => ({
-  id: "res-1",
-  examCode: "EXM001",
+const makeResult = (
+  answers: Record<string, string>,
+  overrides?: Partial<Omit<Result, "student">> & { student?: Partial<Result["student"]> },
+): Result => ({
+  id: overrides?.id || "res-1",
+  examCode: overrides?.examCode || "EXM001",
   student: {
     name: "Budi",
     class: "8A",
     studentId: "S001",
     schoolName: "SMPN 1",
+    ...(overrides?.student || {}),
   },
-  score: 0,
-  totalCorrect: 0,
-  totalQuestions: 0,
+  score: overrides?.score ?? 0,
+  totalCorrect: overrides?.totalCorrect ?? 0,
+  totalQuestions: overrides?.totalQuestions ?? 0,
+  correctAnswers: overrides?.correctAnswers,
   answers,
-  timestamp: "2026-11-26T00:00:00.000Z",
+  timestamp: overrides?.timestamp || "2026-11-26T00:00:00.000Z",
 });
 
 describe("Exam Scoring & Question Matching", () => {
@@ -284,30 +293,39 @@ describe("Exam Scoring & Question Matching", () => {
       },
     ]);
 
-    const s1 = makeResult({
-      q1: "Di atas jukung",
-      q2: JSON.stringify({ 0: true, 1: false }),
-      q3: JSON.stringify({ 0: "Tokyo", 1: "Jakarta" }),
-      q4: "Di awal paragraf",
-      "_grade_q4": "CORRECT",
-      q5: "5",
-    });
-    const s2 = makeResult({
-      q1: "Di atas jukung",
-      q2: JSON.stringify({ 0: true, 1: false }),
-      q3: JSON.stringify({ 0: "Tokyo", 1: "Jakarta" }),
-      q4: "Jawaban siswa kedua",
-      "_grade_q4": "CORRECT",
-      q5: "4",
-    });
-    const s3 = makeResult({
-      q1: "Di warung permanen",
-      q2: JSON.stringify({ 0: true, 1: true }),
-      q3: JSON.stringify({ 0: "Jakarta", 1: "Tokyo" }),
-      q4: "Kurang tepat",
-      "_grade_q4": "WRONG",
-      q5: "5",
-    });
+    const s1 = makeResult(
+      {
+        q1: "Di atas jukung",
+        q2: JSON.stringify({ 0: true, 1: false }),
+        q3: JSON.stringify({ 0: "Tokyo", 1: "Jakarta" }),
+        q4: "Di awal paragraf",
+        "_grade_q4": "CORRECT",
+        q5: "5",
+      },
+      { id: "res-s1", score: 75, student: { name: "Budi", studentId: "S001" } },
+    );
+    const s2 = makeResult(
+      {
+        q1: "Di atas jukung",
+        q2: JSON.stringify({ 0: true, 1: false }),
+        q3: JSON.stringify({ 0: "Tokyo", 1: "Jakarta" }),
+        q4: "Jawaban siswa kedua",
+        "_grade_q4": "CORRECT",
+        q5: "4",
+      },
+      { id: "res-s2", score: 75, student: { name: "Siti", studentId: "S002" } },
+    );
+    const s3 = makeResult(
+      {
+        q1: "Di warung permanen",
+        q2: JSON.stringify({ 0: true, 1: true }),
+        q3: JSON.stringify({ 0: "Jakarta", 1: "Tokyo" }),
+        q4: "Kurang tepat",
+        "_grade_q4": "WRONG",
+        q5: "5",
+      },
+      { id: "res-s3", score: 25, student: { name: "Andi", studentId: "S003" } },
+    );
 
     const stats = extractTargetStats(exam, [s1, s2, s3], {
       key: "OVERALL",
@@ -327,14 +345,155 @@ describe("Exam Scoring & Question Matching", () => {
     const prompt = buildArchiveAnalysisPrompt(exam, [s1, s2, s3], [
       { key: "OVERALL", label: "Analisis Umum", isOverall: true, studentCount: 3 },
     ]);
-    expect(prompt).toContain("Soal #3");
-    expect(prompt).toContain("Akurasi 33% Benar");
-    expect(prompt).not.toContain("Soal #1 [");
+    // Bank Naskah Soal Lengkap berisi semua soal aktif utuh (termasuk Soal #1),
+    // namun daftar BUTIR SOAL KRITIS hanya memuat soal < 60% (Soal #3), bukan Soal #1.
+    expect(prompt).toContain("### Soal #1 [MULTIPLE_CHOICE");
+    expect(prompt).toContain("C. Di atas jukung");
+    const criticalSection = prompt.split("BUTIR SOAL KRITIS (< 60% AKURASI BENAR):")[1] || "";
+    expect(criticalSection).toContain("- Soal #3 [Tipe: MATCHING");
+    expect(criticalSection).toContain("Akurasi 33% Benar");
+    expect(criticalSection).not.toContain("- Soal #1 [");
     expect(prompt).not.toContain("Angket kepuasan");
 
     expect(formatStudentAnswerSummary(exam.questions[2], JSON.stringify({ 0: true, 1: false }))).toBe("P1: Benar, P2: Salah");
 
     const agg = calculateAggregateStats(exam, [s1, s2, s3]);
     expect(agg.categoryStats[0].percentage).toBe(58);
+  });
+
+  it("deduplicates same-class students to highest score, tracks unique batch counts, flags zero-score + median, and emits complete untruncated question bank", () => {
+    const longStem =
+      "Bacalah paragraf panjang berikut ini dengan sangat cermat sebelum menentukan perbaikan kata baku yang paling tepat dalam kalimat penutup laporan pengamatan lingkungan sekolah dasar hari ini agar tidak terjadi kesalahan penulisan kata serapan.";
+
+    const exam = makeBaseExam([
+      {
+        id: "q-mc",
+        questionType: "MULTIPLE_CHOICE",
+        questionText: "Di manakah para pedagang menjual dagangannya?",
+        options: ["Di warung permanen", "Di dermaga beton", "Di atas jukung", "Di pasar darat"],
+        correctAnswer: "C",
+        explanation: "Pada teks disebutkan pedagang menjual sayur dari atas jukung.",
+      },
+      {
+        id: "q-pgk",
+        questionType: "COMPLEX_MULTIPLE_CHOICE",
+        questionText: longStem,
+        options: ["analisa", "resiko", "efektif", "apotik"],
+        correctAnswer: "A, B, D",
+      },
+    ]);
+
+    const r6aLow = makeResult(
+      { "q-mc": "C", "q-pgk": '["analisa"]' },
+      {
+        id: "dup-low",
+        score: 50,
+        correctAnswers: 1,
+        student: { name: "Ni Putu Ayu", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A1" },
+      },
+    );
+    const r6aHigh = makeResult(
+      { "q-mc": "C", "q-pgk": '["analisa","resiko","apotik"]' },
+      {
+        id: "dup-high",
+        score: 85,
+        correctAnswers: 2,
+        student: { name: "NI PUTU  AYU", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A2" },
+      },
+    );
+    const r6aZeroEmpty = makeResult(
+      {},
+      {
+        id: "zero-empty",
+        score: 0,
+        correctAnswers: 0,
+        student: { name: "Desak", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A3" },
+      },
+    );
+    const r6aMid = makeResult(
+      { "q-mc": "C", "q-pgk": '["analisa","resiko"]' },
+      {
+        id: "mid-1",
+        score: 80,
+        correctAnswers: 1,
+        student: { name: "Made Bagus", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A4" },
+      },
+    );
+    const r6bSameName = makeResult(
+      { "q-mc": "A", "q-pgk": '["efektif"]' },
+      {
+        id: "other-class",
+        score: 0,
+        correctAnswers: 0,
+        student: { name: "Ni Putu Ayu", class: "6B", schoolName: "SDN 11 Padangsambian", studentId: "B1" },
+      },
+    );
+
+    const allResults = [r6aLow, r6aHigh, r6aZeroEmpty, r6aMid, r6bSameName];
+
+    // 1. Deduplikasi mempertahankan siswa bernama sama jika beda kelas (6A vs 6B), namun menyatukan 6A ke skor 85
+    const dedupResult = deduplicateStudentResults(exam, allResults);
+    expect(dedupResult.rawCount).toBe(5);
+    expect(dedupResult.deduped).toHaveLength(4);
+    expect(dedupResult.duplicateMerges).toHaveLength(1);
+    expect(dedupResult.duplicateMerges[0].keptScore).toBe(85);
+    expect(dedupResult.duplicateMerges[0].droppedScores).toEqual([50]);
+
+    // 2. Hitungan peserta unik lintas [OVERALL, 6A, 6B] tidak menghitung ganda (tetap 4, bukan 4+3+1=8)
+    const targets = [
+      { key: "OVERALL", label: "Analisis Umum", isOverall: true, studentCount: 4 },
+      {
+        key: "school_SDN 11 Padangsambian_class_6A",
+        label: "SDN 11 Padangsambian - 6A",
+        isOverall: false,
+        schoolName: "SDN 11 Padangsambian",
+        className: "6A",
+        studentCount: 3,
+      },
+      {
+        key: "school_SDN 11 Padangsambian_class_6B",
+        label: "SDN 11 Padangsambian - 6B",
+        isOverall: false,
+        schoolName: "SDN 11 Padangsambian",
+        className: "6B",
+        studentCount: 1,
+      },
+    ];
+    expect(getUniqueTargetStudentCount(exam, allResults, targets)).toBe(4);
+
+    // 3. Statistik kelas 6A: skor [0, 80, 85] -> Mean = 55, Median = 80, penanda nilai 0 kosong
+    const stats6a = extractTargetStats(exam, allResults, targets[1]);
+    expect(stats6a.totalStudents).toBe(3);
+    expect(stats6a.avgScore).toBe("55");
+    expect(stats6a.medianScore).toBe(80);
+    expect(stats6a.zeroScoreStudents).toHaveLength(1);
+    expect(stats6a.zeroScoreStudents[0].isEmptySubmission).toBe(true);
+
+    // 4. Key formatter menyertakan huruf + teks lengkap opsi
+    expect(formatCorrectAnswerSummary(exam.questions[0])).toBe("C. Di atas jukung");
+    expect(formatCorrectAnswerSummary(exam.questions[1])).toBe("A. analisa, B. resiko, D. apotik");
+
+    // 5. Prompt memuat teks panjang utuh, kunci, pembahasan, sebaran global, penanda 0, median, log ganda, dan flag < 35%
+    const prompt = buildArchiveAnalysisPrompt(exam, allResults, targets);
+    expect(prompt).toContain("Jumlah Peserta Unik (Tanpa Penghitungan Ganda): 4 Siswa");
+    expect(prompt).toContain(longStem);
+    expect(prompt).toContain("Pembahasan Guru: Pada teks disebutkan pedagang menjual sayur dari atas jukung.");
+    expect(prompt).toContain("C. Di atas jukung");
+    expect(prompt).toContain("A. analisa, B. resiko, D. apotik");
+    expect(prompt).toContain("Median (Nilai Tengah): 80 / 100");
+    expect(prompt).toContain("Desak (Nilai 0 - Lembar Kosong)");
+    expect(prompt).toContain("Ni Putu Ayu (Nilai 0 - Jawaban Salah Semua)");
+    expect(prompt).toContain("[AUDIT KUNCI DIPERLUKAN: Akurasi < 35%]");
+    expect(prompt).toContain("Telah disatukan otomatis ke nilai tertinggi");
+
+    // 6. cleanAlienStudentsFromClassReport tetap meloloskan nama dengan penanda (Nilai 0 - ...) & menyaring siswa kelas lain
+    const rawReport = [
+      "| Jenjang Kompetensi | Daftar Siswa Terkait | Diagnosis | Aksi | Target |",
+      "|---|---|---|---|---|",
+      "| Perlu Bimbingan | Desak (Nilai 0 - Lembar Kosong), Siswa Kelas Lain | Kosong | Pendampingan | >= 70 |",
+    ].join("\n");
+    const cleanedReport = cleanAlienStudentsFromClassReport(rawReport, stats6a.tierPerluBimbingan);
+    expect(cleanedReport).toContain("Desak (Nilai 0 - Lembar Kosong)");
+    expect(cleanedReport).not.toContain("Siswa Kelas Lain");
   });
 });

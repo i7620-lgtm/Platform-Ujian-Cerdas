@@ -6,6 +6,7 @@ import { archiveService } from "../../../services/archive";
 import { storageService } from "../../../services/storage";
 import { useArchiveViewer } from "../useArchiveViewer";
 import type { AnalysisTargetItem } from "../archive/AiAnalysisTargetModal";
+import { deduplicateStudentResults } from "../archive/archivePromptBuilder";
 import { showAlertModal, showConfirmModal, showToast } from "../../../stores/feedbackStore";
 import {
   compareAbsentByDigits,
@@ -495,11 +496,15 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
       return;
     }
 
+    const { deduped: uniqueResults } = deduplicateStudentResults(
+      archiveData.exam,
+      archiveData.results,
+    );
+
     // Map unique combinations of (schoolName, className)
     const schoolClassMap = new Map<string, { schoolName: string; className: string; count: number }>();
 
-    archiveData.results.forEach((r) => {
-      if (r.student?.class === "PREVIEW" || r.isPlaceholder) return;
+    uniqueResults.forEach((r) => {
       const c = String(r.student?.class || r.student?.className || "").trim();
       if (!c) return;
       const s = String(r.student?.schoolName || archiveData.exam.authorSchool || "Sekolah").trim();
@@ -521,7 +526,7 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
       key: "OVERALL",
       label: "Analisis Umum (Semua Kelas)",
       isOverall: true,
-      studentCount: archiveData.results.filter((r) => r.student?.class !== "PREVIEW" && !r.isPlaceholder).length,
+      studentCount: uniqueResults.length,
     });
 
     // Class & School Specific Analyses

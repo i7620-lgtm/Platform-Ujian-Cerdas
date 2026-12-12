@@ -17,6 +17,7 @@ import {
   sanitizeAiReportContent,
   cleanAlienStudentsFromClassReport,
   extractTargetStats,
+  getUniqueTargetStudentCount,
   type AnalysisTargetOption,
 } from "./archivePromptBuilder";
 
@@ -90,13 +91,10 @@ export const ArchiveAiPromptPanel: React.FC<ArchiveAiPromptPanelProps> = ({
     return single ? [single] : targets;
   }, [targets, selectedPromptMode]);
 
-  // Total student count across selected targets
+  // Total unique student count across selected targets (deduplicated)
   const totalStudentsSelected = useMemo(() => {
-    if (selectedPromptMode === "ALL_TARGETS") {
-      return results.filter((r) => r.student?.class !== "PREVIEW" && !r.isPlaceholder).length;
-    }
-    return promptTargetsToInclude[0]?.studentCount || 0;
-  }, [results, selectedPromptMode, promptTargetsToInclude]);
+    return getUniqueTargetStudentCount(exam, results, promptTargetsToInclude);
+  }, [exam, results, promptTargetsToInclude]);
 
   // Handle Download PDF Prompt
   const handleDownloadPdfPrompt = async (): Promise<boolean> => {
