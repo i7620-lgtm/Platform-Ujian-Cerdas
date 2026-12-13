@@ -17,6 +17,7 @@ interface ClassPerformanceDistributionProps {
   kkm?: number;
   subject?: string;
   className?: string;
+  printMode?: boolean;
 }
 
 type ViewChartMode = "HISTOGRAM" | "BOXPLOT" | "BOTH";
@@ -184,6 +185,7 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
   kkm,
   subject,
   className,
+  printMode = false,
 }) => {
   const [viewMode, setViewMode] = useState<ViewChartMode>("BOTH");
   const [hoveredOutlier, setHoveredOutlier] = useState<{
@@ -368,10 +370,10 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
   }
 
   // Calculate coordinates for SVG Box Plot on a 0-100 scale
-  const boxPlotSvgWidth = 700;
-  const boxPlotSvgHeight = 120;
-  const paddingLeft = 40;
-  const paddingRight = 40;
+  const boxPlotSvgWidth = 720;
+  const boxPlotSvgHeight = 132;
+  const paddingLeft = 52;
+  const paddingRight = 52;
   const usableWidth = boxPlotSvgWidth - paddingLeft - paddingRight;
 
   const scoreToX = (val: number) => {
@@ -379,7 +381,7 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
     return paddingLeft + (clamped / 100) * usableWidth;
   };
 
-  const boxY = 28;
+  const boxY = 32;
   const boxHeight = 44;
   const boxCenterY = boxY + boxHeight / 2;
 
@@ -391,8 +393,142 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
   const meanX = scoreToX(stats.mean);
   const kkmX = scoreToX(stats.kkmVal);
 
+  const renderStaticHistogramSvg = () => {
+    const svgW = 680;
+    const svgH = 264;
+    const padL = 50;
+    const padR = 18;
+    const padT = 26;
+    const padB = 44;
+    const plotW = svgW - padL - padR;
+    const plotH = svgH - padT - padB;
+
+    const rawMax = Math.max(1, ...histogramData.map((d) => d.count));
+    const niceSteps = [1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500];
+    const tickStep =
+      niceSteps.find((s) => s * 4 >= rawMax) || Math.ceil(rawMax / 4);
+    const yMax = tickStep * 4;
+
+    const binCount = Math.max(1, histogramData.length);
+    const slotW = plotW / binCount;
+    const barW = Math.min(40, slotW * 0.68);
+
+    return (
+      <svg
+        viewBox={`0 0 ${svgW} ${svgH}`}
+        className="w-full h-auto block"
+        role="img"
+        aria-label="Histogram Frekuensi Nilai Siswa"
+      >
+        {/* Y-Axis Grid Lines & Labels */}
+        {[0, 1, 2, 3, 4].map((stepIdx) => {
+          const tickVal = stepIdx * tickStep;
+          const yPos = padT + plotH - (tickVal / yMax) * plotH;
+          return (
+            <g key={stepIdx}>
+              <line
+                x1={padL}
+                y1={yPos}
+                x2={svgW - padR}
+                y2={yPos}
+                stroke="#cbd5e1"
+                strokeWidth="1"
+                strokeDasharray={stepIdx === 0 ? undefined : "3 3"}
+              />
+              <text
+                x={padL - 8}
+                y={yPos + 3.5}
+                textAnchor="end"
+                fontSize="10"
+                fill="#64748b"
+              >
+                {tickVal}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Y-Axis Title */}
+        <text
+          x={14}
+          y={padT + plotH / 2}
+          textAnchor="middle"
+          fontSize="10"
+          fill="#64748b"
+          transform={`rotate(-90 14 ${padT + plotH / 2})`}
+        >
+          Jumlah Siswa
+        </text>
+
+        {/* Bars & X-Axis Range Labels */}
+        {histogramData.map((entry, idx) => {
+          const cx = padL + idx * slotW + slotW / 2;
+          const bx = cx - barW / 2;
+          const barH = entry.count > 0 ? Math.max(3, (entry.count / yMax) * plotH) : 0;
+          const by = padT + plotH - barH;
+          let fillColor = "#10b981";
+          if (entry.status === "BELOW") fillColor = "#f43f5e";
+          else if (entry.status === "MIXED") fillColor = "#6366f1";
+
+          return (
+            <g key={entry.range}>
+              {barH > 0 && (
+                <>
+                  <rect
+                    x={bx}
+                    y={by}
+                    width={barW}
+                    height={barH}
+                    rx="4"
+                    fill={fillColor}
+                  />
+                  <text
+                    x={cx}
+                    y={Math.max(12, by - 5)}
+                    textAnchor="middle"
+                    fontSize="9.5"
+                    fontWeight="bold"
+                    fill="#334155"
+                  >
+                    {entry.count}
+                  </text>
+                </>
+              )}
+              <text
+                x={cx}
+                y={padT + plotH + 15}
+                textAnchor="middle"
+                fontSize="9.5"
+                fill="#475569"
+              >
+                {entry.range}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* X-Axis Title */}
+        <text
+          x={padL + plotW / 2}
+          y={svgH - 6}
+          textAnchor="middle"
+          fontSize="10"
+          fill="#64748b"
+        >
+          Rentang Nilai Ujian
+        </text>
+      </svg>
+    );
+  };
+
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm space-y-6">
+    <div
+      className={
+        printMode
+          ? "bg-white rounded-2xl p-4 border border-slate-200 space-y-5 text-slate-900"
+          : "bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm space-y-6"
+      }
+    >
       {/* Header and View Mode Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
         <div>
@@ -407,46 +543,48 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
             </h4>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Analisis kepadatan nilai melalui Histogram dan dispersi statistik melalui Box Plot (Kuartil & Outlier).
+            Analisis kepadatan nilai melalui Histogram dan dispersi statistik melalui Box Plot (Kuartil &amp; Outlier).
           </p>
         </div>
 
-        {/* View Mode Toggle */}
-        <div className="flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-xl self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={() => setViewMode("HISTOGRAM")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              viewMode === "HISTOGRAM"
-                ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-            }`}
-          >
-            📊 Histogram
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("BOXPLOT")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              viewMode === "BOXPLOT"
-                ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-            }`}
-          >
-            📦 Box Plot
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("BOTH")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              viewMode === "BOTH"
-                ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm"
-                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
-            }`}
-          >
-            📑 Tampilkan Semua
-          </button>
-        </div>
+        {/* View Mode Toggle (hidden in print/PDF) */}
+        {!printMode && (
+          <div className="print:hidden flex items-center p-1 bg-slate-100 dark:bg-slate-800 rounded-xl self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setViewMode("HISTOGRAM")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                viewMode === "HISTOGRAM"
+                  ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+              }`}
+            >
+              📊 Histogram
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("BOXPLOT")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                viewMode === "BOXPLOT"
+                  ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+              }`}
+            >
+              📦 Box Plot
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("BOTH")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                viewMode === "BOTH"
+                  ? "bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+              }`}
+            >
+              📑 Tampilkan Semua
+            </button>
+          </div>
+        )}
       </div>
 
       {/* KPI Quick Badges - Guaranteed identical 3-row layout and uniform heights */}
@@ -543,8 +681,8 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
       </div>
 
       {/* 1. HISTOGRAM SECTION */}
-      {(viewMode === "HISTOGRAM" || viewMode === "BOTH") && (
-        <div className="space-y-3">
+      {(printMode || viewMode === "HISTOGRAM" || viewMode === "BOTH") && (
+        <div className="space-y-3 break-inside-avoid print:break-inside-avoid">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-indigo-500"></span>
@@ -575,66 +713,77 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
             </div>
           </div>
 
-          <div className="h-[320px] w-full pt-4 min-w-0 min-h-[320px]">
-            <ResponsiveContainer width="100%" height={280} minWidth={100} minHeight={250} debounce={50}>
-              <BarChart
-                data={histogramData}
-                margin={{ top: 25, right: 25, left: -10, bottom: 20 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-slate-200 dark:stroke-slate-700" />
-                <XAxis
-                  dataKey="range"
-                  tick={{ fill: "#64748b", fontSize: 11 }}
-                  label={{
-                    value: "Rentang Nilai Ujian",
-                    position: "insideBottom",
-                    offset: -12,
-                    fill: "#64748b",
-                    fontSize: 11,
-                  }}
-                />
-                <YAxis
-                  allowDecimals={false}
-                  tick={{ fill: "#64748b", fontSize: 11 }}
-                  label={{
-                    value: "Jumlah Siswa",
-                    angle: -90,
-                    position: "insideLeft",
-                    offset: 15,
-                    fill: "#64748b",
-                    fontSize: 11,
-                  }}
-                />
-                <Tooltip
-                  wrapperStyle={{ pointerEvents: "auto" }}
-                  content={({ active, payload }) => {
-                    if (active && payload && payload.length) {
-                      const data = payload[0].payload;
-                      return <HistogramTooltipContent data={data} />;
-                    }
-                    return null;
-                  }}
-                />
-                <Bar dataKey="count" radius={[6, 6, 0, 0]}>
-                  {histogramData.map((entry, index) => {
-                    let fillColor = "#10b981"; // Emerald for passed
-                    if (entry.status === "BELOW") {
-                      fillColor = "#f43f5e"; // Rose for below KKM
-                    } else if (entry.status === "MIXED") {
-                      fillColor = "#6366f1"; // Indigo for mixed/KKM border
-                    }
-                    return <Cell key={`cell-${index}`} fill={fillColor} />;
-                  })}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+          {printMode ? (
+            <div className="bg-slate-50 rounded-xl p-3 border border-slate-200">
+              {renderStaticHistogramSvg()}
+            </div>
+          ) : (
+            <>
+              <div className="print:hidden h-[320px] w-full pt-4 min-w-0 min-h-[320px]">
+                <ResponsiveContainer width="100%" height={280} minWidth={100} minHeight={250} debounce={50}>
+                  <BarChart
+                    data={histogramData}
+                    margin={{ top: 25, right: 25, left: -10, bottom: 20 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-slate-200 dark:stroke-slate-700" />
+                    <XAxis
+                      dataKey="range"
+                      tick={{ fill: "#64748b", fontSize: 11 }}
+                      label={{
+                        value: "Rentang Nilai Ujian",
+                        position: "insideBottom",
+                        offset: -12,
+                        fill: "#64748b",
+                        fontSize: 11,
+                      }}
+                    />
+                    <YAxis
+                      allowDecimals={false}
+                      tick={{ fill: "#64748b", fontSize: 11 }}
+                      label={{
+                        value: "Jumlah Siswa",
+                        angle: -90,
+                        position: "insideLeft",
+                        offset: 15,
+                        fill: "#64748b",
+                        fontSize: 11,
+                      }}
+                    />
+                    <Tooltip
+                      wrapperStyle={{ pointerEvents: "auto" }}
+                      content={({ active, payload }) => {
+                        if (active && payload && payload.length) {
+                          const data = payload[0].payload;
+                          return <HistogramTooltipContent data={data} />;
+                        }
+                        return null;
+                      }}
+                    />
+                    <Bar dataKey="count" radius={[6, 6, 0, 0]} isAnimationActive={false}>
+                      {histogramData.map((entry, index) => {
+                        let fillColor = "#10b981"; // Emerald for passed
+                        if (entry.status === "BELOW") {
+                          fillColor = "#f43f5e"; // Rose for below KKM
+                        } else if (entry.status === "MIXED") {
+                          fillColor = "#6366f1"; // Indigo for mixed/KKM border
+                        }
+                        return <Cell key={`cell-${index}`} fill={fillColor} />;
+                      })}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="hidden print:block bg-slate-50 rounded-xl p-3 border border-slate-200">
+                {renderStaticHistogramSvg()}
+              </div>
+            </>
+          )}
         </div>
       )}
 
       {/* 2. BOX PLOT SECTION */}
-      {(viewMode === "BOXPLOT" || viewMode === "BOTH") && (
-        <div className="space-y-3 pt-2">
+      {(printMode || viewMode === "BOXPLOT" || viewMode === "BOTH") && (
+        <div className="space-y-3 pt-2 break-inside-avoid print:break-inside-avoid">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
@@ -668,12 +817,17 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
           </div>
 
           {/* Responsive SVG Box Plot */}
-          <div className="bg-slate-50 dark:bg-slate-800/40 rounded-xl p-4 border border-slate-100 dark:border-slate-800 overflow-x-auto custom-scrollbar">
-            <div className="min-w-[620px]">
+          <div
+            className={
+              printMode
+                ? "bg-slate-50 rounded-xl p-3 border border-slate-200 overflow-visible"
+                : "bg-slate-50 dark:bg-slate-800/40 rounded-xl p-4 border border-slate-100 dark:border-slate-800 overflow-x-auto custom-scrollbar print:overflow-visible"
+            }
+          >
+            <div className={printMode ? "w-full" : "min-w-[620px] print:min-w-0 print:w-full"}>
               <svg
                 viewBox={`0 0 ${boxPlotSvgWidth} ${boxPlotSvgHeight}`}
-                className="w-full h-auto"
-                style={{ overflow: "visible" }}
+                className="w-full h-auto block"
               >
                 {/* Horizontal Background Grid Lines for 0..100 */}
                 {Array.from({ length: 11 }, (_, i) => i * 10).map((tick) => {
@@ -851,7 +1005,7 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
                         fill="#9333ea"
                         stroke="#ffffff"
                         strokeWidth="2"
-                        className="animate-pulse"
+                        className={printMode ? undefined : "animate-pulse"}
                       />
                       <circle
                         cx={ox}
