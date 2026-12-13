@@ -2231,6 +2231,91 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $uc_cron$;
 
+-- ====================================================================
+-- RPC 7: Penghapusan Ujian Secara Atomik & Terotorisasi
+-- Menghapus anak tabel (registered_students, results) dan baris exams
+-- dalam satu transaksi aman untuk pembuat soal, super_admin, atau admin_sekolah.
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public.teacher_delete_exam(
+    p_exam_code TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_exam RECORD;
+    v_caller_role TEXT;
+    v_caller_school TEXT;
+    v_is_allowed BOOLEAN := FALSE;
+    v_deleted_students INT := 0;
+    v_deleted_results INT := 0;
+    v_deleted_exams INT := 0;
+BEGIN
+    IF v_clean_code = '' THEN
+        RAISE EXCEPTION 'Kode ujian wajib diisi.' USING ERRCODE = '22023';
+    END IF;
 
+    SELECT code, author_id, school
+    INTO v_exam
+    FROM public.exams
+    WHERE UPPER(TRIM(code)) = v_clean_code
+    LIMIT 1;
 
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object(
+            'success', TRUE,
+            'already_deleted', TRUE,
+            'deleted_code', v_clean_code
+        );
+    END IF;
 
+    IF auth.role() = 'service_role' OR current_user IN ('postgres', 'supabase_admin') THEN
+        v_is_allowed := TRUE;
+    ELSIF auth.uid() IS NOT NULL THEN
+        IF v_exam.author_id = auth.uid() THEN
+            v_is_allowed := TRUE;
+        ELSE
+            SELECT role, school
+            INTO v_caller_role, v_caller_school
+            FROM public.profiles
+            WHERE id = auth.uid()
+            LIMIT 1;
+
+            IF v_caller_role = 'super_admin' THEN
+                v_is_allowed := TRUE;
+            ELSIF v_caller_role = 'admin_sekolah'
+               AND NULLIF(TRIM(COALESCE(v_caller_school, '')), '') IS NOT NULL
+               AND LOWER(TRIM(v_caller_school)) = LOWER(TRIM(COALESCE(v_exam.school, ''))) THEN
+                v_is_allowed := TRUE;
+            END IF;
+        END IF;
+    END IF;
+
+    IF NOT v_is_allowed THEN
+        RAISE EXCEPTION 'UNAUTHORIZED: Anda tidak memiliki izin untuk menghapus ujian ini.' USING ERRCODE = '42501';
+    END IF;
+
+    DELETE FROM public.registered_students WHERE UPPER(TRIM(exam_code)) = v_clean_code;
+    GET DIAGNOSTICS v_deleted_students = ROW_COUNT;
+
+    DELETE FROM public.results WHERE UPPER(TRIM(exam_code)) = v_clean_code;
+    GET DIAGNOSTICS v_deleted_results = ROW_COUNT;
+
+    DELETE FROM public.exams WHERE UPPER(TRIM(code)) = v_clean_code;
+    GET DIAGNOSTICS v_deleted_exams = ROW_COUNT;
+
+    RETURN jsonb_build_object(
+        'success', TRUE,
+        'deleted_code', v_clean_code,
+        'deleted_students', v_deleted_students,
+        'deleted_results', v_deleted_results,
+        'deleted_exams', v_deleted_exams
+    );
+END;
+$uc_func$;
+
+REVOKE ALL ON FUNCTION public.teacher_delete_exam(TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.teacher_delete_exam(TEXT) TO authenticated, service_role;

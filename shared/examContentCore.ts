@@ -190,6 +190,8 @@ export function sanitizeConfigForStudent(config: any, status?: string): Record<s
     }));
   }
 
+  delete clean.removedTargetClasses;
+
   if (status === 'closed') {
     clean.isFinished = true;
   }

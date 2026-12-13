@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import type { Question, QuestionType, ExamConfig, ChartData, RegisteredStudentConfig, DailyExamSession } from '../types';
 import { parseList, isAnswerMatch, repairGeometrySvgInHtml } from '../components/teacher/examUtils';
+import {
+    removeTargetClassFromExamConfig,
+    unmarkRemovedTargetClasses,
+} from '../components/teacher/dailySessionClassUtils';
 import { useExamEditorUIStore, type ChartTarget } from './examEditorUIStore';
 import { detectUserIndonesianTimezone } from '../utils/timezoneUtils';
 
@@ -40,7 +44,7 @@ interface ExamEditorState {
     // Mutator actions
     handleAddClassTag: (newTag: string) => void;
     handleAddClassTags: (newTags: string[]) => void;
-    removeClassTag: (tag: string) => void;
+    removeClassTag: (tag: string, hostSchool?: string) => void;
     setRegisteredStudents: (students: RegisteredStudentConfig[]) => void;
     addRegisteredStudents: (newStudents: RegisteredStudentConfig[]) => void;
     addDailySession: (session?: Partial<DailyExamSession>) => void;
@@ -123,6 +127,7 @@ export const DEFAULT_EXAM_CONFIG: ExamConfig = {
     subject: 'Lainnya',
     classLevel: 'Lainnya',
     targetClasses: [],
+    removedTargetClasses: [],
     registeredStudents: [],
     enableDailyWindow: false,
     dailySessions: [],
@@ -194,6 +199,13 @@ export const useExamEditorStore = create<ExamEditorState>()(
             if (!state.config.targetClasses?.includes(newTag)) {
                 state.config.targetClasses = [...(state.config.targetClasses || []), newTag];
             }
+            if (Array.isArray(state.config.removedTargetClasses) && state.config.removedTargetClasses.length > 0) {
+                state.config.removedTargetClasses = unmarkRemovedTargetClasses(
+                    state.config.removedTargetClasses,
+                    [newTag],
+                    (state.config as any).authorSchool || (state.config as any).schoolName,
+                );
+            }
             useExamEditorUIStore.getState().setClassTagInput('');
         }),
 
@@ -201,10 +213,17 @@ export const useExamEditorStore = create<ExamEditorState>()(
             const current = state.config.targetClasses || [];
             const merged = Array.from(new Set([...current, ...newTags]));
             state.config.targetClasses = merged;
+            if (Array.isArray(state.config.removedTargetClasses) && state.config.removedTargetClasses.length > 0) {
+                state.config.removedTargetClasses = unmarkRemovedTargetClasses(
+                    state.config.removedTargetClasses,
+                    newTags,
+                    (state.config as any).authorSchool || (state.config as any).schoolName,
+                );
+            }
         }),
 
-        removeClassTag: (tag) => set((state) => {
-            state.config.targetClasses = state.config.targetClasses?.filter(t => t !== tag) || [];
+        removeClassTag: (tag, hostSchool) => set((state) => {
+            state.config = removeTargetClassFromExamConfig(state.config, tag, hostSchool);
         }),
 
         setRegisteredStudents: (students) => set((state) => {

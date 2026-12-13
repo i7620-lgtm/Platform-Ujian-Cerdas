@@ -1,5 +1,5 @@
 import {
-  resolveSchoolAndClassFromTag,
+  reconcileSchoolRegistrationRecordWithConfig,
   type SupplementalSchoolRecord,
 } from './schoolRegistrationCore.ts';
 import {
@@ -274,73 +274,24 @@ export async function reconcileTursoSchoolRegistrationsWithExamConfig(
     const existingRegs = await fetchTursoSchoolRegistrations(code);
     if (!existingRegs || existingRegs.length === 0) return true;
 
-    const activeDailySessions: any[] = Array.isArray(activeConfig.dailySessions)
-      ? activeConfig.dailySessions
-      : [];
-    const activeSessionsById = new Map<string, any>();
-    for (const sess of activeDailySessions) {
-      if (sess && sess.id) {
-        activeSessionsById.set(String(sess.id), sess);
-      }
-    }
-
     const statements: Array<{ sql: string; args?: Array<string | number | null | undefined> }> = [];
 
     for (const rec of existingRegs) {
       if (!rec || !rec.schoolName) continue;
       const schoolKey = String(rec.schoolName).trim().replace(/\s+/g, ' ').toLowerCase();
+      const updatedRecord = reconcileSchoolRegistrationRecordWithConfig(rec, activeConfig);
 
-      // Find all sessions in activeDailySessions that strictly belong to this school
-      const matchingActiveSessions = activeDailySessions.filter((sess) => {
-        if (Array.isArray(sess.targetClasses)) {
-          if (
-            sess.targetClasses.some(
-              (tc: string) =>
-                resolveSchoolAndClassFromTag(tc, '').schoolName.toLowerCase() === schoolKey
-            )
-          ) {
-            return true;
-          }
-        }
-        const sessNameLower = String(sess.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
-        if (
-          sessNameLower &&
-          (sessNameLower === schoolKey || sessNameLower.startsWith(`${schoolKey} - `))
-        ) {
-          return true;
-        }
-        return false;
-      });
-
-      const reconciledLinks = (Array.isArray(rec.existingSessionLinks) ? rec.existingSessionLinks : [])
-        .map((link) => {
-          const activeSess = activeSessionsById.get(String(link?.sessionId || ''));
-          if (!activeSess) return null;
-          const activeTargets = new Set<string>(
-            Array.isArray(activeSess.targetClasses) ? activeSess.targetClasses : []
-          );
-          const filteredClasses = (Array.isArray(link.targetClasses) ? link.targetClasses : []).filter(
-            (tc) => activeTargets.has(tc)
-          );
-          if (filteredClasses.length === 0) return null;
-          return {
-            sessionId: link.sessionId,
-            targetClasses: filteredClasses,
-          };
-        })
-        .filter((x): x is { sessionId: string; targetClasses: string[] } => x !== null);
-
-      // Update rec.sessions and rec.existingSessionLinks to match author's active schedule
-      const updatedRecord: SupplementalSchoolRecord = {
-        ...rec,
-        sessions: matchingActiveSessions,
-        existingSessionLinks: reconciledLinks,
-      };
-
-      statements.push({
-        sql: `UPDATE turso_school_registrations SET payload_json = ?, updated_at = ? WHERE exam_code = ? AND school_key = ?`,
-        args: [JSON.stringify(updatedRecord), Date.now(), code, schoolKey],
-      });
+      if (!updatedRecord) {
+        statements.push({
+          sql: `DELETE FROM turso_school_registrations WHERE exam_code = ? AND school_key = ?`,
+          args: [code, schoolKey],
+        });
+      } else {
+        statements.push({
+          sql: `UPDATE turso_school_registrations SET payload_json = ?, updated_at = ? WHERE exam_code = ? AND school_key = ?`,
+          args: [JSON.stringify(updatedRecord), Date.now(), code, schoolKey],
+        });
+      }
     }
 
     if (statements.length > 0) {

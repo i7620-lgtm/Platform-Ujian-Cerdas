@@ -10,7 +10,7 @@ import {
 export const useArchiveExam = (
   teacherProfile: TeacherProfile,
   deleteExam: (code: string) => Promise<void>,
-  onRefreshExams: () => Promise<void>,
+  onRefreshExams: (force?: boolean) => Promise<void>,
   setIsLoadingArchive: (loading: boolean) => void,
 ) => {
   const handleArchiveExam = async (exam: Exam) => {
@@ -104,10 +104,13 @@ export const useArchiveExam = (
         return;
       }
 
-      const { backupUrl } = await storageService.performFullArchive(fullExam);
+      const { backupUrl, sqlDeleted } = await storageService.performFullArchive(fullExam);
 
-      await deleteExam(fullExam.code);
-      onRefreshExams();
+      if (!sqlDeleted) {
+        await deleteExam(fullExam.code);
+      } else {
+        await onRefreshExams(true);
+      }
 
       if (backupUrl) {
         const link = document.createElement("a");
@@ -127,6 +130,7 @@ export const useArchiveExam = (
       }
     } catch (e: unknown) {
       console.error(e);
+      await onRefreshExams(true).catch(() => {});
       await showAlertModal({
         title: "Gagal Memproses Arsip",
         message: "Gagal memproses arsip: " + (e instanceof Error ? e.message : String(e)),
