@@ -714,6 +714,68 @@ export function buildQuestionReferenceSection(
   return blocks.join("\n\n");
 }
 
+export const AI_ANALYSIS_BATCH_SIZE = 4;
+
+/**
+ * Membagi daftar target analisis ke beberapa batch kecil (maksimal 4 target per batch)
+ * agar balasan AI luar tidak melebihi batas panjang output atau berhenti di target pertama.
+ */
+export function chunkAnalysisTargets(
+  targets: AnalysisTargetOption[],
+  batchSize: number = AI_ANALYSIS_BATCH_SIZE,
+): AnalysisTargetOption[][] {
+  if (!targets || targets.length === 0) return [];
+  const safeSize = Math.max(1, batchSize);
+  const batches: AnalysisTargetOption[][] = [];
+  for (let i = 0; i < targets.length; i += safeSize) {
+    batches.push(targets.slice(i, i + safeSize));
+  }
+  return batches;
+}
+
+/**
+ * Menyusun prompt lanjutan ringkas untuk batch berikutnya (tanpa perlu unggah ulang PDF)
+ * sehingga pengguna dapat menempel prompt ini di sesi chat AI yang sama.
+ */
+export function buildBatchContinuationPrompt(
+  nextBatchTargets: AnalysisTargetOption[],
+  batchNumber: number,
+  totalBatches: number,
+  subject?: string,
+): string {
+  const cleanSubject = stripHtmlToPlainText(subject) || "Ujian Ini";
+  const targetListLines = nextBatchTargets
+    .map((t, idx) => `${idx + 1}. "${t.key}" (${t.label} - ${t.studentCount} Siswa)`)
+    .join("\n");
+
+  const jsonTemplateExample = `\`\`\`json
+{
+${nextBatchTargets
+  .map(
+    (t) =>
+      `  "${t.key}": "# LAPORAN ANALISIS ${t.label.toUpperCase()}\\n\\n## 1. RINGKASAN EKSEKUTIF\\n..."`,
+  )
+  .join(",\n")}
+}
+\`\`\``;
+
+  return `
+Lanjutkan analisis ${cleanSubject} berdasarkan dokumen PDF yang sudah diunggah pada chat ini untuk **BATCH ${batchNumber} dari ${totalBatches}**.
+
+KERJAKAN SELURUH ${nextBatchTargets.length} TARGET BERIKUT DALAM SATU BLOK JSON INI (JANGAN berhenti di 1 target atau menyingkat kelas):
+${targetListLines}
+
+ATURAN WAJIB BATCH ${batchNumber}:
+1. Gunakan data statistik, daftar 4-tier siswa, log data ganda, penanda nilai 0, serta Bank Naskah Soal Lengkap pada PDF untuk setiap target di atas.
+2. Setiap target wajib memuat 5 bagian lengkap (1. Ringkasan Eksekutif Mean vs Median & catatan nilai 0/ganda; 2. Bedah Mikro Butir Soal Kritis < 60% & audit kunci < 35%; 3. Tabel Matriks Intervensi Berjenjang 5 kolom dengan isolasi siswa kelas terkait saja; 4. 3 Rekomendasi Manajemen Kelas; 5. Bank Soal Remedial & Pengayaan HOTS siap pakai).
+3. Gunakan MARKDOWN murni tanpa tag HTML (<p>, <br>, dll.).
+4. KEAMANAN PARSING JSON: Gunakan \\n untuk baris baru, hindari tanda kutip ganda (") di dalam isi kalimat Markdown (pakai tanda kutip tunggal '...' atau escape \\"), dan pastikan JSON valid hingga tanda '}' penutup.
+
+Hasilkan HANYA SATU BLOK KODE JSON VALID persis dengan kunci berikut:
+${jsonTemplateExample}
+`.trim();
+}
+
 /**
  * Merumuskan prompt analisis pedagogis terstruktur (format JSON) dari data hasil ujian
  * untuk diproses oleh AI luar (ChatGPT, Claude, Gemini, DeepSeek, dll.)
@@ -724,6 +786,10 @@ export function buildArchiveAnalysisPrompt(
   targetsToInclude: AnalysisTargetOption[]
 ): string {
   const isBatch = targetsToInclude.length > 1;
+  const batches = chunkAnalysisTargets(targetsToInclude, AI_ANALYSIS_BATCH_SIZE);
+  const isMultiTurnBatch = batches.length > 1;
+  const firstBatchTargets = isMultiTurnBatch ? batches[0] : targetsToInclude;
+
   const cleanSubject = stripHtmlToPlainText(exam.config.subject) || "Umum";
   const cleanJenjang = stripHtmlToPlainText(exam.config.jenjang || exam.config.classLevel) || "Kurikulum Merdeka";
   const cleanExamType = stripHtmlToPlainText(exam.config.examType) || "Ujian Standar";
@@ -740,7 +806,7 @@ export function buildArchiveAnalysisPrompt(
 
   const questionReferenceText = buildQuestionReferenceSection(exam, uniqueScopedStudents);
 
-  const targetBlocks = targetsToInclude.map((target) => {
+  const buildSingleTargetBlock = (target: AnalysisTargetOption): string => {
     const stats = extractTargetStats(exam, results, target);
     const zeroMap = new Map<string, ZeroScoreStudentInfo>();
     stats.zeroScoreStudents.forEach((z) => {
@@ -825,24 +891,53 @@ ${
     : "Seluruh butir soal memiliki tingkat kebenaran >= 60%."
 }
 `;
-  });
+  };
 
-  const jsonTemplateExample = isBatch
-    ? `\`\`\`json
+  const targetSectionContent = isMultiTurnBatch
+    ? batches
+        .map((batchTargets, bIdx) => {
+          const batchNum = bIdx + 1;
+          const headerNote =
+            batchNum === 1
+              ? `BATCH ${batchNum} DARI ${batches.length} (${batchTargets.length} TARGET - KERJAKAN LENGKAP PADA BALASAN PERTAMA)`
+              : `BATCH ${batchNum} DARI ${batches.length} (${batchTargets.length} TARGET - KERJAKAN SAAT DIMINTA PADA PROMPT LANJUTAN)`;
+          return `=== ${headerNote} ===\n${batchTargets.map(buildSingleTargetBlock).join("\n")}`;
+        })
+        .join("\n\n")
+    : targetsToInclude.map(buildSingleTargetBlock).join("\n");
+
+  const jsonTemplateExample =
+    firstBatchTargets.length > 1 || isBatch
+      ? `\`\`\`json
 {
-${targetsToInclude.map((t) => `  "${t.key}": "# LAPORAN ANALISIS ${t.label.toUpperCase()}\\n\\n## 1. RINGKASAN EKSEKUTIF\\n..."`).join(",\n")}
+${firstBatchTargets.map((t) => `  "${t.key}": "# LAPORAN ANALISIS ${t.label.toUpperCase()}\\n\\n## 1. RINGKASAN EKSEKUTIF\\n..."`).join(",\n")}
 }
 \`\`\``
-    : `\`\`\`json
+      : `\`\`\`json
 {
-  "${targetsToInclude[0]?.key || "OVERALL"}": "# LAPORAN ANALISIS ${targetsToInclude[0]?.label.toUpperCase() || "UMUM"}\\n\\n## 1. RINGKASAN EKSEKUTIF\\n..."
+  "${firstBatchTargets[0]?.key || "OVERALL"}": "# LAPORAN ANALISIS ${firstBatchTargets[0]?.label.toUpperCase() || "UMUM"}\\n\\n## 1. RINGKASAN EKSEKUTIF\\n..."
 }
 \`\`\``;
+
+  const batchWorkflowSection = isMultiTurnBatch
+    ? `
+==================================================
+MEKANISME PENGERJAAN BERTAHAP (${batches.length} BATCH) - WAJIB DIIKUTI!
+==================================================
+Dokumen ini berisi ${targetsToInclude.length} target yang terbagi menjadi ${batches.length} batch (maksimal ${AI_ANALYSIS_BATCH_SIZE} target per batch) agar balasan tidak terpotong batas panjang output.
+1. PADA BALASAN PERTAMA INI, WAJIB hasilkan JSON VALID yang berisi SELURUH ${firstBatchTargets.length} target pada **BATCH 1**:
+${firstBatchTargets.map((t, i) => `   - ${i + 1}. "${t.key}" (${t.label})`).join("\n")}
+2. DILARANG KERAS berhenti hanya setelah target pertama ("OVERALL") atau menyingkat kelas di Batch 1! Pastikan seluruh ${firstBatchTargets.length} kunci Batch 1 tertulis lengkap di dalam 1 blok JSON ini.
+3. JANGAN mencoba memaksakan seluruh ${targetsToInclude.length} target sekaligus dalam balasan pertama ini. Setelah Anda menyelesaikan Batch 1, pengguna akan mengirim prompt lanjutan singkat di sesi chat yang sama untuk Batch 2 hingga Batch ${batches.length}.
+`
+    : "";
 
   const globalAuditNote =
     globalDuplicateMerges.length > 0
       ? `Catatan Audit Global: Dari ${totalRawEntries} entri mentah ditemukan ${globalDuplicateMerges.length} nama siswa ganda yang telah disatukan otomatis ke nilai tertinggi menjadi ${uniqueScopedStudents.length} peserta unik.`
       : `Total peserta unik terverifikasi: ${uniqueScopedStudents.length} siswa (tidak ditemukan entri ganda).`;
+
+  const keysRequiredNow = firstBatchTargets.map((t) => `"${t.key}"`).join(", ");
 
   return `
 Anda adalah seorang Pakar Evaluasi Pendidikan & Konsultan Diagnostik Pembelajaran Kurikulum Merdeka.
@@ -856,8 +951,8 @@ INFORMASI UJIAN & KUALITAS DATA
 - Jumlah Soal Aktif: ${(exam.questions || []).filter((q) => q.questionType !== "INFO" && q.questionType !== "QUESTIONNAIRE").length} Butir Soal
 - Jumlah Peserta Unik (Tanpa Penghitungan Ganda): ${uniqueScopedStudents.length} Siswa
 - Status Konsolidasi Data: ${globalAuditNote}
-- Cakupan Analisis: ${targetsToInclude.map((t) => t.label).join(", ")}
-
+- Cakupan Analisis Total (${targetsToInclude.length} Target): ${targetsToInclude.map((t) => t.label).join(", ")}
+${batchWorkflowSection}
 ==================================================
 ATURAN PENANGANAN ANOMALI DATA (WAJIB DIPATUHI AI)
 ==================================================
@@ -874,7 +969,7 @@ ${questionReferenceText || "Tidak ada butir soal ber-skor yang tersedia."}
 ==================================================
 DATA STATISTIK PER TARGET ANALISIS
 ==================================================
-${targetBlocks.join("\n")}
+${targetSectionContent}
 
 ==================================================
 STRUKTUR ISI LAPORAN UNTUK SETIAP TARGET
@@ -892,14 +987,15 @@ INSTRUKSI FORMATTING KETAT (CRITICAL RULES)
 1. DILARANG KERAS MENYERTAKAN TAG HTML (seperti <p>, <br>, <span>, <div>) ATAU SINTAKS KURUNG SIKU ARRAY (seperti ["..."]).
 2. Seluruh teks laporan di dalam string JSON harus MURNI menggunakan sintaks MARKDOWN standar.
 3. ISOLASI SISWA PER KELAS: Pada Bagian 3 (MATRIKS INTERVENSI BERJENJANG), kolom "Daftar Siswa Terkait" untuk setiap target kelas HANYA BOLEH memuat nama-nama siswa yang terdaftar dalam tier kompetensi target tersebut. DILARANG KERAS mencampur nama siswa antar-kelas!
-4. Hasilkan HANYA SATU BLOK KODE JSON VALID berformat persis seperti berikut:
+4. KEAMANAN PARSING JSON: Di dalam teks laporan Markdown, hindari menuliskan tanda kutip ganda (") mentah yang tidak di-escape—gunakan kutip tunggal ('...') atau cetak miring (*...*), atau wajib escape menjadi \\". Selalu gunakan \\n untuk baris baru dan JANGAN memutus JSON sebelum tanda '}' penutup.
+5. Hasilkan HANYA SATU BLOK KODE JSON VALID berformat persis seperti berikut:
 
 ${jsonTemplateExample}
 
 PENTING:
-- Pastikan kunci JSON SAMA PERSIS dengan KEY TARGET di atas (${targetsToInclude.map((t) => `"${t.key}"`).join(", ")}).
-- Isi nilai dari setiap kunci JSON adalah teks laporan lengkap berformat MARKDOWN yang rapi.
-- Gunakan \\n untuk baris baru dalam string JSON.
+- Pastikan seluruh kunci target ${isMultiTurnBatch ? "BATCH 1" : "terpilih"} berikut ADA LENGKAP di JSON balasan ini: ${keysRequiredNow}.
+${firstBatchTargets.length > 1 ? `- DILARANG berhenti setelah 1 target saja—sertakan seluruh ${firstBatchTargets.length} kunci di atas dalam 1 JSON valid!` : "- Sertakan isi laporan lengkap berformat MARKDOWN yang rapi."}
+- Gunakan \\n untuk baris baru dalam string JSON dan pastikan JSON valid agar aplikasi dapat langsung memformatnya otomatis.
 `.trim();
 }
 

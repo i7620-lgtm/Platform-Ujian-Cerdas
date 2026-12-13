@@ -10,13 +10,17 @@ import {
 } from "../components/teacher/examUtils";
 import { checkAnswerStatus, normalizeQuestion } from "../components/teacher/archive/archiveUtils";
 import {
+  AI_ANALYSIS_BATCH_SIZE,
   buildArchiveAnalysisPrompt,
+  buildBatchContinuationPrompt,
+  chunkAnalysisTargets,
   cleanAlienStudentsFromClassReport,
   deduplicateStudentResults,
   extractTargetStats,
   formatCorrectAnswerSummary,
   getUniqueTargetStudentCount,
 } from "../components/teacher/archive/archivePromptBuilder";
+import { parseAiBatchResponse } from "../components/teacher/archive/archiveAiResponseParser";
 import type { Exam, Question, Result } from "../types";
 
 const makeBaseExam = (questions: Exam["questions"]): Exam => ({
@@ -495,5 +499,97 @@ describe("Exam Scoring & Question Matching", () => {
     const cleanedReport = cleanAlienStudentsFromClassReport(rawReport, stats6a.tierPerluBimbingan);
     expect(cleanedReport).toContain("Desak (Nilai 0 - Lembar Kosong)");
     expect(cleanedReport).not.toContain("Siswa Kelas Lain");
+  });
+
+  it("batches >4 targets into sequential chunks, generates continuation prompts, and recovers broken/wrapped JSON without dumping raw JSON as markdown", () => {
+    const exam = makeBaseExam([
+      {
+        id: "q1",
+        questionType: "MULTIPLE_CHOICE",
+        questionText: "Soal contoh 1?",
+        options: ["A", "B", "C"],
+        correctAnswer: "A",
+      },
+    ]);
+
+    const targets = [
+      { key: "OVERALL", label: "Analisis Umum (Semua Kelas)", isOverall: true, studentCount: 5 },
+      { key: "school_SDN 1_class_6A", label: "Kelas 6A (SDN 1)", isOverall: false, schoolName: "SDN 1", className: "6A", studentCount: 1 },
+      { key: "school_SDN 1_class_6B", label: "Kelas 6B (SDN 1)", isOverall: false, schoolName: "SDN 1", className: "6B", studentCount: 1 },
+      { key: "school_SDN 2_class_6A", label: "Kelas 6A (SDN 2)", isOverall: false, schoolName: "SDN 2", className: "6A", studentCount: 1 },
+      { key: "school_SDN 2_class_6B", label: "Kelas 6B (SDN 2)", isOverall: false, schoolName: "SDN 2", className: "6B", studentCount: 1 },
+      { key: "school_SDN 3_class_6", label: "Kelas 6 (SDN 3)", isOverall: false, schoolName: "SDN 3", className: "6", studentCount: 1 },
+    ];
+
+    const sampleResults = [
+      makeResult({ q1: "A" }, { id: "r1", score: 100, student: { name: "Siswa Satu", class: "6A", schoolName: "SDN 1", studentId: "1" } }),
+      makeResult({ q1: "B" }, { id: "r2", score: 0, student: { name: "Siswa Dua", class: "6B", schoolName: "SDN 1", studentId: "2" } }),
+      makeResult({ q1: "A" }, { id: "r3", score: 100, student: { name: "Siswa Tiga", class: "6A", schoolName: "SDN 2", studentId: "3" } }),
+      makeResult({ q1: "B" }, { id: "r4", score: 0, student: { name: "Siswa Empat", class: "6B", schoolName: "SDN 2", studentId: "4" } }),
+      makeResult({ q1: "A" }, { id: "r5", score: 100, student: { name: "Siswa Lima", class: "6", schoolName: "SDN 3", studentId: "5" } }),
+    ];
+
+    // 1. Batch chunking membagi 6 target -> [4, 2]
+    const chunks = chunkAnalysisTargets(targets, AI_ANALYSIS_BATCH_SIZE);
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toHaveLength(4);
+    expect(chunks[1]).toHaveLength(2);
+
+    // 2. Prompt utama >4 target menginstruksikan Batch 1 penuh & melarang berhenti di OVERALL
+    const batchedPrompt = buildArchiveAnalysisPrompt(exam, sampleResults, targets);
+    expect(batchedPrompt).toContain("MEKANISME PENGERJAAN BERTAHAP (2 BATCH)");
+    expect(batchedPrompt).toContain("=== BATCH 1 DARI 2 (4 TARGET");
+    expect(batchedPrompt).toContain("=== BATCH 2 DARI 2 (2 TARGET");
+    expect(batchedPrompt).toContain("DILARANG KERAS berhenti hanya setelah target pertama");
+
+    // 3. Prompt lanjutan Batch 2 menyertakan tepat kunci Batch 2
+    const continuation = buildBatchContinuationPrompt(chunks[1], 2, 2, "Bahasa Indonesia");
+    expect(continuation).toContain("BATCH 2 dari 2");
+    expect(continuation).toContain('"school_SDN 2_class_6B"');
+    expect(continuation).toContain('"school_SDN 3_class_6"');
+    expect(continuation).not.toContain('"OVERALL"');
+
+    // 4. Parser mengekstrak JSON yang diawali/diakhiri teks pengantar tanpa code fence
+    const wrappedJson = `Berikut hasil analisis Batch 1 Anda:
+
+{
+  "OVERALL": "# LAPORAN UMUM\\n\\n## 1. RINGKASAN EKSEKUTIF\\n- Mean: 60\\n- Median: 100",
+  "school_SDN 2_class_6A": "# LAPORAN SDN 2 6A\\n\\n## 1. RINGKASAN EKSEKUTIF\\nSiswa Tiga tuntas."
+}
+
+Ketik lanjut untuk Batch 2.`;
+    const parsedWrapped = parseAiBatchResponse(wrappedJson, targets, exam, sampleResults, "OVERALL");
+    expect(parsedWrapped.isValid).toBe(true);
+    expect(parsedWrapped.hasMalformedJsonError).toBe(false);
+    expect(parsedWrapped.count).toBe(2);
+    expect(parsedWrapped.detectedAnalyses["OVERALL"]).toContain("# LAPORAN UMUM\n\n## 1. RINGKASAN EKSEKUTIF");
+    expect(parsedWrapped.detectedAnalyses["OVERALL"]).not.toContain('{"OVERALL"');
+    expect(parsedWrapped.detectedAnalyses["school_SDN 2_class_6A"]).toContain("Siswa Tiga tuntas.");
+
+    // 5. Parser memulihkan JSON yang gagal JSON.parse akibat kutip ganda tak ter-escape dan newline mentah (kasus Screenshot 2)
+    const brokenQuotesJson = `{
+  "OVERALL": "# LAPORAN ANALISIS UMUM\\n\\n## 1. RINGKASAN\\nJawaban "salah" terbanyak pada Soal #1.
+Silakan cek tindak lanjut."
+}`;
+    const recoveredBroken = parseAiBatchResponse(brokenQuotesJson, targets, exam, sampleResults, "OVERALL");
+    expect(recoveredBroken.isValid).toBe(true);
+    expect(recoveredBroken.hasMalformedJsonError).toBe(false);
+    expect(recoveredBroken.detectedAnalyses["OVERALL"]).toContain("# LAPORAN ANALISIS UMUM\n\n## 1. RINGKASAN");
+    expect(recoveredBroken.detectedAnalyses["OVERALL"]).toContain('Jawaban "salah" terbanyak');
+    expect(recoveredBroken.detectedAnalyses["OVERALL"]).not.toContain('"OVERALL":');
+
+    // 6. Payload JSON yang benar-benar rusak total DITOLAK (tidak pernah jatuh ke Markdown mentah)
+    const corruptedGarbage = `{ "broken_random": invalid_value_without_quotes\\n## 1. RINGKASAN }`;
+    const rejected = parseAiBatchResponse(corruptedGarbage, targets, exam, sampleResults, "OVERALL");
+    expect(rejected.isValid).toBe(false);
+    expect(rejected.hasMalformedJsonError).toBe(true);
+    expect(rejected.count).toBe(0);
+
+    // 7. Teks Markdown murni tetap didukung melalui fallback target tunggal
+    const plainMarkdown = `# LAPORAN KELAS 6 SDN 3\n\n## 1. RINGKASAN\nSeluruh siswa tuntas.`;
+    const mdParsed = parseAiBatchResponse(plainMarkdown, targets, exam, sampleResults, "school_SDN 3_class_6");
+    expect(mdParsed.isValid).toBe(true);
+    expect(mdParsed.usedManualFallback).toBe(true);
+    expect(mdParsed.detectedAnalyses["school_SDN 3_class_6"]).toContain("Seluruh siswa tuntas.");
   });
 });

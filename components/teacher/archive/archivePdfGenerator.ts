@@ -133,15 +133,17 @@ export async function generateArchivePromptPdf(
       continue;
     }
 
-    // Judul Bagian Utama & Sub-Header Soal
+    // Judul Bagian Utama & Sub-Header Soal / Batch
     if (
       rawLine.startsWith("TARGET KEY:") ||
       rawLine.startsWith("INFORMASI UJIAN") ||
+      rawLine.startsWith("MEKANISME PENGERJAAN BERTAHAP") ||
       rawLine.startsWith("ATURAN PENANGANAN ANOMALI") ||
       rawLine.startsWith("BANK NASKAH SOAL") ||
       rawLine.startsWith("DATA STATISTIK PER TARGET") ||
       rawLine.startsWith("STRUKTUR ISI LAPORAN") ||
       rawLine.startsWith("INSTRUKSI FORMATTING KETAT") ||
+      rawLine.startsWith("=== BATCH ") ||
       rawLine.startsWith("### Soal #")
     ) {
       const isQuestionHeader = rawLine.startsWith("### Soal #");
