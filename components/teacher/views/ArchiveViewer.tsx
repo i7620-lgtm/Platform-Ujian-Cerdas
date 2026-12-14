@@ -86,7 +86,6 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
     lowestScore,
     averageCompletionTime,
     handleGenerateAI,
-    handleDeleteAIAnalysis,
     handleSaveImportedAnalysisBatch,
     studentStatsMap,
   } = useArchiveViewerLogic({ archiveViewer: archiveViewerInstance, teacherProfile });
@@ -612,12 +611,10 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
             selectedClass={selectedClass}
             exam={exam}
             results={filteredResults}
-            teacherProfile={teacherProfile}
             ai_analyses={archiveData?.ai_analyses}
             aiAnalysisResult={aiAnalysisResult}
             activeAiSubTab={activeAiSubTab}
             onSelectAiSubTab={setActiveAiSubTab}
-            onDeleteAIAnalysis={handleDeleteAIAnalysis}
             onOpenTargetModal={handleOpenAiTargetModal}
             viewMode="CLASS_ONLY"
           />
@@ -631,12 +628,10 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
             selectedClass={selectedClass}
             exam={exam}
             results={filteredResults}
-            teacherProfile={teacherProfile}
             ai_analyses={archiveData?.ai_analyses}
             aiAnalysisResult={aiAnalysisResult}
             activeAiSubTab={activeAiSubTab}
             onSelectAiSubTab={setActiveAiSubTab}
-            onDeleteAIAnalysis={handleDeleteAIAnalysis}
             onOpenTargetModal={handleOpenAiTargetModal}
             viewMode="AI_ONLY"
           />

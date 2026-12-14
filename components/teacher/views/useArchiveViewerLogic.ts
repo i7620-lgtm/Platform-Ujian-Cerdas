@@ -7,7 +7,7 @@ import { storageService } from "../../../services/storage";
 import { useArchiveViewer } from "../useArchiveViewer";
 import type { AnalysisTargetItem } from "../archive/AiAnalysisTargetModal";
 import { deduplicateStudentResults } from "../archive/archivePromptBuilder";
-import { showAlertModal, showConfirmModal, showToast } from "../../../stores/feedbackStore";
+import { showAlertModal } from "../../../stores/feedbackStore";
 import {
   compareAbsentByDigits,
   compareClassNames,
@@ -24,8 +24,7 @@ interface UseArchiveViewerLogicProps {
 }
 
 export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArchiveViewerLogicProps) => {
-  const [aiAnalysisResult, setAiAnalysisResult] = React.useState<string | null>(null);
-  const [activeAiSubTab, setActiveAiSubTab] = React.useState<string>("OVERALL");
+  const [selectedAiSubTab, setActiveAiSubTab] = React.useState<string>("OVERALL");
   const [isTargetModalOpen, setIsTargetModalOpen] = React.useState(false);
   const [analysisTargets, setAnalysisTargets] = React.useState<AnalysisTargetItem[]>([]);
 
@@ -421,33 +420,27 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
         )
       : 0;
 
-  const getCurrentAnalysisKey = React.useCallback(() => {
-    if (selectedSchool === "ALL" && selectedClass === "ALL") {
-      return "OVERALL";
+  // Keep activeAiSubTab valid and derive aiAnalysisResult without effect cascading renders
+  const { activeAiSubTab, aiAnalysisResult } = React.useMemo(() => {
+    const analyses = archiveData?.ai_analyses;
+    if (!analyses) {
+      return { activeAiSubTab: selectedAiSubTab, aiAnalysisResult: null as string | null };
     }
-    return `school_${selectedSchool}_class_${selectedClass}`;
-  }, [selectedSchool, selectedClass]);
-
-  // Keep activeAiSubTab valid and sync aiAnalysisResult
-  React.useEffect(() => {
-    if (!archiveData?.ai_analyses) {
-      setAiAnalysisResult(null);
-      return;
-    }
-    const availableKeys = Object.keys(archiveData.ai_analyses);
+    const availableKeys = Object.keys(analyses);
     if (availableKeys.length === 0) {
-      setAiAnalysisResult(null);
-      return;
+      return { activeAiSubTab: selectedAiSubTab, aiAnalysisResult: null as string | null };
     }
-
-    if (!activeAiSubTab || !archiveData.ai_analyses[activeAiSubTab]) {
-      const defaultKey = availableKeys.includes("OVERALL") ? "OVERALL" : availableKeys[0];
-      setActiveAiSubTab(defaultKey);
-      setAiAnalysisResult(archiveData.ai_analyses[defaultKey] || null);
-    } else {
-      setAiAnalysisResult(archiveData.ai_analyses[activeAiSubTab] || null);
-    }
-  }, [archiveData, activeAiSubTab]);
+    const resolvedKey =
+      selectedAiSubTab && analyses[selectedAiSubTab]
+        ? selectedAiSubTab
+        : availableKeys.includes("OVERALL")
+          ? "OVERALL"
+          : availableKeys[0];
+    return {
+      activeAiSubTab: resolvedKey,
+      aiAnalysisResult: analyses[resolvedKey] || null,
+    };
+  }, [archiveData, selectedAiSubTab]);
 
   const saveArchiveToCloudSilently = React.useCallback(async (updatedData: ArchiveData) => {
     if (sourceType !== "CLOUD" || !currentCloudFilename) return;
@@ -555,50 +548,6 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
     handleOpenAiTargetModal();
   }, [handleOpenAiTargetModal]);
 
-  const handleDeleteAIAnalysis = async (targetKey?: string) => {
-    if (!archiveData || !archiveData.ai_analyses) return;
-    const keyToDelete = targetKey || activeAiSubTab || getCurrentAnalysisKey();
-    if (!archiveData.ai_analyses[keyToDelete]) return;
-
-    let targetLabel = "Analisis Umum";
-    if (keyToDelete !== "OVERALL") {
-      const match = keyToDelete.match(/school_.*_class_(.*)/);
-      targetLabel = match ? `Analisis Kelas ${match[1]}` : `Analisis ${keyToDelete}`;
-    }
-
-    const confirmed = await showConfirmModal({
-      title: "Hapus Analisis AI?",
-      message: `Apakah Anda yakin ingin menghapus ${targetLabel} ini dari arsip?`,
-      tone: "danger",
-      confirmLabel: "Hapus Analisis",
-    });
-    if (!confirmed) return;
-
-    const updatedAnalyses = { ...archiveData.ai_analyses };
-    delete updatedAnalyses[keyToDelete];
-
-    const updatedData: ArchiveData = {
-      ...archiveData,
-      ai_analyses: updatedAnalyses
-    };
-
-    setArchiveData(updatedData);
-
-    const remainingKeys = Object.keys(updatedAnalyses);
-    if (remainingKeys.length > 0) {
-      setActiveAiSubTab(remainingKeys[0]);
-    } else {
-      setActiveAiSubTab("");
-      setAiAnalysisResult(null);
-      if (archiveViewer.activeTab === "AI_ANALYSIS") {
-        archiveViewer.setActiveTab("CLASS_ANALYSIS");
-      }
-    }
-
-    saveArchiveToCloudSilently(updatedData);
-    showToast(`${targetLabel} berhasil dihapus dari arsip.`, "success");
-  };
-
   const handleSaveImportedAnalysisBatch = React.useCallback(
     async (analysesMap: Record<string, string>, primaryTargetKey: string) => {
       if (!archiveData) return;
@@ -659,7 +608,6 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
     lowestScore,
     averageCompletionTime,
     handleGenerateAI,
-    handleDeleteAIAnalysis,
     studentStatsMap,
   };
 };

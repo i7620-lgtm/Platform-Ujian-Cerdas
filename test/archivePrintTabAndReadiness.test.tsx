@@ -9,6 +9,7 @@ import {
   waitForPrintContainerReady,
 } from "../components/teacher/archive/archivePrintUtils";
 import { ArchivePrintLayout } from "../components/teacher/archive/ArchivePrintLayout";
+import { ArchiveClassAnalysis } from "../components/teacher/archive/ArchiveClassAnalysis";
 
 const mockExam: Exam = {
   code: "1KGPAR",
@@ -229,5 +230,92 @@ describe("Archive Print Tab Scoping & Readiness", () => {
     expect(aiView.container.textContent).toContain("Box Plot Sebaran & Identifikasi Pencilan");
     expect(aiView.container.textContent).not.toContain("Naskah Soal, Kunci Jawaban");
     aiView.unmount();
+  });
+
+  it("renders ArchiveClassAnalysis without Salin Teks, Cetak PDF, or Hapus buttons and prints only active sub-tab via ArchivePrintLayout", async () => {
+    const aiAnalyses = {
+      OVERALL: "## Ringkasan Umum\n\nSemua kelas tampil stabil.",
+      "school_SD Negeri 2 Padangsambian_class_6B": "## Analisis Khusus 6B\n\nFokus remedial pecahan $\\frac{1}{2}$.",
+    };
+
+    const onSelectAiSubTab = vi.fn();
+    const screenView = await renderIntoContainer(
+      <ArchiveClassAnalysis
+        classAnalysisData={[
+          {
+            schoolName: "SD Negeri 2 Padangsambian",
+            className: "6A",
+            studentCount: 10,
+            averageScore: 85,
+            averageTime: 645,
+            lowestScore: 85,
+            highestScore: 85,
+            passRate: 100,
+            passCount: 10,
+            questionTypeStats: [{ type: "MULTIPLE_CHOICE", typeName: "Pilihan Ganda", percentage: 70 }],
+          },
+          {
+            schoolName: "SD Negeri 2 Padangsambian",
+            className: "6B",
+            studentCount: 8,
+            averageScore: 65,
+            averageTime: 720,
+            lowestScore: 65,
+            highestScore: 65,
+            passRate: 0,
+            passCount: 0,
+            questionTypeStats: [{ type: "MULTIPLE_CHOICE", typeName: "Pilihan Ganda", percentage: 50 }],
+          },
+        ]}
+        uniqueSchools={["SD Negeri 2 Padangsambian"]}
+        selectedSchool="ALL"
+        selectedClass="ALL"
+        exam={mockExam}
+        results={mockResults}
+        ai_analyses={aiAnalyses}
+        activeAiSubTab="school_SD Negeri 2 Padangsambian_class_6B"
+        onSelectAiSubTab={onSelectAiSubTab}
+        viewMode="AI_ONLY"
+      />,
+    );
+
+    expect(screenView.container.textContent).toContain("Analisis Umum");
+    expect(screenView.container.textContent).toContain("Kelas 6B");
+    expect(screenView.container.textContent).toContain("Analisis Khusus 6B");
+    expect(screenView.container.textContent).not.toContain("Salin Teks");
+    expect(screenView.container.textContent).not.toContain("Cetak PDF");
+    expect(screenView.container.querySelector('button[title="Hapus analisis tab ini"]')).toBeNull();
+    expect(document.getElementById("ai-print-portal-root")).toBeNull();
+    screenView.unmount();
+
+    const printView = await renderIntoContainer(
+      <ArchivePrintLayout
+        activeTab="AI_ANALYSIS"
+        exam={mockExam}
+        allResults={mockResults}
+        filteredResults={mockResults}
+        selectedSchool="ALL"
+        selectedClass="ALL"
+        averageScore={76}
+        highestScore={85}
+        lowestScore={65}
+        totalStudents={mockResults.length}
+        averageCompletionTime={685}
+        categoryStats={[{ name: "Bilangan", percentage: 67 }]}
+        levelStats={[{ name: "L2", percentage: 67 }]}
+        questionTypeStats={[{ type: "MULTIPLE_CHOICE", typeName: "Pilihan Ganda", percentage: 67 }]}
+        uniqueSchools={["SD Negeri 2 Padangsambian"]}
+        questionAnalysisData={[]}
+        classAnalysisData={[]}
+        ai_analyses={aiAnalyses}
+        activeAiSubTab="school_SD Negeri 2 Padangsambian_class_6B"
+      />,
+    );
+
+    expect(printView.container.textContent).toContain("Analisis Khusus 6B");
+    expect(printView.container.textContent).toContain("Menganalisis hasil belajar 8 siswa terdaftar");
+    expect(printView.container.textContent).not.toContain("Ringkasan Umum");
+    expect(printView.container.querySelector(".katex")).not.toBeNull();
+    printView.unmount();
   });
 });
