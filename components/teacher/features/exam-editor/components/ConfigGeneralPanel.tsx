@@ -7,7 +7,6 @@ import {
 } from "../../../../Icons";
 import type { ExamConfig, RegisteredStudentConfig } from "../../../../../types";
 import { useExamEditorStore } from "../../../../../stores/examEditorStore";
-import { supabase } from "../../../../../lib/supabase";
 import {
   downloadStudentDataTemplate,
   parseStudentDataExcel,
@@ -93,26 +92,6 @@ export const ConfigGeneralPanel: React.FC<ConfigGeneralPanelProps> = ({
             store.addRegisteredStudents(formatted);
           } else {
             useExamEditorStore.getState().addRegisteredStudents(formatted);
-          }
-
-          const targetCode = examCode || store?.generatedCode;
-          if (targetCode) {
-            try {
-              const records = formatted.map((s) => ({
-                exam_code: targetCode,
-                school_name: s.school_name || parsed.schoolName || "",
-                class_name: s.class_name,
-                student_name: s.student_name,
-                absent_number: s.absent_number || null,
-                is_active: false,
-              }));
-              await supabase.from("registered_students").insert(records);
-            } catch (err) {
-              console.warn(
-                "Gagal sinkron data siswa ke Supabase langsung:",
-                err,
-              );
-            }
           }
         }
 

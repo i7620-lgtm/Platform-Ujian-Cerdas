@@ -1,7 +1,6 @@
 import React from "react";
 import type { Exam, Result } from "../../../../types";
-import { checkAnswerStatus } from "../archiveUtils";
-import { isAnswerMatch, parseList, sanitizeHtml } from "../../examUtils";
+import { evaluateQuestionAnswerStatus, isAnswerMatch, parseList, sanitizeHtml } from "../../examUtils";
 
 interface PrintItemDifficultyProps {
   exam: Exam;
@@ -86,9 +85,9 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
                               originalQ?.questionType ===
                               "COMPLEX_MULTIPLE_CHOICE"
                             ) {
-                              const sList = parseList(ans);
+                              const sList = parseList(ans, originalQ.options);
                               return sList.some((a) =>
-                                isAnswerMatch(a, opt, originalQ.questionType),
+                                isAnswerMatch(a, opt, originalQ.questionType, originalQ.options),
                               )
                                 ? acc + (c as number)
                                 : acc;
@@ -97,6 +96,7 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
                               ans,
                               opt,
                               originalQ?.questionType || "MULTIPLE_CHOICE",
+                              originalQ?.options,
                             )
                               ? acc + (c as number)
                               : acc;
@@ -111,15 +111,11 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
 
                         const isCorrect =
                           (originalQ?.questionType === "MULTIPLE_CHOICE" &&
-                            isAnswerMatch(
-                              originalQ.correctAnswer,
-                              opt,
-                              originalQ.questionType,
-                            )) ||
+                            evaluateQuestionAnswerStatus(originalQ, { [originalQ.id]: opt }) === "CORRECT") ||
                           (originalQ?.questionType ===
                             "COMPLEX_MULTIPLE_CHOICE" &&
-                            parseList(originalQ.correctAnswer).some((ans) =>
-                              isAnswerMatch(ans, opt, originalQ.questionType),
+                            parseList(originalQ.correctAnswer, originalQ.options).some((ans) =>
+                              isAnswerMatch(ans, opt, originalQ.questionType, originalQ.options),
                             ));
 
                         return (
@@ -168,9 +164,9 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
                                 ).map((_, pIdx) => String(parsed[pIdx] || "—"));
                                 structuredTokens = orderedValues;
                                 isCorrect =
-                                  originalQ.matchingPairs?.every(
-                                    (pair, pIdx) => parsed[pIdx] === pair.right,
-                                  ) ?? false;
+                                  evaluateQuestionAnswerStatus(originalQ, {
+                                    [originalQ.id]: ans,
+                                  }) === "CORRECT";
                               } else if (
                                 originalQ?.questionType === "TRUE_FALSE"
                               ) {
@@ -179,48 +175,37 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
                                   originalQ.trueFalseRows || []
                                 ).map((_, rIdx) => {
                                   const val = parsed[rIdx];
-                                  return val === true
+                                  return val === true || val === "true" || val === "Benar"
                                     ? "Benar"
-                                    : val === false
+                                    : val === false || val === "false" || val === "Salah"
                                       ? "Salah"
                                       : "—";
                                 });
                                 displayAns = orderedValues.join(", ");
                                 isCorrect =
-                                  originalQ.trueFalseRows?.every(
-                                    (row, rIdx) => parsed[rIdx] === row.answer,
-                                  ) ?? false;
+                                  evaluateQuestionAnswerStatus(originalQ, {
+                                    [originalQ.id]: ans,
+                                  }) === "CORRECT";
                               } else if (
                                 originalQ?.questionType ===
                                 "COMPLEX_MULTIPLE_CHOICE"
                               ) {
-                                const parsed = parseList(ans);
+                                const parsed = parseList(ans, originalQ.options);
                                 parsed.sort(
                                   (a, b) =>
                                     (originalQ.options || []).indexOf(a) -
                                     (originalQ.options || []).indexOf(b),
                                 );
                                 structuredTokens = parsed;
-                                const cList = parseList(
-                                  originalQ.correctAnswer || "",
-                                );
                                 isCorrect =
-                                  parsed.length === cList.length &&
-                                  parsed.every((s) =>
-                                    cList.some((c) =>
-                                      isAnswerMatch(
-                                        s,
-                                        c,
-                                        originalQ.questionType,
-                                      ),
-                                    ),
-                                  );
-                              } else {
-                                isCorrect = isAnswerMatch(
-                                  ans,
-                                  originalQ?.correctAnswer || "",
-                                  originalQ?.questionType || "MULTIPLE_CHOICE",
-                                );
+                                  evaluateQuestionAnswerStatus(originalQ, {
+                                    [originalQ.id]: ans,
+                                  }) === "CORRECT";
+                              } else if (originalQ) {
+                                isCorrect =
+                                  evaluateQuestionAnswerStatus(originalQ, {
+                                    [originalQ.id]: ans,
+                                  }) === "CORRECT";
                               }
                             } catch {
                               /* ignore */

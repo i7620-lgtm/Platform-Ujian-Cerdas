@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useCallback } from "react";
 import type { Question, Result } from "../../../types";
-import { parseList, normalize, isAnswerMatch } from "../examUtils";
+import { evaluateQuestionAnswerStatus } from "../examUtils";
 import { showAlertModal } from "../../../stores/feedbackStore";
 
 interface UseQuestionAnalysisItemLogicProps {
@@ -96,80 +96,9 @@ export const useQuestionAnalysisItemLogic = ({
     return { counts, totalAnswered, totalStudents: examResults.length };
   }, [examResults, q.id]);
 
-  const correctAnswerString = useMemo(() => {
-    if (q.questionType === "MULTIPLE_CHOICE") return q.correctAnswer;
-    if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") return q.correctAnswer;
-    if (q.questionType === "FILL_IN_THE_BLANK") return q.correctAnswer;
-    if (q.questionType === "TRUE_FALSE" && q.trueFalseRows) {
-      const obj: Record<number, boolean> = {};
-      q.trueFalseRows.forEach((r, i) => (obj[i] = r.answer));
-      return JSON.stringify(obj);
-    }
-    if (q.questionType === "MATCHING") {
-      const obj: Record<number, string> = {};
-      q.matchingPairs.forEach((p, i) => (obj[i] = p.right));
-      return JSON.stringify(obj);
-    }
-    return null;
-  }, [q]);
-
   const isCorrectAnswer = (ans: string) => {
-    if (!correctAnswerString) return false;
-
-    if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-      // FIX: Use parseList to safely handle JSON array comparison independent of order
-      const sSet = new Set(
-        parseList(ans).map((a) => normalize(a, q.questionType)),
-      );
-      const cSet = new Set(
-        parseList(correctAnswerString).map((a) => normalize(a, q.questionType)),
-      );
-      return sSet.size === cSet.size && [...sSet].every((x) => cSet.has(x));
-    }
-
-    if (q.questionType === "TRUE_FALSE") {
-      try {
-        const ansObj = JSON.parse(ans);
-        return (
-          q.trueFalseRows?.every((row, idx) => {
-            if (ansObj[idx] === undefined) return false;
-            return ansObj[idx] === row.answer;
-          }) ?? false
-        );
-      } catch {
-        return false;
-      }
-    }
-
-    if (q.questionType === "MATCHING") {
-      try {
-        const ansObj = JSON.parse(ans);
-        return (
-          q.matchingPairs?.every((pair, idx) => {
-            if (ansObj[idx] === undefined) return false;
-            return (
-              normalize(ansObj[idx], q.questionType) ===
-              normalize(pair.right, q.questionType)
-            );
-          }) ?? false
-        );
-      } catch {
-        return false;
-      }
-    }
-
-    if (ans === correctAnswerString) return true;
-    if (
-      q.questionType === "FILL_IN_THE_BLANK" ||
-      q.questionType === "MULTIPLE_CHOICE"
-    ) {
-      return (
-        normalize(ans, q.questionType) ===
-        normalize(correctAnswerString, q.questionType)
-      );
-    }
-
-    return false;
+    if (!ans) return false;
+    return evaluateQuestionAnswerStatus(q, { [q.id]: ans }) === "CORRECT";
   };
 
   return {

@@ -26,6 +26,7 @@ import {
 } from '../shared/examContentCore.ts';
 import {
   getTursoServerDiagnostics,
+  handleExamDeleteRequest,
   handleExamKeyRequest,
   handleExamTursoDeleteRequest,
   handleExamTursoSyncRequest,
@@ -45,6 +46,7 @@ export {
   getServerSupabase,
   getStudentQuestionBundle,
   getTursoServerDiagnostics,
+  handleExamDeleteRequest,
   handleExamKeyRequest,
   handleExamKisiKisiRequest,
   handleExamMetaRequest,

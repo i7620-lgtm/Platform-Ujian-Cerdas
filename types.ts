@@ -304,6 +304,7 @@ export interface ExamConfig {
   subject: string;
   classLevel: string;
   targetClasses?: string[]; 
+  removedTargetClasses?: string[];
   registeredStudents?: RegisteredStudentConfig[];
   examType: string;
   description: string;

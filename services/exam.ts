@@ -17,6 +17,7 @@ import {
 import { rehostQuestionExternalMedia } from '../utils/mediaRehost';
 import {
     deleteExamFromTursoFromClient,
+    deleteExamOnServerFromClient,
     ensureTursoClientReady,
     fetchAndDecryptTursoExamBundle,
     fetchTursoExamMeta,
@@ -31,7 +32,11 @@ import { extractSafeKisiKisiItems, type KisiKisiItem } from '../shared/kisiKisiU
 import { evaluateExamContentScheduleGate } from '../shared/examScheduleGate';
 import { safeLocalStorage } from '../utils/legacyPolyfills';
 import { hasMissingAudioStimulusData } from '../utils/audioStimulusHelper';
-import { isSessionTargetTagEquivalent } from '../components/teacher/dailySessionClassUtils';
+import {
+    doesStudentBelongToTargetTag,
+    isSessionTargetTagEquivalent,
+} from '../components/teacher/dailySessionClassUtils';
+import { resolveSchoolAndClassFromTag } from '../components/teacher/schoolSessionUtils';
 
 export { ModerationError };
 
@@ -414,6 +419,7 @@ export class ExamService {
                 token: '',
             }));
         }
+        delete (clean as any).removedTargetClasses;
         if (status === 'closed') {
             clean.isFinished = true;
         }
@@ -619,21 +625,71 @@ export class ExamService {
     private static readonly LEGACY_TEACHER_EXAMS_KEY = 'ujiancerdas_saved_teacher_exams';
     private static readonly TEACHER_EXAM_INDEX_KEY = 'ujiancerdas_teacher_exam_index';
     private static readonly TEACHER_EXAM_IDB_PREFIX = 'teacher_exam_';
+    private static readonly DELETED_TOMBSTONE_TTL_MS = 60_000;
     private teacherExamsMemoryCache: Record<string, Exam> = {};
+    private teacherExamPendingSyncSet = new Set<string>();
+    private teacherExamSyncedKnownSet = new Set<string>();
+    private deletedExamTombstones = new Map<string, number>();
     private hasHydratedLocalExams = false;
     private hydratePromise: Promise<Record<string, Exam>> | null = null;
+
+    private normalizeExamCode(code?: string): string {
+        return String(code || '').trim().toUpperCase();
+    }
+
+    private markRecentlyDeleted(code: string) {
+        const cleanCode = this.normalizeExamCode(code);
+        if (!cleanCode) return;
+        this.deletedExamTombstones.set(cleanCode, Date.now() + ExamService.DELETED_TOMBSTONE_TTL_MS);
+    }
+
+    private unmarkRecentlyDeleted(code: string) {
+        const cleanCode = this.normalizeExamCode(code);
+        if (!cleanCode) return;
+        this.deletedExamTombstones.delete(cleanCode);
+    }
+
+    private isRecentlyDeleted(code: string): boolean {
+        const cleanCode = this.normalizeExamCode(code);
+        if (!cleanCode) return false;
+        const expiresAt = this.deletedExamTombstones.get(cleanCode);
+        if (!expiresAt) return false;
+        if (Date.now() > expiresAt) {
+            this.deletedExamTombstones.delete(cleanCode);
+            return false;
+        }
+        return true;
+    }
+
+    private readTeacherExamIndex(): Record<string, { code: string; authorId?: string; authorSchool?: string; status?: string; pendingSync?: boolean; updatedAt: number }> {
+        try {
+            if (typeof window === 'undefined') return {};
+            const raw = safeLocalStorage.getItem(ExamService.TEACHER_EXAM_INDEX_KEY);
+            if (!raw) return {};
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch {
+            return {};
+        }
+    }
 
     private writeTeacherExamIndex(map: Record<string, Exam>) {
         try {
             if (typeof window === 'undefined') return;
-            const index: Record<string, { code: string; authorId?: string; authorSchool?: string; status?: string; updatedAt: number }> = {};
+            const index: Record<string, { code: string; authorId?: string; authorSchool?: string; status?: string; pendingSync?: boolean; updatedAt: number }> = {};
             Object.values(map).forEach((ex) => {
-                if (!ex?.code) return;
-                index[ex.code] = {
-                    code: ex.code,
+                const cleanCode = this.normalizeExamCode(ex?.code);
+                if (!cleanCode) return;
+                index[cleanCode] = {
+                    code: cleanCode,
                     authorId: ex.authorId,
                     authorSchool: ex.authorSchool,
                     status: ex.status,
+                    pendingSync: this.teacherExamPendingSyncSet.has(cleanCode)
+                        ? true
+                        : this.teacherExamSyncedKnownSet.has(cleanCode)
+                          ? false
+                          : undefined,
                     updatedAt: Date.now()
                 };
             });
@@ -651,9 +707,10 @@ export class ExamService {
             const parsed = JSON.parse(raw) as Record<string, Exam>;
             if (parsed && typeof parsed === 'object') {
                 Object.values(parsed).forEach((ex) => {
-                    if (ex?.code) {
-                        this.teacherExamsMemoryCache[ex.code] = ex;
-                        offlineService.saveLocalProgress(`${ExamService.TEACHER_EXAM_IDB_PREFIX}${ex.code}`, ex).catch(() => {});
+                    const cleanCode = this.normalizeExamCode(ex?.code);
+                    if (cleanCode && !this.isRecentlyDeleted(cleanCode)) {
+                        this.teacherExamsMemoryCache[cleanCode] = { ...ex, code: cleanCode };
+                        offlineService.saveLocalProgress(`${ExamService.TEACHER_EXAM_IDB_PREFIX}${cleanCode}`, this.teacherExamsMemoryCache[cleanCode]).catch(() => {});
                     }
                 });
                 this.writeTeacherExamIndex(this.teacherExamsMemoryCache);
@@ -676,10 +733,25 @@ export class ExamService {
         this.hydratePromise = (async () => {
             this.migrateLegacyLocalStorageCache();
             try {
+                const storedIndex = this.readTeacherExamIndex();
+                Object.entries(storedIndex).forEach(([rawCode, meta]) => {
+                    const cleanCode = this.normalizeExamCode(rawCode);
+                    if (!cleanCode) return;
+                    if (meta?.pendingSync === true) {
+                        this.teacherExamPendingSyncSet.add(cleanCode);
+                        this.teacherExamSyncedKnownSet.delete(cleanCode);
+                    } else if (meta?.pendingSync === false) {
+                        this.teacherExamSyncedKnownSet.add(cleanCode);
+                        this.teacherExamPendingSyncSet.delete(cleanCode);
+                    }
+                });
+
                 const fromIdb = await offlineService.getLocalProgressByPrefix<Exam>(ExamService.TEACHER_EXAM_IDB_PREFIX);
                 Object.entries(fromIdb).forEach(([code, exam]) => {
-                    if (exam && !this.teacherExamsMemoryCache[code]) {
-                        this.teacherExamsMemoryCache[code] = exam;
+                    const cleanCode = this.normalizeExamCode(exam?.code || code);
+                    if (!cleanCode || this.isRecentlyDeleted(cleanCode)) return;
+                    if (exam && !this.teacherExamsMemoryCache[cleanCode]) {
+                        this.teacherExamsMemoryCache[cleanCode] = { ...exam, code: cleanCode };
                     }
                 });
                 if (Object.keys(this.teacherExamsMemoryCache).length > 0) {
@@ -700,13 +772,25 @@ export class ExamService {
         return { ...this.teacherExamsMemoryCache };
     }
 
-    saveLocalTeacherExam(exam: Exam) {
+    saveLocalTeacherExam(exam: Exam, options?: { pendingSync?: boolean }) {
         try {
-            if (typeof window === 'undefined' || !exam?.code) return;
+            const cleanCode = this.normalizeExamCode(exam?.code);
+            if (typeof window === 'undefined' || !cleanCode) return;
+            if (this.isRecentlyDeleted(cleanCode)) return;
             this.migrateLegacyLocalStorageCache();
-            this.teacherExamsMemoryCache[exam.code] = exam;
+            if (exam.code !== cleanCode && this.teacherExamsMemoryCache[exam.code]) {
+                delete this.teacherExamsMemoryCache[exam.code];
+            }
+            this.teacherExamsMemoryCache[cleanCode] = { ...exam, code: cleanCode };
+            if (options?.pendingSync === true) {
+                this.teacherExamPendingSyncSet.add(cleanCode);
+                this.teacherExamSyncedKnownSet.delete(cleanCode);
+            } else if (options?.pendingSync === false) {
+                this.teacherExamPendingSyncSet.delete(cleanCode);
+                this.teacherExamSyncedKnownSet.add(cleanCode);
+            }
             this.writeTeacherExamIndex(this.teacherExamsMemoryCache);
-            offlineService.saveLocalProgress(`${ExamService.TEACHER_EXAM_IDB_PREFIX}${exam.code}`, exam).catch((err) => {
+            offlineService.saveLocalProgress(`${ExamService.TEACHER_EXAM_IDB_PREFIX}${cleanCode}`, this.teacherExamsMemoryCache[cleanCode]).catch((err) => {
                 console.warn("Failed to persist exam to IndexedDB:", err);
             });
         } catch (e) {
@@ -714,14 +798,44 @@ export class ExamService {
         }
     }
 
-    removeLocalTeacherExam(code: string) {
+    private markLocalTeacherExamSynced(code: string) {
+        const cleanCode = this.normalizeExamCode(code);
+        if (!cleanCode) return;
+        this.teacherExamPendingSyncSet.delete(cleanCode);
+        this.teacherExamSyncedKnownSet.add(cleanCode);
+        this.writeTeacherExamIndex(this.teacherExamsMemoryCache);
+    }
+
+    private async pruneStaleLocalTeacherExam(code: string): Promise<void> {
         try {
-            if (typeof window === 'undefined') return;
-            delete this.teacherExamsMemoryCache[code];
+            const cleanCode = this.normalizeExamCode(code);
+            if (!cleanCode) return;
+            delete this.teacherExamsMemoryCache[cleanCode];
+            if (code && code !== cleanCode) {
+                delete this.teacherExamsMemoryCache[code];
+            }
+            this.teacherExamPendingSyncSet.delete(cleanCode);
+            this.teacherExamSyncedKnownSet.delete(cleanCode);
             this.writeTeacherExamIndex(this.teacherExamsMemoryCache);
-            offlineService.clearLocalProgress(`${ExamService.TEACHER_EXAM_IDB_PREFIX}${code}`).catch(() => {});
+            const removals: Promise<unknown>[] = [
+                offlineService.clearLocalProgress(`${ExamService.TEACHER_EXAM_IDB_PREFIX}${cleanCode}`),
+            ];
+            if (code && code !== cleanCode) {
+                removals.push(offlineService.clearLocalProgress(`${ExamService.TEACHER_EXAM_IDB_PREFIX}${code}`));
+            }
+            await Promise.allSettled(removals);
         } catch (e) {
-            console.warn("Failed to delete exam from local cache:", e);
+            console.warn("Failed to prune stale exam from local cache:", e);
+        }
+    }
+
+    async removeLocalTeacherExam(code: string): Promise<void> {
+        const cleanCode = this.normalizeExamCode(code);
+        if (!cleanCode) return;
+        this.markRecentlyDeleted(cleanCode);
+        await this.pruneStaleLocalTeacherExam(cleanCode);
+        if (code && code !== cleanCode) {
+            await this.pruneStaleLocalTeacherExam(code);
         }
     }
 
@@ -764,18 +878,23 @@ export class ExamService {
         }
 
         const { data, error } = await query.order('created_at', { ascending: false });
+        const serverFetchSucceeded = !error && Array.isArray(data);
 
         const examMap: Record<string, Exam> = {};
-        if (data) {
+        const serverCodesUpper = new Set<string>();
+        if (serverFetchSucceeded) {
             (data as unknown as Record<string, unknown>[]).forEach((row) => {
-                const code = row.code as string;
+                const rawCode = String(row.code || '');
+                const cleanCode = this.normalizeExamCode(rawCode);
+                if (!cleanCode || this.isRecentlyDeleted(cleanCode)) return;
+                serverCodesUpper.add(cleanCode);
                 const config = row.config as ExamConfig;
                 const status = row.status as 'DRAFT' | 'PUBLISHED';
                 const serverVersion = typeof config?.version === 'number' ? config.version : undefined;
 
                 if (includeQuestions) {
-                    examMap[code] = {
-                        code,
+                    examMap[rawCode] = {
+                        code: rawCode,
                         authorId: row.author_id as string,
                         authorSchool: row.school as string,
                         config,
@@ -786,7 +905,7 @@ export class ExamService {
                         createdAt: row.created_at as string,
                     };
                 } else {
-                    const localMatch = localExams[code];
+                    const localMatch = localExams[cleanCode] || localExams[rawCode];
                     const localVersion = typeof localMatch?.config?.version === 'number'
                         ? localMatch.config.version
                         : localMatch?.version;
@@ -799,8 +918,8 @@ export class ExamService {
                         (serverVersion === undefined || serverVersion === localVersion)
                     );
 
-                    examMap[code] = {
-                        code,
+                    examMap[rawCode] = {
+                        code: rawCode,
                         authorId: row.author_id as string,
                         authorSchool: row.school as string,
                         config,
@@ -816,19 +935,43 @@ export class ExamService {
             console.error("Error fetching exams from Supabase:", error);
         }
 
-        // Merge local teacher exams cache (IndexedDB) to guarantee drafts and published exams never disappear
+        // Merge local teacher exams safely:
+        // - When server fetch succeeds, ONLY restore unsynced local drafts / failed saves so deleted or archived exams NEVER resurrect.
+        // - Stale server-backed entries (e.g. PUBLISHED exams removed from SQL) are pruned automatically from local cache.
+        // - When offline / server fetch fails, preserve all non-tombstoned local exams for resilience.
+        const staleCodesToPrune: string[] = [];
         Object.values(localExams).forEach((localExam) => {
+            const cleanCode = this.normalizeExamCode(localExam?.code);
+            if (!cleanCode || this.isRecentlyDeleted(cleanCode)) return;
+
             const isMatch = !profile ||
                 profile.accountType === 'super_admin' ||
                 localExam.authorId === profile.id ||
                 (profile.accountType === 'admin_sekolah' && localExam.authorSchool === profile.school);
 
-            if (isMatch) {
-                if (!examMap[localExam.code]) {
-                    examMap[localExam.code] = localExam;
+            if (!isMatch) return;
+
+            if (serverFetchSucceeded) {
+                if (serverCodesUpper.has(cleanCode)) {
+                    return;
                 }
+                const isPendingSync = this.teacherExamPendingSyncSet.has(cleanCode);
+                const wasExplicitlySynced = this.teacherExamSyncedKnownSet.has(cleanCode);
+                const shouldKeepUnsyncedDraft = isPendingSync || (localExam.status === 'DRAFT' && !wasExplicitlySynced);
+
+                if (shouldKeepUnsyncedDraft) {
+                    examMap[localExam.code] = localExam;
+                } else {
+                    staleCodesToPrune.push(cleanCode);
+                }
+            } else if (!examMap[localExam.code]) {
+                examMap[localExam.code] = localExam;
             }
         });
+
+        if (staleCodesToPrune.length > 0) {
+            await Promise.allSettled(staleCodesToPrune.map((c) => this.pruneStaleLocalTeacherExam(c)));
+        }
 
         return examMap;
     }
@@ -900,18 +1043,30 @@ export class ExamService {
                 let finalConfig = dbConfig;
 
                 // If /meta?fresh=1 has supplemental school registrations (e.g. from Turso/registered_students)
-                // not yet present in dbConfig, merge only school/session/student fields while keeping full dbConfig.collaborators
+                // not yet present in dbConfig, merge only genuineness new schools without resurrecting deleted classes/students.
                 if (freshMeta && freshMeta.success && freshMeta.config) {
                     const metaCfg = freshMeta.config as Record<string, any>;
+                    const effectiveHostSchool = (data as any).school || dbConfig.schoolName;
                     const dbTargets = Array.isArray(dbConfig.targetClasses) ? dbConfig.targetClasses : [];
+                    const removedTargets = Array.isArray(dbConfig.removedTargetClasses)
+                        ? dbConfig.removedTargetClasses
+                        : [];
+                    const isRemovedByAuthor = (tag: string): boolean => {
+                        const cleanTag = String(tag || '').trim();
+                        if (!cleanTag || removedTargets.length === 0) return false;
+                        return removedTargets.some((rt) =>
+                            isSessionTargetTagEquivalent(String(rt || ''), cleanTag, effectiveHostSchool)
+                        );
+                    };
+
                     const metaTargets = Array.isArray(metaCfg.targetClasses) ? metaCfg.targetClasses : [];
                     const mergedTargets = [...dbTargets];
                     for (const mt of metaTargets) {
                         const cleanMt = String(mt || '').trim();
-                        if (!cleanMt) continue;
+                        if (!cleanMt || isRemovedByAuthor(cleanMt)) continue;
                         if (
                             !mergedTargets.some((dt) =>
-                                isSessionTargetTagEquivalent(String(dt || ''), cleanMt, dbConfig.schoolName)
+                                isSessionTargetTagEquivalent(String(dt || ''), cleanMt, effectiveHostSchool)
                             )
                         ) {
                             mergedTargets.push(cleanMt);
@@ -920,15 +1075,88 @@ export class ExamService {
 
                     const dbStudents = Array.isArray(dbConfig.registeredStudents) ? dbConfig.registeredStudents : [];
                     const metaStudents = Array.isArray(metaCfg.registeredStudents) ? metaCfg.registeredStudents : [];
-                    const mergedStudents =
-                        metaStudents.length > dbStudents.length ? metaStudents : dbStudents;
-
                     const dbSessions = Array.isArray(dbConfig.dailySessions) ? dbConfig.dailySessions : [];
                     const metaSessions = Array.isArray(metaCfg.dailySessions) ? metaCfg.dailySessions : [];
+
+                    const dbKnowsSchool = (rawSchoolName?: string): boolean => {
+                        const cleanSchool = String(rawSchoolName || '').trim().toLowerCase();
+                        if (!cleanSchool) return false;
+                        if (
+                            dbTargets.some(
+                                (tc) =>
+                                    resolveSchoolAndClassFromTag(String(tc || ''), '').schoolName.toLowerCase() ===
+                                    cleanSchool
+                            )
+                        ) {
+                            return true;
+                        }
+                        if (
+                            dbStudents.some(
+                                (st: any) =>
+                                    String(st?.schoolName || st?.school_name || '')
+                                        .trim()
+                                        .toLowerCase() === cleanSchool
+                            )
+                        ) {
+                            return true;
+                        }
+                        return dbSessions.some((sess: any) => {
+                            if (
+                                Array.isArray(sess?.targetClasses) &&
+                                sess.targetClasses.some(
+                                    (tc: string) =>
+                                        resolveSchoolAndClassFromTag(String(tc || ''), '').schoolName.toLowerCase() ===
+                                        cleanSchool
+                                )
+                            ) {
+                                return true;
+                            }
+                            const sessNameLower = String(sess?.name || '').trim().toLowerCase();
+                            return (
+                                Boolean(sessNameLower) &&
+                                (sessNameLower === cleanSchool || sessNameLower.startsWith(`${cleanSchool} - `))
+                            );
+                        });
+                    };
+
+                    const studentKey = (st: any) =>
+                        [
+                            String(st?.schoolName || st?.school_name || '').trim().toLowerCase(),
+                            String(st?.className || st?.class_name || '').trim().toLowerCase(),
+                            String(st?.fullName || st?.student_name || '').trim().toLowerCase(),
+                            String(st?.absentNumber ?? st?.absent_number ?? '').trim().replace(/^0+/, '').toLowerCase(),
+                        ].join('|');
+
+                    const mergedStudents = [...dbStudents];
+                    const seenStudentKeys = new Set(dbStudents.map(studentKey));
+                    for (const ms of metaStudents) {
+                        const msSchool = String(ms?.schoolName || ms?.school_name || '').trim();
+                        const belongsToRemoved = removedTargets.some((rt) =>
+                            doesStudentBelongToTargetTag(ms, String(rt || ''), effectiveHostSchool, dbTargets)
+                        );
+                        if (belongsToRemoved) continue;
+                        if (msSchool && dbKnowsSchool(msSchool)) continue;
+                        if (!msSchool && dbStudents.length > 0) continue;
+                        const k = studentKey(ms);
+                        if (!seenStudentKeys.has(k)) {
+                            seenStudentKeys.add(k);
+                            mergedStudents.push(ms);
+                        }
+                    }
+
                     const dbSessionIds = new Set(dbSessions.map((s: any) => s?.id).filter(Boolean));
-                    const extraSessions = metaSessions.filter(
-                        (s: any) => s?.id && !dbSessionIds.has(s.id)
-                    );
+                    const extraSessions = metaSessions.filter((s: any) => {
+                        if (!s?.id || dbSessionIds.has(s.id)) return false;
+                        const sTargets = Array.isArray(s.targetClasses) ? s.targetClasses : [];
+                        const activeSTargets = sTargets.filter((tc: string) => !isRemovedByAuthor(tc));
+                        if (sTargets.length > 0 && activeSTargets.length === 0) return false;
+                        const knowsAnyTargetSchool = activeSTargets.some((tc: string) => {
+                            const res = resolveSchoolAndClassFromTag(String(tc || ''), '');
+                            return res.schoolName ? dbKnowsSchool(res.schoolName) : false;
+                        });
+                        if (knowsAnyTargetSchool) return false;
+                        return true;
+                    });
                     const mergedSessions =
                         extraSessions.length > 0 ? [...dbSessions, ...extraSessions] : dbSessions;
 
@@ -961,7 +1189,7 @@ export class ExamService {
                     createdAt: (data as any).created_at,
                     version: typeof finalConfig?.version === 'number' ? finalConfig.version : exam.version,
                 };
-                this.saveLocalTeacherExam(hydrated);
+                this.saveLocalTeacherExam(hydrated, { pendingSync: false });
                 return hydrated;
             }
         } catch (err) {
@@ -2148,7 +2376,9 @@ export class ExamService {
         }
         try {
             const examBundle = typeof examOrCode === 'string' ? undefined : this.buildStudentEdgeBundle(examOrCode, version);
-            const tursoSyncPromise = syncExamToTursoFromClient(cleanCode, proctorToken, examBundle);
+            const tursoSyncPromise = syncExamToTursoFromClient(cleanCode, proctorToken, examBundle, {
+                syncStudents: true,
+            });
             if (status === 'DRAFT') {
                 await Promise.race([
                     tursoSyncPromise,
@@ -2168,8 +2398,8 @@ export class ExamService {
                 ]);
 
                 const warmGets: Array<Promise<Response>> = [
-                    fetch(`/api/exam-content/${cleanCode}/meta?preview=false`, { method: 'GET' }),
-                    fetch(`/api/exam-content/${cleanCode}/kisi-kisi?preview=false`, { method: 'GET' }),
+                    fetch(`/api/exam-content/${cleanCode}/meta?preview=false&fresh=1`, { method: 'GET', cache: 'no-store' }),
+                    fetch(`/api/exam-content/${cleanCode}/kisi-kisi?preview=false&fresh=1`, { method: 'GET', cache: 'no-store' }),
                 ];
                 const examConfigForGate = typeof examOrCode === 'string' ? undefined : examOrCode?.config;
                 if (!examConfigForGate || evaluateExamContentScheduleGate(examConfigForGate, status).allowed) {
@@ -2197,7 +2427,8 @@ export class ExamService {
         }
 
         // Immediate local cache save to prevent data loss or UI disappearance
-        this.saveLocalTeacherExam(exam);
+        this.unmarkRecentlyDeleted(exam.code);
+        this.saveLocalTeacherExam(exam, { pendingSync: true });
 
         if (exam.config && (exam.config.examMode || '').trim().toUpperCase() === 'PR') {
             exam.config.detectBehavior = false;
@@ -2240,7 +2471,7 @@ export class ExamService {
             status: resolvedStatus,
             version: nextVersion,
         };
-        this.saveLocalTeacherExam(publishedExamSnapshot);
+        this.saveLocalTeacherExam(publishedExamSnapshot, { pendingSync: true });
 
         const { data, error } = await supabase.from('exams').update({
             school: exam.authorSchool || "",
@@ -2262,6 +2493,7 @@ export class ExamService {
 
             if (partialData && partialData.length > 0) {
                 console.log("Partial update successful!");
+                this.markLocalTeacherExamSynced(exam.code);
                 await this.syncRegisteredStudents(exam);
                 await this.warmExamEdgeCache(publishedExamSnapshot, nextVersion, resolvedStatus);
                 return;
@@ -2298,6 +2530,7 @@ export class ExamService {
             }
         }
 
+        this.markLocalTeacherExamSynced(exam.code);
         await this.syncRegisteredStudents(exam);
 
         // Push sanitized student bundle & warm Vercel Edge CDN cache (published/active exams only)
@@ -2305,11 +2538,14 @@ export class ExamService {
     }
 
     private async syncRegisteredStudents(exam: Exam): Promise<void> {
-        if (!exam.config || !exam.config.registeredStudents || exam.config.registeredStudents.length === 0) {
+        if (!exam.config) {
             return;
         }
+        const registeredStudents = Array.isArray(exam.config.registeredStudents)
+            ? exam.config.registeredStudents
+            : [];
         try {
-            const recordsToInsert = exam.config.registeredStudents.map((s) => ({
+            const recordsToInsert = registeredStudents.map((s) => ({
                 exam_code: exam.code,
                 school_name: s.school_name || s.schoolName || exam.authorSchool || '',
                 class_name: s.class_name || s.className || '',
@@ -2327,6 +2563,11 @@ export class ExamService {
             const { error: delErr } = await supabase.from('registered_students').delete().eq('exam_code', exam.code);
             if (delErr) {
                 console.warn("Delete existing registered_students failed, aborting replace:", delErr);
+                return;
+            }
+
+            if (recordsToInsert.length === 0) {
+                console.log(`Seluruh data siswa terdaftar untuk ujian ${exam.code} telah dibersihkan.`);
                 return;
             }
 
@@ -2412,23 +2653,92 @@ export class ExamService {
     }
 
     async deleteExam(code: string): Promise<void> {
-        const cleanCode = (code || '').trim().toUpperCase();
+        const cleanCode = this.normalizeExamCode(code);
         if (!cleanCode) return;
 
-        // Delete from Turso BEFORE deleting from Supabase so server verifies exam ownership cleanly
-        await deleteExamFromTursoFromClient(cleanCode);
+        this.markRecentlyDeleted(cleanCode);
 
-        this.removeLocalTeacherExam(cleanCode);
-        await clearExamLocalCache(cleanCode);
-
-        await supabase.from('registered_students').delete().eq('exam_code', cleanCode);
-        await supabase.from('results').delete().eq('exam_code', cleanCode);
-        await supabase.from('exams').delete().eq('code', cleanCode);
-        const { data: files } = await supabase.storage.from('soal').list(cleanCode);
-        if (files && files.length > 0) {
-            const paths = files.map(f => `${cleanCode}/${f.name}`);
-            await supabase.storage.from('soal').remove(paths);
+        // 1. Delete via authoritative server endpoint first (handles Turso + Edge cache + Service Role SQL/Storage when configured)
+        const serverDelete = await deleteExamOnServerFromClient(cleanCode);
+        if (serverDelete.attempted && (serverDelete.status === 401 || serverDelete.status === 403)) {
+            this.unmarkRecentlyDeleted(cleanCode);
+            throw new Error("Anda tidak memiliki izin untuk menghapus ujian ini.");
         }
+
+        // 2. Fallback to Turso delete + atomic SQL RPC or verified direct client deletes if server didn't delete SQL directly
+        if (!serverDelete.sqlDeleted) {
+            await deleteExamFromTursoFromClient(cleanCode);
+
+            const { error: rpcError } = await supabase.rpc('teacher_delete_exam', {
+                p_exam_code: cleanCode,
+            });
+
+            if (rpcError) {
+                const isMissingRpc =
+                    rpcError.code === 'PGRST202' ||
+                    /could not find the function/i.test(rpcError.message || '');
+
+                if (!isMissingRpc) {
+                    this.unmarkRecentlyDeleted(cleanCode);
+                    throw new Error(`Gagal menghapus ujian di server: ${rpcError.message}`);
+                }
+
+                const { error: regErr } = await supabase
+                    .from('registered_students')
+                    .delete()
+                    .eq('exam_code', cleanCode);
+                if (regErr) {
+                    this.unmarkRecentlyDeleted(cleanCode);
+                    throw new Error(`Gagal menghapus data peserta ujian (${cleanCode}): ${regErr.message}`);
+                }
+
+                const { error: resErr } = await supabase
+                    .from('results')
+                    .delete()
+                    .eq('exam_code', cleanCode);
+                if (resErr) {
+                    this.unmarkRecentlyDeleted(cleanCode);
+                    throw new Error(`Gagal menghapus hasil peserta ujian (${cleanCode}): ${resErr.message}`);
+                }
+
+                const { error: examErr } = await supabase
+                    .from('exams')
+                    .delete()
+                    .eq('code', cleanCode);
+                if (examErr) {
+                    this.unmarkRecentlyDeleted(cleanCode);
+                    throw new Error(`Gagal menghapus data ujian (${cleanCode}): ${examErr.message}`);
+                }
+            }
+        }
+
+        // 3. Authoritatively verify the exam row is actually gone from Supabase SQL
+        const { data: remainingExam, error: verifyErr } = await supabase
+            .from('exams')
+            .select('code')
+            .eq('code', cleanCode)
+            .maybeSingle();
+
+        if (verifyErr) {
+            this.unmarkRecentlyDeleted(cleanCode);
+            throw new Error(`Gagal memverifikasi penghapusan ujian ${cleanCode} di server: ${verifyErr.message}`);
+        }
+        if (remainingExam) {
+            this.unmarkRecentlyDeleted(cleanCode);
+            throw new Error(
+                `Ujian ${cleanCode} masih tersisa di database server (kemungkinan terhalang kebijakan RLS atau relasi data). Pastikan Anda login sebagai pemilik ujian atau jalankan pembaruan SQL server.`
+            );
+        }
+
+        // 4. Clean up storage assets & local caches only after server deletion is confirmed
+        try {
+            await this.cleanupExamAssets(cleanCode);
+        } catch (storageErr) {
+            console.warn("Storage cleanup warning after exam delete:", storageErr);
+        }
+
+        await this.removeLocalTeacherExam(cleanCode);
+        await clearExamLocalCache(cleanCode);
     }
 
     async getExamForArchive(code: string): Promise<Exam | null> {

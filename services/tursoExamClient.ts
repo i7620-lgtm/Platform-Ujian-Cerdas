@@ -534,7 +534,8 @@ async function buildTeacherAuthHeaders(proctorToken?: string): Promise<Record<st
 export async function syncExamToTursoFromClient(
   rawCode: string,
   proctorToken?: string,
-  examBundle?: Record<string, any>
+  examBundle?: Record<string, any>,
+  options?: { syncStudents?: boolean }
 ): Promise<boolean> {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!code) return false;
@@ -544,10 +545,14 @@ export async function syncExamToTursoFromClient(
       console.warn('[TursoSync] Dilewati: tidak ada sesi guru atau token kolaborator untuk kode', code);
       return false;
     }
+    const payload: Record<string, any> = examBundle ? { code, examBundle } : { code };
+    if (options?.syncStudents) {
+      payload.syncStudents = true;
+    }
     const res = await fetch(`/api/exam-content/${code}/sync-turso`, {
       method: 'POST',
       headers,
-      body: JSON.stringify(examBundle ? { code, examBundle } : { code }),
+      body: JSON.stringify(payload),
     });
     const ct = res.headers.get('content-type') || '';
     const json = ct.includes('application/json') ? await res.json().catch(() => null) : null;
@@ -576,5 +581,51 @@ export async function deleteExamFromTursoFromClient(rawCode: string, proctorToke
     }).catch(() => {});
   } catch {
     /* graceful non-blocking fallback */
+  }
+}
+
+export async function deleteExamOnServerFromClient(rawCode: string): Promise<{
+  attempted: boolean;
+  ok: boolean;
+  sqlDeleted: boolean;
+  status?: number;
+  error?: string;
+}> {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return { attempted: false, ok: false, sqlDeleted: false };
+  try {
+    const headers = await buildTeacherAuthHeaders();
+    if (!headers['Authorization']) {
+      return { attempted: false, ok: false, sqlDeleted: false, error: 'NO_AUTH_SESSION' };
+    }
+    const res = await fetch(`/api/exam-content/${code}/delete`, {
+      method: 'DELETE',
+      headers,
+    });
+    const ct = res.headers.get('content-type') || '';
+    const json = ct.includes('application/json') ? await res.json().catch(() => null) : null;
+    if (!res.ok) {
+      return {
+        attempted: true,
+        ok: false,
+        sqlDeleted: false,
+        status: res.status,
+        error: json?.error || res.statusText || 'SERVER_DELETE_FAILED',
+      };
+    }
+    return {
+      attempted: true,
+      ok: Boolean(json?.success),
+      sqlDeleted: Boolean(json?.sqlDeleted),
+      status: res.status,
+      error: json?.error,
+    };
+  } catch (err: any) {
+    return {
+      attempted: false,
+      ok: false,
+      sqlDeleted: false,
+      error: err?.message || 'NETWORK_ERROR',
+    };
   }
 }

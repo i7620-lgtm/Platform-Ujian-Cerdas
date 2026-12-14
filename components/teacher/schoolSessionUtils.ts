@@ -72,6 +72,47 @@ const pushUniqueTargetClassTag = (list: string[], candidate: string): void => {
   }
 };
 
+const isSchoolClassTagEquivalent = (
+  tagA: string,
+  tagB: string,
+  hostSchool?: string,
+): boolean => {
+  const cleanA = stripClassCapacity(tagA);
+  const cleanB = stripClassCapacity(tagB);
+  if (!cleanA || !cleanB) return false;
+  if (cleanA.toLowerCase() === cleanB.toLowerCase()) return true;
+
+  const resA = resolveSchoolAndClassFromTag(cleanA, "");
+  const resB = resolveSchoolAndClassFromTag(cleanB, "");
+  const normCls = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/^(?:kelas|kls)\s+/i, "")
+      .replace(/[^a-z0-9]/g, "")
+      .trim();
+  const normSch = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const clsA = normCls(resA.className || cleanA);
+  const clsB = normCls(resB.className || cleanB);
+  if (!clsA || !clsB || clsA !== clsB) return false;
+
+  const schA = normSch(resA.schoolName);
+  const schB = normSch(resB.schoolName);
+  if (schA && schB) return schA === schB;
+  if (!schA && !schB) return true;
+
+  const hostNorm = normSch(hostSchool || "");
+  if (hostNorm) {
+    return (schA || schB) === hostNorm;
+  }
+  return false;
+};
+
 /**
  * Extracts and aggregates participating schools, their sessions, registered students,
  * and target classes from an Exam object.
@@ -642,9 +683,20 @@ export function mergeSchoolRegistrationIntoConfig(
     }),
   );
 
+  const existingRemoved: string[] = Array.isArray(currentConfig.removedTargetClasses)
+    ? currentConfig.removedTargetClasses
+    : [];
+  const nextRemoved = existingRemoved.filter(
+    (rt) =>
+      !newClassesWithSchool.some((added) =>
+        isSchoolClassTagEquivalent(rt, added, currentConfig.schoolName),
+      ),
+  );
+
   const updatedConfig: Record<string, any> = {
     ...currentConfig,
     targetClasses: updatedTargetClasses,
+    removedTargetClasses: nextRemoved,
     registeredStudents: updatedStudents,
     dailySessions: updatedSessions,
     enableDailyWindow:
@@ -705,6 +757,17 @@ export function mergeSupplementalSchoolDataIntoConfig(
       }))
     : [];
 
+  const hostSchool = cleanStr(baseConfig.authorSchool || baseConfig.schoolName || "", 160);
+  const removedTargets: string[] = Array.isArray(baseConfig.removedTargetClasses)
+    ? baseConfig.removedTargetClasses.filter((x: unknown) => typeof x === "string" && x.trim())
+    : [];
+  const isClassRemovedByAuthor = (candidateTag: string): boolean => {
+    if (removedTargets.length === 0 || !candidateTag) return false;
+    return removedTargets.some((rt) =>
+      isSchoolClassTagEquivalent(rt, candidateTag, hostSchool),
+    );
+  };
+
   for (const rec of supplementalRecords || []) {
     if (!rec || !rec.schoolName) continue;
     const recSchool = cleanStr(rec.schoolName, 160);
@@ -745,11 +808,16 @@ export function mergeSupplementalSchoolDataIntoConfig(
 
     if (Array.isArray(rec.targetClasses)) {
       rec.targetClasses.forEach((tc) => {
-        if (tc) pushUniqueTargetClassTag(targetClasses, tc);
+        if (tc && !isClassRemovedByAuthor(tc)) {
+          pushUniqueTargetClassTag(targetClasses, tc);
+        }
       });
     } else if (Array.isArray(rec.classes)) {
       rec.classes.forEach((c) => {
-        if (c) pushUniqueTargetClassTag(targetClasses, `${rec.schoolName} - ${c}`);
+        const formatted = `${rec.schoolName} - ${c}`;
+        if (c && !isClassRemovedByAuthor(formatted)) {
+          pushUniqueTargetClassTag(targetClasses, formatted);
+        }
       });
     }
 
@@ -760,6 +828,8 @@ export function mergeSupplementalSchoolDataIntoConfig(
         const sName = st.fullName || st.student_name || "";
         const sAbsent = st.absentNumber ?? st.absent_number ?? "";
         if (!sName) continue;
+        const studentClassTag = sSchool && sClass ? `${sSchool} - ${sClass}` : sClass;
+        if (studentClassTag && isClassRemovedByAuthor(studentClassTag)) continue;
         const key = studentDedupeKey(sSchool, sClass, sName, sAbsent);
         if (!seenStudents.has(key)) {
           seenStudents.add(key);
@@ -783,11 +853,14 @@ export function mergeSupplementalSchoolDataIntoConfig(
     if (!baseKnowsSchool) {
       if (Array.isArray(rec.existingSessionLinks)) {
         for (const link of rec.existingSessionLinks) {
+          const validLinkClasses = (Array.isArray(link.targetClasses) ? link.targetClasses : [])
+            .filter((tc) => !isClassRemovedByAuthor(tc));
+          if (validLinkClasses.length === 0) continue;
           mergedSessions = mergedSessions.map((sess) => {
             if (sess.id !== link.sessionId) return sess;
             const set = new Set<string>([
               ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
-              ...(Array.isArray(link.targetClasses) ? link.targetClasses : []),
+              ...validLinkClasses,
             ]);
             return { ...sess, targetClasses: Array.from(set) };
           });
@@ -814,7 +887,9 @@ export function mergeSupplementalSchoolDataIntoConfig(
               });
 
               const candidateClasses = Array.isArray(sess.targetClasses)
-                ? sess.targetClasses.filter((tc: string) => !assignedClasses.has(tc))
+                ? sess.targetClasses.filter(
+                    (tc: string) => !assignedClasses.has(tc) && !isClassRemovedByAuthor(tc),
+                  )
                 : [];
 
               if (candidateClasses.length > 0 || sess.isGeneral) {
@@ -824,14 +899,19 @@ export function mergeSupplementalSchoolDataIntoConfig(
                 });
               }
             } else {
-              const set = new Set<string>([
-                ...(mergedSessions[semIdx].targetClasses || []),
-                ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
-              ]);
-              mergedSessions[semIdx] = {
-                ...mergedSessions[semIdx],
-                targetClasses: Array.from(set),
-              };
+              const candidateClasses = Array.isArray(sess.targetClasses)
+                ? sess.targetClasses.filter((tc: string) => !isClassRemovedByAuthor(tc))
+                : [];
+              if (candidateClasses.length > 0) {
+                const set = new Set<string>([
+                  ...(mergedSessions[semIdx].targetClasses || []),
+                  ...candidateClasses,
+                ]);
+                mergedSessions[semIdx] = {
+                  ...mergedSessions[semIdx],
+                  targetClasses: Array.from(set),
+                };
+              }
             }
           }
         }
@@ -845,6 +925,12 @@ export function mergeSupplementalSchoolDataIntoConfig(
     const sClass = cleanStr(row.class_name, 80);
     const sName = cleanStr(row.student_name, 160);
     const sAbsent = cleanStr(row.absent_number ?? "", 30);
+
+    const studentClassTag =
+      sSchool && sClass ? `${sSchool} - ${sClass}` : sClass;
+    if (studentClassTag && isClassRemovedByAuthor(studentClassTag)) {
+      continue;
+    }
 
     if (sSchool && sClass) {
       const formatted = `${sSchool} - ${sClass}`;
@@ -877,3 +963,176 @@ export function mergeSupplementalSchoolDataIntoConfig(
       mergedSessions.length > 0 ? true : baseConfig.enableDailyWindow,
   };
 }
+
+export function reconcileSchoolRegistrationRecordWithConfig(
+  rec: SupplementalSchoolRecord,
+  activeConfig: Record<string, any>,
+): SupplementalSchoolRecord | null {
+  if (!rec || !rec.schoolName) return null;
+
+  const schoolNameClean = cleanStr(rec.schoolName, 160);
+  const schoolKey = schoolNameClean.toLowerCase();
+  const hostSchool = cleanStr(
+    activeConfig.authorSchool || activeConfig.schoolName || "",
+    160,
+  );
+
+  const activeDailySessions: any[] = Array.isArray(activeConfig.dailySessions)
+    ? activeConfig.dailySessions
+    : [];
+  const activeSessionsById = new Map<string, any>();
+  for (const sess of activeDailySessions) {
+    if (sess && sess.id) {
+      activeSessionsById.set(String(sess.id), sess);
+    }
+  }
+
+  const matchingActiveSessions = activeDailySessions.filter((sess) => {
+    if (Array.isArray(sess.targetClasses)) {
+      if (
+        sess.targetClasses.some(
+          (tc: string) =>
+            resolveSchoolAndClassFromTag(tc, "").schoolName.toLowerCase() ===
+            schoolKey,
+        )
+      ) {
+        return true;
+      }
+    }
+    const sessNameLower = cleanStr(sess.name || "", 180).toLowerCase();
+    if (
+      sessNameLower &&
+      (sessNameLower === schoolKey ||
+        sessNameLower.startsWith(`${schoolKey} - `))
+    ) {
+      return true;
+    }
+    return false;
+  });
+
+  const reconciledLinks = (
+    Array.isArray(rec.existingSessionLinks) ? rec.existingSessionLinks : []
+  )
+    .map((link) => {
+      const activeSess = activeSessionsById.get(String(link?.sessionId || ""));
+      if (!activeSess) return null;
+      const activeTargets = Array.isArray(activeSess.targetClasses)
+        ? activeSess.targetClasses
+        : [];
+      const filteredClasses = (
+        Array.isArray(link.targetClasses) ? link.targetClasses : []
+      ).filter((tc) =>
+        activeTargets.some((at: string) =>
+          isSchoolClassTagEquivalent(tc, at, hostSchool),
+        ),
+      );
+      if (filteredClasses.length === 0) return null;
+      return {
+        sessionId: link.sessionId,
+        targetClasses: filteredClasses,
+      };
+    })
+    .filter(
+      (x): x is { sessionId: string; targetClasses: string[] } => x !== null,
+    );
+
+  const hasAuthoritativeTargets = Array.isArray(activeConfig.targetClasses);
+  const hasAuthoritativeStudents = Array.isArray(
+    activeConfig.registeredStudents,
+  );
+
+  let reconciledClasses = Array.isArray(rec.classes) ? [...rec.classes] : [];
+  let reconciledTargetClasses = Array.isArray(rec.targetClasses)
+    ? [...rec.targetClasses]
+    : [];
+  let reconciledStudents = Array.isArray(rec.students) ? [...rec.students] : [];
+
+  if (hasAuthoritativeTargets) {
+    const activeTargetClasses = activeConfig.targetClasses as string[];
+    const activeStudents = hasAuthoritativeStudents
+      ? (activeConfig.registeredStudents as any[])
+      : [];
+
+    const isClassActiveForSchool = (rawClassOrTag: string): boolean => {
+      const candidateTag = rawClassOrTag.includes("-") || rawClassOrTag.includes("::")
+        ? rawClassOrTag
+        : `${schoolNameClean} - ${rawClassOrTag}`;
+      const inTargets = activeTargetClasses.some((at) =>
+        isSchoolClassTagEquivalent(candidateTag, at, hostSchool),
+      );
+      if (inTargets) return true;
+
+      if (hasAuthoritativeStudents) {
+        return activeStudents.some((st) => {
+          const stSchool = cleanStr(st?.schoolName || st?.school_name || "", 160);
+          const stClass = cleanStr(st?.className || st?.class_name || "", 80);
+          if (!stClass) return false;
+          const stTag = stSchool ? `${stSchool} - ${stClass}` : stClass;
+          return isSchoolClassTagEquivalent(candidateTag, stTag, hostSchool);
+        });
+      }
+      return false;
+    };
+
+    reconciledClasses = reconciledClasses.filter((c) => isClassActiveForSchool(c));
+    reconciledTargetClasses = reconciledTargetClasses.filter((tc) =>
+      isClassActiveForSchool(tc),
+    );
+
+    if (hasAuthoritativeStudents) {
+      const activeStudentKeySet = new Set<string>(
+        activeStudents.map((st) =>
+          studentDedupeKey(
+            st?.schoolName || st?.school_name || hostSchool || "",
+            st?.className || st?.class_name || "",
+            st?.fullName || st?.student_name || "",
+            st?.absentNumber ?? st?.absent_number ?? "",
+          ),
+        ),
+      );
+      reconciledStudents = reconciledStudents.filter((st) => {
+        const sSchool = st?.schoolName || st?.school_name || schoolNameClean;
+        const sClass = st?.className || st?.class_name || "";
+        const sName = st?.fullName || st?.student_name || "";
+        const sAbsent = st?.absentNumber ?? st?.absent_number ?? "";
+        const fullKey = studentDedupeKey(sSchool, sClass, sName, sAbsent);
+        if (activeStudentKeySet.has(fullKey)) return true;
+        if (!sSchool || sSchool.toLowerCase() === hostSchool.toLowerCase()) {
+          const hostKey = studentDedupeKey(hostSchool || "", sClass, sName, sAbsent);
+          const blankKey = studentDedupeKey("", sClass, sName, sAbsent);
+          if (activeStudentKeySet.has(hostKey) || activeStudentKeySet.has(blankKey)) {
+            return true;
+          }
+        }
+        return false;
+      });
+    } else {
+      reconciledStudents = reconciledStudents.filter((st) => {
+        const sSchool = st?.schoolName || st?.school_name || schoolNameClean;
+        const sClass = st?.className || st?.class_name || "";
+        if (!sClass) return false;
+        return isClassActiveForSchool(`${sSchool} - ${sClass}`);
+      });
+    }
+
+    if (
+      reconciledClasses.length === 0 &&
+      reconciledTargetClasses.length === 0 &&
+      reconciledStudents.length === 0 &&
+      matchingActiveSessions.length === 0 &&
+      reconciledLinks.length === 0
+    ) {
+      return null;
+    }
+  }
+
+  return {
+    ...rec,
+    classes: reconciledClasses,
+    targetClasses: reconciledTargetClasses,
+    students: reconciledStudents,
+    sessions: matchingActiveSessions,
+    existingSessionLinks: reconciledLinks,
+  };
+}
+

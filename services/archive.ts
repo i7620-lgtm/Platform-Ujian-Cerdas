@@ -3,12 +3,22 @@ import { authService } from './auth';
 import { examService } from './exam';
 import { resultService } from './result';
 import type { Exam, Result, Question, ExamSummary, TeacherProfile, AccountType, ExamConfig } from '../types';
-import { normalize, parseList } from '../components/teacher/examUtils';
+import { evaluateQuestionAnswerStatus, formatStudentAnswerSummary } from '../components/teacher/examUtils';
+
+export function extractExamCodeFromArchiveFilename(fileName: string): string {
+  const safeName = typeof fileName === 'string' ? fileName.trim() : '';
+  if (!safeName) return '';
+  return safeName.includes('_meta_')
+    ? safeName.split('_meta_')[0].toUpperCase().trim()
+    : safeName.split('_')[0].replace(/\.json$/i, '').toUpperCase().trim();
+}
 
 export class ArchiveService {
+  private archivedExamCodesCache: { codes: Set<string>; ts: number } | null = null;
+  private static readonly ARCHIVE_CODES_CACHE_TTL_MS = 15_000;
 
   // New method to handle the complete archive process with safety checks
-  async performFullArchive(exam: Exam): Promise<{ backupUrl?: string }> {
+  async performFullArchive(exam: Exam): Promise<{ backupUrl?: string; sqlDeleted: boolean }> {
       // 1. Get Fat Exam Object (Base64 Images)
       const fatExam = await examService.getExamForArchive(exam.code);
       if (!fatExam) throw new Error("Gagal mengambil data ujian.");
@@ -93,6 +103,7 @@ export class ArchiveService {
       }
 
       let backupUrl: string | undefined;
+      let uploadSucceeded = false;
 
       // 6. ATTEMPT CLOUD UPLOAD (Transaction Step 3)
       try {
@@ -106,9 +117,7 @@ export class ArchiveService {
               participantCount: examResults.length,
               authorId: exam.authorId
           });
-          // 7. CLEANUP (Transaction Step 4 - Only if upload success)
-          await examService.cleanupExamAssets(exam.code);
-          await examService.deleteExam(exam.code);
+          uploadSucceeded = true;
       } catch (cloudError) {
           console.error("Cloud upload failed:", cloudError);
           // FALLBACK: Generate Blob URL for local download
@@ -116,7 +125,19 @@ export class ArchiveService {
           backupUrl = URL.createObjectURL(blob);
       }
 
-      return { backupUrl };
+      // 7. CLEANUP ACTIVE SQL & ASSETS (Transaction Step 4 - Only if cloud upload succeeded)
+      if (uploadSucceeded) {
+          try {
+              await examService.deleteExam(exam.code);
+          } catch (deleteError) {
+              const reason = deleteError instanceof Error ? deleteError.message : String(deleteError);
+              throw new Error(
+                  `Arsip sudah tersimpan ke Cloud Storage dan statistik telah dicatat, tetapi penghapusan data ujian aktif dari database SQL gagal: ${reason}`
+              );
+          }
+      }
+
+      return { backupUrl, sqlDeleted: uploadSucceeded };
   }
 
   async registerLegacyArchive(exam: Exam, results: Result[]): Promise<void> {
@@ -281,30 +302,31 @@ export class ArchiveService {
           const questionStats: Record<string, unknown>[] = exam.questions
               .filter(q => q.questionType !== 'INFO')
               .map((q, idx) => {
+                  if (q.questionType === 'QUESTIONNAIRE') return null;
                   let correctCount = 0;
                   const answerDist: Record<string, number> = {};
                   
                   schoolResults.forEach(r => {
-                      const ans = r.answers[q.id];
-                      const manualGradeKey = `_grade_${q.id}`;
-                      
-                      if (r.answers[manualGradeKey]) {
-                          if (r.answers[manualGradeKey] === 'CORRECT') correctCount++;
-                      } else if (this.isAnswerCorrect(q, ans)) {
+                      const ans = r.answers?.[q.id];
+                      const status = evaluateQuestionAnswerStatus(q, r.answers || {});
+                      if (status === 'CORRECT') {
                           correctCount++;
                       }
                       
-                      if (ans) {
+                      if (ans !== undefined && ans !== null && String(ans).trim() !== '') {
                           const strAns = typeof ans === 'string' ? ans : JSON.stringify(ans);
                           answerDist[strAns] = (answerDist[strAns] || 0) + 1;
                       }
                   });
 
-                  const topWrongAns = this.getTopWrongAnswer(answerDist, q);
+                  const rawTopWrongAns = this.getTopWrongAnswer(answerDist, q);
                   let topWrongCount = 0;
-                  if (topWrongAns && answerDist[topWrongAns]) {
-                      topWrongCount = answerDist[topWrongAns];
+                  if (rawTopWrongAns && answerDist[rawTopWrongAns]) {
+                      topWrongCount = answerDist[rawTopWrongAns];
                   }
+                  const topWrongAns = rawTopWrongAns
+                      ? formatStudentAnswerSummary(q, rawTopWrongAns) || rawTopWrongAns
+                      : null;
                   const topWrongRate = total > 0 ? Math.round((topWrongCount / total) * 100) : 0;
                   const correctRate = total > 0 ? Math.round((correctCount / total) * 100) : 0;
 
@@ -321,7 +343,8 @@ export class ArchiveService {
                       top_wrong_rate: topWrongRate,
                       answer_distribution: answerDist
                   };
-              });
+              })
+              .filter((item): item is NonNullable<typeof item> => item !== null);
 
           const uniqueClasses = Array.from(new Set(schoolResults.map(r => r.student.class).filter(Boolean)));
           const classLevelStr = uniqueClasses.length > 0 
@@ -351,18 +374,9 @@ export class ArchiveService {
   }
 
   private isAnswerCorrect(q: Question, ans: unknown): boolean {
-      if (!ans) return false;
-      
-      if (q.questionType === 'MULTIPLE_CHOICE' || q.questionType === 'FILL_IN_THE_BLANK') {
-          return normalize(ans as string, q.questionType) === normalize(q.correctAnswer || '', q.questionType);
-      }
-      
-      if (q.questionType === 'COMPLEX_MULTIPLE_CHOICE') {
-          const sSet = new Set(parseList(String(ans)).map(a => normalize(a, q.questionType)));
-          const cSet = new Set(parseList(q.correctAnswer).map(a => normalize(a, q.questionType)));
-          return sSet.size === cSet.size && [...sSet].every(x => cSet.has(x));
-      }
-      return false;
+      if (ans === undefined || ans === null || String(ans).trim() === '') return false;
+      const ansStr = typeof ans === 'string' ? ans : JSON.stringify(ans);
+      return evaluateQuestionAnswerStatus(q, { [q.id]: ansStr }) === 'CORRECT';
   }
 
   private getTopWrongAnswer(dist: Record<string, number>, q: Question): string | null {
@@ -442,6 +456,7 @@ export class ArchiveService {
           ? examQuestions
               .filter(q => q.questionType !== 'INFO')
               .map((q, idx) => {
+                  if (q.questionType === 'QUESTIONNAIRE') return null;
                   let correctRate: number | undefined;
                   let topWrongAnswer: string | null = null;
                   let topWrongRate: number | undefined;
@@ -470,6 +485,7 @@ export class ArchiveService {
                       kritis: isCritical
                   };
               })
+              .filter((item): item is NonNullable<typeof item> => item !== null)
               // Prioritaskan soal kritis, batasi total maksimal 12 butir soal dalam payload untuk kecepatan 15-25 detik
               .sort((a, b) => (b.kritis ? 1 : 0) - (a.kritis ? 1 : 0))
               .slice(0, 12)
@@ -659,8 +675,39 @@ export class ArchiveService {
           .upload(filename, blob, { upsert: true, cacheControl: '31536000' });
           
       if (error) throw error;
+      this.archivedExamCodesCache = null;
       return data?.path || filename;
   }
+
+   async getArchivedExamCodes(force = false): Promise<Set<string> | null> {
+      const now = Date.now();
+      if (
+          !force &&
+          this.archivedExamCodesCache &&
+          now - this.archivedExamCodesCache.ts < ArchiveService.ARCHIVE_CODES_CACHE_TTL_MS
+      ) {
+          return new Set(this.archivedExamCodesCache.codes);
+      }
+
+      const { data, error } = await supabase.storage.from('archives').list('', {
+          limit: 1000,
+          sortBy: { column: 'created_at', order: 'desc' },
+      });
+
+      if (error || !Array.isArray(data)) {
+          console.warn("Failed to list archived exam codes:", error);
+          return null;
+      }
+
+      const codes = new Set<string>();
+      data.forEach((f) => {
+          const code = extractExamCodeFromArchiveFilename(f?.name || '');
+          if (code) codes.add(code);
+      });
+
+      this.archivedExamCodesCache = { codes, ts: Date.now() };
+      return new Set(codes);
+   }
 
    async getArchivedList(): Promise<{name: string, created_at: string, size: number, metadata?: Record<string, unknown>}[]> {
       const { data, error } = await supabase.storage.from('archives').list('', {
@@ -914,6 +961,7 @@ export class ArchiveService {
   async deleteArchive(filename: string): Promise<void> {
       const { error } = await supabase.storage.from('archives').remove([filename]);
       if (error) throw error;
+      this.archivedExamCodesCache = null;
   }
 
   async updateAnalyticsData(examCode: string, updates: Partial<ExamSummary>): Promise<void> {

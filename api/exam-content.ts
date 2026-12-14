@@ -200,6 +200,8 @@ function sanitizeConfigForStudent(config: any, status?: string): Record<string, 
     }));
   }
 
+  delete clean.removedTargetClasses;
+
   if (status === 'closed') {
     clean.isFinished = true;
   }
@@ -1052,6 +1054,7 @@ function sanitizeConfigForTurso(config: any, status?: string): Record<string, an
 
   delete clean.registeredStudents;
   delete clean.certificateSettings;
+  delete clean.removedTargetClasses;
 
   if (status === 'closed') {
     clean.isFinished = true;
@@ -1499,6 +1502,44 @@ function pushApiUniqueTargetClass(list: string[], candidate: string): void {
   }
 }
 
+function isApiSchoolClassTagEquivalent(tagA: string, tagB: string, hostSchool?: string): boolean {
+  const stripCap = (s: string) => String(s || '').replace(/(?:\s*\(\s*\d+\s*\)|:\s*\d+)\s*$/, '').trim();
+  const cleanA = stripCap(tagA);
+  const cleanB = stripCap(tagB);
+  if (!cleanA || !cleanB) return false;
+  if (cleanA.toLowerCase() === cleanB.toLowerCase()) return true;
+
+  const resA = resolveRegSchoolAndClassFromTag(cleanA, '');
+  const resB = resolveRegSchoolAndClassFromTag(cleanB, '');
+  const normCls = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/^(?:kelas|kls)\s+/i, '')
+      .replace(/[^a-z0-9]/g, '')
+      .trim();
+  const normSch = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const clsA = normCls(resA.className || cleanA);
+  const clsB = normCls(resB.className || cleanB);
+  if (!clsA || !clsB || clsA !== clsB) return false;
+
+  const schA = normSch(resA.schoolName);
+  const schB = normSch(resB.schoolName);
+  if (schA && schB) return schA === schB;
+  if (!schA && !schB) return true;
+
+  const hostNorm = normSch(hostSchool || '');
+  if (hostNorm) {
+    return (schA || schB) === hostNorm;
+  }
+  return false;
+}
+
 function mergeSchoolRegistrationIntoConfig(currentConfigRaw: Record<string, any> | null | undefined, registration: any) {
   const currentConfig =
     currentConfigRaw && typeof currentConfigRaw === 'object' ? { ...currentConfigRaw } : {};
@@ -1621,9 +1662,20 @@ function mergeSchoolRegistrationIntoConfig(currentConfigRaw: Record<string, any>
     targetClasses: Array.from(clsSet),
   }));
 
+  const existingRemoved: string[] = Array.isArray(currentConfig.removedTargetClasses)
+    ? currentConfig.removedTargetClasses
+    : [];
+  const nextRemoved = existingRemoved.filter(
+    (rt) =>
+      !newClassesWithSchool.some((added) =>
+        isApiSchoolClassTagEquivalent(rt, added, currentConfig.schoolName)
+      )
+  );
+
   const updatedConfig: Record<string, any> = {
     ...currentConfig,
     targetClasses: updatedTargetClasses,
+    removedTargetClasses: nextRemoved,
     registeredStudents: updatedStudents,
     dailySessions: updatedSessions,
     enableDailyWindow: updatedSessions.length > 0 ? true : currentConfig.enableDailyWindow,
@@ -1670,6 +1722,17 @@ function mergeSupplementalSchoolDataIntoConfig(
       }))
     : [];
 
+  const hostSchool = cleanRegStr(baseConfig.authorSchool || baseConfig.schoolName || '', 160);
+  const removedTargets: string[] = Array.isArray(baseConfig.removedTargetClasses)
+    ? baseConfig.removedTargetClasses.filter((x: unknown) => typeof x === 'string' && x.trim())
+    : [];
+  const isClassRemovedByAuthor = (candidateTag: string): boolean => {
+    if (removedTargets.length === 0 || !candidateTag) return false;
+    return removedTargets.some((rt) =>
+      isApiSchoolClassTagEquivalent(rt, candidateTag, hostSchool)
+    );
+  };
+
   for (const rec of supplementalRecords || []) {
     if (!rec || !rec.schoolName) continue;
     const recSchool = cleanRegStr(rec.schoolName, 160);
@@ -1708,11 +1771,16 @@ function mergeSupplementalSchoolDataIntoConfig(
 
     if (Array.isArray(rec.targetClasses)) {
       rec.targetClasses.forEach((tc) => {
-        if (tc) pushApiUniqueTargetClass(targetClasses, tc);
+        if (tc && !isClassRemovedByAuthor(tc)) {
+          pushApiUniqueTargetClass(targetClasses, tc);
+        }
       });
     } else if (Array.isArray(rec.classes)) {
       rec.classes.forEach((c) => {
-        if (c) pushApiUniqueTargetClass(targetClasses, `${rec.schoolName} - ${c}`);
+        const formatted = `${rec.schoolName} - ${c}`;
+        if (c && !isClassRemovedByAuthor(formatted)) {
+          pushApiUniqueTargetClass(targetClasses, formatted);
+        }
       });
     }
 
@@ -1723,6 +1791,8 @@ function mergeSupplementalSchoolDataIntoConfig(
         const sName = st.fullName || st.student_name || '';
         const sAbsent = st.absentNumber ?? st.absent_number ?? '';
         if (!sName) continue;
+        const studentClassTag = sSchool && sClass ? `${sSchool} - ${sClass}` : sClass;
+        if (studentClassTag && isClassRemovedByAuthor(studentClassTag)) continue;
         const key = regStudentDedupeKey(sSchool, sClass, sName, sAbsent);
         if (!seenStudents.has(key)) {
           seenStudents.add(key);
@@ -1744,11 +1814,14 @@ function mergeSupplementalSchoolDataIntoConfig(
     if (!baseKnowsSchool) {
       if (Array.isArray(rec.existingSessionLinks)) {
         for (const link of rec.existingSessionLinks) {
+          const validLinkClasses = (Array.isArray(link.targetClasses) ? link.targetClasses : [])
+            .filter((tc) => !isClassRemovedByAuthor(tc));
+          if (validLinkClasses.length === 0) continue;
           mergedSessions = mergedSessions.map((sess) => {
             if (sess.id !== link.sessionId) return sess;
             const set = new Set<string>([
               ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
-              ...(Array.isArray(link.targetClasses) ? link.targetClasses : []),
+              ...validLinkClasses,
             ]);
             return { ...sess, targetClasses: Array.from(set) };
           });
@@ -1774,7 +1847,7 @@ function mergeSupplementalSchoolDataIntoConfig(
               });
 
               const candidateClasses = Array.isArray(sess.targetClasses)
-                ? sess.targetClasses.filter((tc: string) => !assignedClasses.has(tc))
+                ? sess.targetClasses.filter((tc: string) => !assignedClasses.has(tc) && !isClassRemovedByAuthor(tc))
                 : [];
 
               if (candidateClasses.length > 0 || sess.isGeneral) {
@@ -1784,11 +1857,16 @@ function mergeSupplementalSchoolDataIntoConfig(
                 });
               }
             } else {
-              const set = new Set<string>([
-                ...(mergedSessions[semIdx].targetClasses || []),
-                ...(Array.isArray(sess.targetClasses) ? sess.targetClasses : []),
-              ]);
-              mergedSessions[semIdx] = { ...mergedSessions[semIdx], targetClasses: Array.from(set) };
+              const candidateClasses = Array.isArray(sess.targetClasses)
+                ? sess.targetClasses.filter((tc: string) => !isClassRemovedByAuthor(tc))
+                : [];
+              if (candidateClasses.length > 0) {
+                const set = new Set<string>([
+                  ...(mergedSessions[semIdx].targetClasses || []),
+                  ...candidateClasses,
+                ]);
+                mergedSessions[semIdx] = { ...mergedSessions[semIdx], targetClasses: Array.from(set) };
+              }
             }
           }
         }
@@ -1802,6 +1880,11 @@ function mergeSupplementalSchoolDataIntoConfig(
     const sClass = cleanRegStr(row.class_name, 80);
     const sName = cleanRegStr(row.student_name, 160);
     const sAbsent = cleanRegStr(row.absent_number ?? '', 30);
+
+    const studentClassTag = sSchool && sClass ? `${sSchool} - ${sClass}` : sClass;
+    if (studentClassTag && isClassRemovedByAuthor(studentClassTag)) {
+      continue;
+    }
 
     if (sSchool && sClass) {
       pushApiUniqueTargetClass(targetClasses, `${sSchool} - ${sClass}`);
@@ -1967,6 +2050,7 @@ async function reconcileTursoSchoolRegistrationsWithExamConfig(
     const existingRegs = await fetchTursoSchoolRegistrations(code);
     if (!existingRegs || existingRegs.length === 0) return true;
 
+    const hostSchool = cleanRegStr(activeConfig.authorSchool || activeConfig.schoolName || '', 160);
     const activeDailySessions: any[] = Array.isArray(activeConfig.dailySessions)
       ? activeConfig.dailySessions
       : [];
@@ -1981,7 +2065,8 @@ async function reconcileTursoSchoolRegistrationsWithExamConfig(
 
     for (const rec of existingRegs) {
       if (!rec || !rec.schoolName) continue;
-      const schoolKey = cleanRegStr(rec.schoolName, 160).toLowerCase();
+      const schoolNameClean = cleanRegStr(rec.schoolName, 160);
+      const schoolKey = schoolNameClean.toLowerCase();
 
       const matchingActiveSessions = activeDailySessions.filter((sess) => {
         if (Array.isArray(sess.targetClasses)) {
@@ -2008,11 +2093,9 @@ async function reconcileTursoSchoolRegistrationsWithExamConfig(
         .map((link) => {
           const activeSess = activeSessionsById.get(String(link?.sessionId || ''));
           if (!activeSess) return null;
-          const activeTargets = new Set<string>(
-            Array.isArray(activeSess.targetClasses) ? activeSess.targetClasses : []
-          );
+          const activeTargets = Array.isArray(activeSess.targetClasses) ? activeSess.targetClasses : [];
           const filteredClasses = (Array.isArray(link.targetClasses) ? link.targetClasses : []).filter(
-            (tc) => activeTargets.has(tc)
+            (tc) => activeTargets.some((at: string) => isApiSchoolClassTagEquivalent(tc, at, hostSchool))
           );
           if (filteredClasses.length === 0) return null;
           return {
@@ -2022,8 +2105,101 @@ async function reconcileTursoSchoolRegistrationsWithExamConfig(
         })
         .filter((x): x is { sessionId: string; targetClasses: string[] } => x !== null);
 
+      const hasAuthoritativeTargets = Array.isArray(activeConfig.targetClasses);
+      const hasAuthoritativeStudents = Array.isArray(activeConfig.registeredStudents);
+
+      let reconciledClasses = Array.isArray(rec.classes) ? [...rec.classes] : [];
+      let reconciledTargetClasses = Array.isArray(rec.targetClasses) ? [...rec.targetClasses] : [];
+      let reconciledStudents = Array.isArray(rec.students) ? [...rec.students] : [];
+
+      if (hasAuthoritativeTargets) {
+        const activeTargetClasses = activeConfig.targetClasses as string[];
+        const activeStudents = hasAuthoritativeStudents ? (activeConfig.registeredStudents as any[]) : [];
+
+        const isClassActiveForSchool = (rawClassOrTag: string): boolean => {
+          const candidateTag =
+            rawClassOrTag.includes('-') || rawClassOrTag.includes('::')
+              ? rawClassOrTag
+              : `${schoolNameClean} - ${rawClassOrTag}`;
+          if (
+            activeTargetClasses.some((at) =>
+              isApiSchoolClassTagEquivalent(candidateTag, at, hostSchool)
+            )
+          ) {
+            return true;
+          }
+          if (hasAuthoritativeStudents) {
+            return activeStudents.some((st) => {
+              const stSchool = cleanRegStr(st?.schoolName || st?.school_name || '', 160);
+              const stClass = cleanRegStr(st?.className || st?.class_name || '', 80);
+              if (!stClass) return false;
+              const stTag = stSchool ? `${stSchool} - ${stClass}` : stClass;
+              return isApiSchoolClassTagEquivalent(candidateTag, stTag, hostSchool);
+            });
+          }
+          return false;
+        };
+
+        reconciledClasses = reconciledClasses.filter((c) => isClassActiveForSchool(c));
+        reconciledTargetClasses = reconciledTargetClasses.filter((tc) => isClassActiveForSchool(tc));
+
+        if (hasAuthoritativeStudents) {
+          const activeStudentKeySet = new Set<string>(
+            activeStudents.map((st) =>
+              regStudentDedupeKey(
+                st?.schoolName || st?.school_name || hostSchool || '',
+                st?.className || st?.class_name || '',
+                st?.fullName || st?.student_name || '',
+                st?.absentNumber ?? st?.absent_number ?? ''
+              )
+            )
+          );
+          reconciledStudents = reconciledStudents.filter((st) => {
+            const sSchool = st?.schoolName || st?.school_name || schoolNameClean;
+            const sClass = st?.className || st?.class_name || '';
+            const sName = st?.fullName || st?.student_name || '';
+            const sAbsent = st?.absentNumber ?? st?.absent_number ?? '';
+            if (activeStudentKeySet.has(regStudentDedupeKey(sSchool, sClass, sName, sAbsent))) {
+              return true;
+            }
+            if (!sSchool || sSchool.toLowerCase() === hostSchool.toLowerCase()) {
+              if (
+                activeStudentKeySet.has(regStudentDedupeKey(hostSchool || '', sClass, sName, sAbsent)) ||
+                activeStudentKeySet.has(regStudentDedupeKey('', sClass, sName, sAbsent))
+              ) {
+                return true;
+              }
+            }
+            return false;
+          });
+        } else {
+          reconciledStudents = reconciledStudents.filter((st) => {
+            const sSchool = st?.schoolName || st?.school_name || schoolNameClean;
+            const sClass = st?.className || st?.class_name || '';
+            return sClass ? isClassActiveForSchool(`${sSchool} - ${sClass}`) : false;
+          });
+        }
+
+        if (
+          reconciledClasses.length === 0 &&
+          reconciledTargetClasses.length === 0 &&
+          reconciledStudents.length === 0 &&
+          matchingActiveSessions.length === 0 &&
+          reconciledLinks.length === 0
+        ) {
+          statements.push({
+            sql: `DELETE FROM turso_school_registrations WHERE exam_code = ? AND school_key = ?`,
+            args: [code, schoolKey],
+          });
+          continue;
+        }
+      }
+
       const updatedRecord: SupplementalSchoolRecord = {
         ...rec,
+        classes: reconciledClasses,
+        targetClasses: reconciledTargetClasses,
+        students: reconciledStudents,
         sessions: matchingActiveSessions,
         existingSessionLinks: reconciledLinks,
       };
@@ -3085,11 +3261,84 @@ async function handleExamWarmRequest(params: {
   };
 }
 
+async function reconcileRegisteredStudentsOnServerApi(
+  examCode: string,
+  authorSchool: string,
+  rawConfig: Record<string, any>
+): Promise<void> {
+  if (!Array.isArray(rawConfig.registeredStudents)) return;
+  try {
+    const { primaryDb, isServiceRole } = getServerSupabase();
+    if (!isServiceRole || !primaryDb) return;
+
+    const authStudents = rawConfig.registeredStudents as Array<Record<string, any>>;
+    const makeKey = (sSchool: unknown, sClass: unknown, sName: unknown, sAbsent: unknown) =>
+      [
+        String(sSchool ?? '').trim().replace(/\s+/g, ' ').toLowerCase(),
+        String(sClass ?? '').trim().replace(/\s+/g, ' ').toLowerCase(),
+        String(sName ?? '').trim().replace(/\s+/g, ' ').toLowerCase(),
+        String(sAbsent ?? '').trim().replace(/^0+/, '').toLowerCase(),
+      ].join('|');
+
+    const { data: existingRows, error: fetchErr } = await primaryDb
+      .from('registered_students')
+      .select('school_name, class_name, student_name, absent_number')
+      .eq('exam_code', examCode)
+      .limit(2500);
+
+    if (fetchErr) return;
+
+    const currentRows = Array.isArray(existingRows) ? existingRows : [];
+    const expectedRecords = authStudents.map((s) => ({
+      exam_code: examCode,
+      school_name: String(s?.school_name || s?.schoolName || authorSchool || '').trim(),
+      class_name: String(s?.class_name || s?.className || '').trim(),
+      student_name: String(s?.student_name || s?.fullName || '').trim(),
+      absent_number: s?.absent_number || s?.absentNumber || null,
+      is_active: false,
+    }));
+
+    const expectedKeys = new Set(
+      expectedRecords.map((r) =>
+        makeKey(r.school_name, r.class_name, r.student_name, r.absent_number)
+      )
+    );
+    const existingKeys = new Set(
+      currentRows.map((r: any) =>
+        makeKey(r.school_name, r.class_name, r.student_name, r.absent_number)
+      )
+    );
+
+    const hasMismatch =
+      expectedKeys.size !== existingKeys.size ||
+      Array.from(existingKeys).some((k) => !expectedKeys.has(k)) ||
+      Array.from(expectedKeys).some((k) => !existingKeys.has(k));
+
+    if (!hasMismatch) return;
+
+    const { error: delErr } = await primaryDb
+      .from('registered_students')
+      .delete()
+      .eq('exam_code', examCode);
+    if (delErr) return;
+
+    const BATCH = 200;
+    for (let i = 0; i < expectedRecords.length; i += BATCH) {
+      await primaryDb
+        .from('registered_students')
+        .insert(expectedRecords.slice(i, i + BATCH));
+    }
+  } catch {
+    /* non-fatal server backup sync */
+  }
+}
+
 async function handleExamTursoSyncRequest(params: {
   code: string;
   bearerToken?: string;
   proctorToken?: string;
   fallbackBundle?: { config?: any; questions?: any[]; status?: string; version?: number };
+  syncStudents?: boolean;
 }): Promise<ExamContentHttpResult> {
   const code = String(params.code || '').trim().toUpperCase();
   const headers: Record<string, string> = {
@@ -3151,8 +3400,12 @@ async function handleExamTursoSyncRequest(params: {
     });
   }
 
+  if (params.syncStudents) {
+    await reconcileRegisteredStudentsOnServerApi(code, examRow.school || '', rawConfig);
+  }
+
   const tursoCfg = getServerTursoConfig();
-  const reconcileConfig = isDraft || isClosed ? { dailySessions: [] } : rawConfig;
+  const reconcileConfig = isDraft || isClosed ? { ...rawConfig, dailySessions: [] } : rawConfig;
 
   if (!tursoCfg.isSyncConfigured) {
     if (tursoCfg.isDbWritable) {
@@ -3180,7 +3433,7 @@ async function handleExamTursoSyncRequest(params: {
         { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
         { sql: 'DELETE FROM turso_exam_kisi_kisi WHERE code = ?', args: [code] },
       ]);
-      await reconcileTursoSchoolRegistrationsWithExamConfig(code, { dailySessions: [] }).catch(() => false);
+      await reconcileTursoSchoolRegistrationsWithExamConfig(code, { ...rawConfig, dailySessions: [] }).catch(() => false);
       invalidateExamCache(code);
       return {
         status: 200,
@@ -3226,7 +3479,7 @@ async function handleExamTursoSyncRequest(params: {
           ],
         },
       ]);
-      await reconcileTursoSchoolRegistrationsWithExamConfig(code, { dailySessions: [] }).catch(() => false);
+      await reconcileTursoSchoolRegistrationsWithExamConfig(code, { ...rawConfig, dailySessions: [] }).catch(() => false);
       invalidateExamCache(code);
       return {
         status: 200,
@@ -3363,6 +3616,139 @@ async function handleExamTursoDeleteRequest(params: {
       status: 500,
       headers,
       body: { success: false, tursoDeleted: false, error: err?.message || 'TURSO_DELETE_FAILED' },
+    };
+  }
+}
+
+async function handleExamDeleteRequest(params: {
+  code: string;
+  bearerToken?: string;
+}): Promise<ExamContentHttpResult> {
+  const code = String(params.code || '').trim().toUpperCase();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  };
+
+  if (!code) {
+    return { status: 400, headers, body: { success: false, error: 'EXAM_CODE_REQUIRED' } };
+  }
+
+  const bearer = String(params.bearerToken || '').trim();
+  if (!bearer) {
+    return { status: 401, headers, body: { success: false, error: 'UNAUTHORIZED_TEACHER_TOKEN_REQUIRED' } };
+  }
+
+  const { primaryDb, isServiceRole } = getServerSupabase();
+  let userId = '';
+  try {
+    const { data: userData, error: userErr } = await primaryDb.auth.getUser(bearer);
+    if (userErr || !userData?.user?.id) {
+      return { status: 401, headers, body: { success: false, error: 'INVALID_TEACHER_SESSION' } };
+    }
+    userId = userData.user.id;
+  } catch {
+    return { status: 401, headers, body: { success: false, error: 'AUTH_VERIFICATION_FAILED' } };
+  }
+
+  const { data: examRow } = await fetchAuthoritativeExamRow(code, bearer);
+
+  if (examRow) {
+    let isAuthorized = Boolean(examRow.author_id && examRow.author_id === userId);
+    if (!isAuthorized) {
+      const { data: profile } = await primaryDb
+        .from('profiles')
+        .select('role, school')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (profile?.role === 'super_admin') {
+        isAuthorized = true;
+      } else if (
+        profile?.role === 'admin_sekolah' &&
+        profile?.school &&
+        examRow.school &&
+        String(profile.school).trim().toLowerCase() === String(examRow.school).trim().toLowerCase()
+      ) {
+        isAuthorized = true;
+      }
+    }
+
+    if (!isAuthorized) {
+      return { status: 403, headers, body: { success: false, error: 'FORBIDDEN_NOT_EXAM_OWNER' } };
+    }
+  }
+
+  let tursoDeleted = false;
+  const tursoCfg = getServerTursoConfig();
+  if (tursoCfg.url && tursoCfg.authToken) {
+    try {
+      await ensureTursoSchema(tursoCfg.url, tursoCfg.authToken);
+      await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
+        { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
+        { sql: 'DELETE FROM turso_exam_kisi_kisi WHERE code = ?', args: [code] },
+      ]);
+      tursoDeleted = true;
+    } catch (err: any) {
+      console.warn('Turso delete warning during exam delete:', err?.message || err);
+    }
+  }
+  invalidateExamCache(code);
+
+  if (!examRow) {
+    return {
+      status: 200,
+      headers,
+      body: { success: true, sqlDeleted: true, alreadyDeleted: true, tursoDeleted },
+    };
+  }
+
+  if (!isServiceRole) {
+    return {
+      status: 200,
+      headers,
+      body: { success: true, sqlDeleted: false, tursoDeleted, reason: 'NO_SERVICE_ROLE' },
+    };
+  }
+
+  try {
+    const { error: regErr } = await primaryDb.from('registered_students').delete().eq('exam_code', code);
+    if (regErr) throw new Error(`registered_students delete failed: ${regErr.message}`);
+
+    const { error: resErr } = await primaryDb.from('results').delete().eq('exam_code', code);
+    if (resErr) throw new Error(`results delete failed: ${resErr.message}`);
+
+    const { error: examErr } = await primaryDb.from('exams').delete().eq('code', code);
+    if (examErr) throw new Error(`exams delete failed: ${examErr.message}`);
+
+    const { data: leftover, error: verifyErr } = await primaryDb
+      .from('exams')
+      .select('code')
+      .eq('code', code)
+      .maybeSingle();
+    if (verifyErr) throw new Error(`exams delete verification failed: ${verifyErr.message}`);
+    if (leftover) throw new Error('EXAM_STILL_EXISTS_AFTER_DELETE');
+
+    try {
+      const { data: files } = await primaryDb.storage.from('soal').list(code);
+      if (files && files.length > 0) {
+        await primaryDb.storage.from('soal').remove(files.map((f) => `${code}/${f.name}`));
+      }
+    } catch {
+      /* ignore non-fatal storage asset cleanup errors */
+    }
+
+    return {
+      status: 200,
+      headers,
+      body: { success: true, sqlDeleted: true, tursoDeleted },
+    };
+  } catch (err: any) {
+    console.error('Server SQL delete error:', err?.message || err);
+    return {
+      status: 500,
+      headers,
+      body: { success: false, sqlDeleted: false, tursoDeleted, error: err?.message || 'SQL_DELETE_FAILED' },
     };
   }
 }
@@ -3511,8 +3897,8 @@ export default async function handler(req: any, res: any) {
   const reqPathname = reqUrl.pathname.replace(/\/+$/, '');
 
   const routeMatch =
-    reqPathname.match(/\/api\/exam-content\/([^/]+)\/(meta|kisi-kisi|test|solutions|warm|key|sync-turso|delete-turso|register-school)/) ||
-    invokePathname.match(/\/api\/exam-content\/([^/]+)\/(meta|kisi-kisi|test|solutions|warm|key|sync-turso|delete-turso|register-school)/);
+    reqPathname.match(/\/api\/exam-content\/([^/]+)\/(meta|kisi-kisi|test|solutions|warm|key|sync-turso|delete-turso|delete|register-school)/) ||
+    invokePathname.match(/\/api\/exam-content\/([^/]+)\/(meta|kisi-kisi|test|solutions|warm|key|sync-turso|delete-turso|delete|register-school)/);
 
   let parsedBody: any = req.body;
   if (Buffer.isBuffer(parsedBody)) {
@@ -3667,6 +4053,7 @@ export default async function handler(req: any, res: any) {
         bearerToken,
         proctorToken: String(proctorToken),
         fallbackBundle: parsedBody?.examBundle,
+        syncStudents: Boolean(parsedBody?.syncStudents),
       });
       return sendExamContentResponse(res, result);
     }
@@ -3682,6 +4069,15 @@ export default async function handler(req: any, res: any) {
         code,
         bearerToken,
         proctorToken: String(proctorToken),
+      });
+      return sendExamContentResponse(res, result);
+    }
+
+    if (action === 'delete') {
+      const bearerToken = extractBearerToken(req);
+      const result = await handleExamDeleteRequest({
+        code,
+        bearerToken,
       });
       return sendExamContentResponse(res, result);
     }

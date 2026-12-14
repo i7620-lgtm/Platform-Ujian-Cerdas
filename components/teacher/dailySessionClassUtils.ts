@@ -243,3 +243,196 @@ export const toggleSessionTargetClass = (
     isGeneral: next.length === 0,
   };
 };
+
+export interface TargetClassStudentLike {
+  schoolName?: string;
+  school_name?: string;
+  className?: string;
+  class_name?: string;
+}
+
+export const formatStudentTargetTag = (
+  student: TargetClassStudentLike | null | undefined,
+): string => {
+  if (!student) return "";
+  const schoolName = String(student.schoolName ?? student.school_name ?? "").trim();
+  const className = stripCapacityAndSpaces(
+    String(student.className ?? student.class_name ?? ""),
+  );
+  if (!className) return "";
+  return schoolName ? `${schoolName} - ${className}` : className;
+};
+
+export const doesStudentBelongToTargetTag = (
+  student: TargetClassStudentLike | null | undefined,
+  targetTag: string,
+  hostSchool?: string,
+  remainingTargetClasses?: ReadonlyArray<string>,
+): boolean => {
+  if (!student) return false;
+  const studentTag = formatStudentTargetTag(student);
+  if (!studentTag) return false;
+
+  if (isSessionTargetTagEquivalent(studentTag, targetTag, hostSchool)) {
+    return true;
+  }
+
+  const parsedTarget = parseClassTargetTag(stripCapacityAndSpaces(targetTag));
+  if (!parsedTarget.schoolName) {
+    const studentClassNorm = normalizeClassPart(
+      String(student.className ?? student.class_name ?? ""),
+    );
+    const targetClassNorm = normalizeClassPart(parsedTarget.className || targetTag);
+    if (studentClassNorm && targetClassNorm && studentClassNorm === targetClassNorm) {
+      if (Array.isArray(remainingTargetClasses) && remainingTargetClasses.length > 0) {
+        const coveredByRemaining = remainingTargetClasses.some((rem) =>
+          isSessionTargetTagEquivalent(studentTag, rem, hostSchool),
+        );
+        if (coveredByRemaining) {
+          return false;
+        }
+      }
+      return true;
+    }
+  }
+
+  return false;
+};
+
+export const unmarkRemovedTargetClasses = (
+  rawRemovedTargetClasses: unknown,
+  tagsToRestore: ReadonlyArray<string>,
+  hostSchool?: string,
+): string[] => {
+  const current = normalizeSessionTargetClassList(rawRemovedTargetClasses);
+  if (current.length === 0 || tagsToRestore.length === 0) return current;
+  return current.filter(
+    (removed) =>
+      !tagsToRestore.some((tag) =>
+        isSessionTargetTagEquivalent(removed, tag, hostSchool),
+      ),
+  );
+};
+
+export const removeTargetClassFromExamConfig = <
+  TConfig extends {
+    targetClasses?: string[];
+    removedTargetClasses?: string[];
+    registeredStudents?: TargetClassStudentLike[];
+    dailySessions?: Array<{
+      id?: string;
+      targetClasses?: string[];
+      isGeneral?: boolean;
+      [key: string]: any;
+    }>;
+    schoolName?: string;
+    authorSchool?: string;
+    enableDailyWindow?: boolean;
+    [key: string]: any;
+  },
+>(
+  config: TConfig,
+  tagToRemove: string,
+  hostSchool?: string,
+): TConfig => {
+  const effectiveHostSchool =
+    hostSchool || config.authorSchool || config.schoolName;
+  const cleanRemovedTag = stripCapacityAndSpaces(tagToRemove);
+  const currentTargets = Array.isArray(config.targetClasses)
+    ? config.targetClasses
+    : [];
+  const nextTargets = currentTargets.filter(
+    (t) =>
+      t !== tagToRemove &&
+      !isSessionTargetTagEquivalent(t, tagToRemove, effectiveHostSchool),
+  );
+
+  const currentStudents = Array.isArray(config.registeredStudents)
+    ? config.registeredStudents
+    : [];
+  const nextStudents = currentStudents.filter(
+    (student) =>
+      !doesStudentBelongToTargetTag(
+        student,
+        tagToRemove,
+        effectiveHostSchool,
+        nextTargets,
+      ),
+  );
+
+  const currentSessions = Array.isArray(config.dailySessions)
+    ? config.dailySessions
+    : [];
+  const nextSessions = currentSessions
+    .map((session) => {
+      const hadSpecificTargets =
+        Array.isArray(session.targetClasses) && session.targetClasses.length > 0;
+      const filteredSessionTargets = (session.targetClasses || []).filter(
+        (t) =>
+          t !== tagToRemove &&
+          !isSessionTargetTagEquivalent(t, tagToRemove, effectiveHostSchool),
+      );
+
+      if (
+        hadSpecificTargets &&
+        filteredSessionTargets.length === 0 &&
+        session.isGeneral === false
+      ) {
+        return null;
+      }
+
+      return {
+        ...session,
+        targetClasses: filteredSessionTargets,
+      };
+    })
+    .filter((s): s is NonNullable<typeof s> => s !== null);
+
+  const existingRemoved = normalizeSessionTargetClassList(
+    config.removedTargetClasses,
+  );
+  const nextRemoved = [...existingRemoved];
+  if (
+    cleanRemovedTag &&
+    !nextRemoved.some((item) =>
+      isSessionTargetTagEquivalent(item, cleanRemovedTag, effectiveHostSchool),
+    )
+  ) {
+    nextRemoved.push(cleanRemovedTag);
+  }
+
+  return {
+    ...config,
+    targetClasses: nextTargets,
+    registeredStudents: nextStudents,
+    dailySessions: nextSessions,
+    removedTargetClasses: nextRemoved,
+  };
+};
+
+export const buildClonedExamConfig = <TConfig extends Record<string, any>>(
+  sourceConfig: TConfig | null | undefined,
+  localDate: string,
+  localTomorrow: string,
+): Record<string, any> => {
+  const rawConfig = JSON.parse(JSON.stringify(sourceConfig || {}));
+  delete rawConfig.code;
+  delete rawConfig.examCode;
+  delete rawConfig.version;
+
+  return {
+    ...rawConfig,
+    date: localDate,
+    startDate: localDate,
+    endDate: localTomorrow,
+    isFinished: false,
+    collaborators: [],
+    targetClasses: [],
+    removedTargetClasses: [],
+    registeredStudents: [],
+    dailySessions: [],
+    enableDailyWindow: false,
+  };
+};
+
+

@@ -143,6 +143,7 @@ export function sanitizeConfigForTurso(config: any, status?: string): Record<str
 
   delete clean.registeredStudents;
   delete clean.certificateSettings;
+  delete clean.removedTargetClasses;
 
   if (status === 'closed') {
     clean.isFinished = true;

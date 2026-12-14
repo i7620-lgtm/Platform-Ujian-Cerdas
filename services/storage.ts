@@ -122,7 +122,7 @@ class StorageService {
 
   // --- ARCHIVE & ANALYTICS METHODS ---
 
-  async performFullArchive(exam: Exam): Promise<{ backupUrl?: string }> {
+  async performFullArchive(exam: Exam): Promise<{ backupUrl?: string; sqlDeleted: boolean }> {
       return archiveService.performFullArchive(exam);
   }
 
@@ -301,6 +301,10 @@ class StorageService {
 
   async getArchivedList(): Promise<{name: string, created_at: string, size: number, metadata?: Record<string, unknown>}[]> {
       return archiveService.getArchivedList();
+  }
+
+  async getArchivedExamCodes(force = false): Promise<Set<string> | null> {
+      return archiveService.getArchivedExamCodes(force);
   }
 
   async downloadArchive(path: string): Promise<Record<string, unknown>> {

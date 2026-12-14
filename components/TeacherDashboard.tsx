@@ -123,6 +123,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     handleContinueDraft,
     handleEditExamModal,
     handleArchiveExam,
+    handleRefreshFinishedExams,
     handleCancel,
   } = useTeacherDashboard({
     teacherProfile,
@@ -359,7 +360,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             onArchiveExam={handleArchiveExam}
             onDuplicateExam={handleDuplicateExam}
             onViewResults={setSelectedFinishedExam}
-            onRefresh={() => onRefreshExams(true)}
+            onRefresh={handleRefreshFinishedExams}
           />
         )}
         {view === "ARCHIVE_VIEWER" && (

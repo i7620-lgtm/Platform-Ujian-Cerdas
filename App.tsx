@@ -1596,17 +1596,28 @@ const App: React.FC = () => {
                         await refreshExams(true); 
                     }}
                     deleteExam={async (c) => { 
+                        const prevExam = examsRef.current[c];
                         setExams((prev) => {
                             const updated = { ...prev };
                             delete updated[c];
+                            examsRef.current = updated;
                             return updated;
                         });
                         try {
                             await storageService.deleteExam(c); 
+                            await refreshExams(true);
                         } catch (err) {
                             console.error("Gagal menghapus ujian di server:", err);
+                            if (prevExam) {
+                                setExams((prev) => {
+                                    const restored = { ...prev, [c]: prevExam };
+                                    examsRef.current = restored;
+                                    return restored;
+                                });
+                            }
+                            await refreshExams(true).catch(() => {});
+                            throw err;
                         }
-                        await refreshExams(true); 
                     }}
                     onLogout={handleLogout}
                     onRefreshExams={refreshExams}

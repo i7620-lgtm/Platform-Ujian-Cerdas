@@ -350,11 +350,84 @@ async function verifyTeacherWriteAccess(params: {
   }
 }
 
+async function reconcileRegisteredStudentsOnServer(
+  examCode: string,
+  authorSchool: string,
+  rawConfig: Record<string, any>
+): Promise<void> {
+  if (!Array.isArray(rawConfig.registeredStudents)) return;
+  try {
+    const { primaryDb, isServiceRole } = getServerSupabase();
+    if (!isServiceRole || !primaryDb) return;
+
+    const authStudents = rawConfig.registeredStudents as Array<Record<string, any>>;
+    const makeKey = (sSchool: unknown, sClass: unknown, sName: unknown, sAbsent: unknown) =>
+      [
+        String(sSchool ?? '').trim().replace(/\s+/g, ' ').toLowerCase(),
+        String(sClass ?? '').trim().replace(/\s+/g, ' ').toLowerCase(),
+        String(sName ?? '').trim().replace(/\s+/g, ' ').toLowerCase(),
+        String(sAbsent ?? '').trim().replace(/^0+/, '').toLowerCase(),
+      ].join('|');
+
+    const { data: existingRows, error: fetchErr } = await primaryDb
+      .from('registered_students')
+      .select('school_name, class_name, student_name, absent_number')
+      .eq('exam_code', examCode)
+      .limit(2500);
+
+    if (fetchErr) return;
+
+    const currentRows = Array.isArray(existingRows) ? existingRows : [];
+    const expectedRecords = authStudents.map((s) => ({
+      exam_code: examCode,
+      school_name: String(s?.school_name || s?.schoolName || authorSchool || '').trim(),
+      class_name: String(s?.class_name || s?.className || '').trim(),
+      student_name: String(s?.student_name || s?.fullName || '').trim(),
+      absent_number: s?.absent_number || s?.absentNumber || null,
+      is_active: false,
+    }));
+
+    const expectedKeys = new Set(
+      expectedRecords.map((r) =>
+        makeKey(r.school_name, r.class_name, r.student_name, r.absent_number)
+      )
+    );
+    const existingKeys = new Set(
+      currentRows.map((r: any) =>
+        makeKey(r.school_name, r.class_name, r.student_name, r.absent_number)
+      )
+    );
+
+    const hasMismatch =
+      expectedKeys.size !== existingKeys.size ||
+      Array.from(existingKeys).some((k) => !expectedKeys.has(k)) ||
+      Array.from(expectedKeys).some((k) => !existingKeys.has(k));
+
+    if (!hasMismatch) return;
+
+    const { error: delErr } = await primaryDb
+      .from('registered_students')
+      .delete()
+      .eq('exam_code', examCode);
+    if (delErr) return;
+
+    const BATCH = 200;
+    for (let i = 0; i < expectedRecords.length; i += BATCH) {
+      await primaryDb
+        .from('registered_students')
+        .insert(expectedRecords.slice(i, i + BATCH));
+    }
+  } catch {
+    /* non-fatal server backup sync */
+  }
+}
+
 export async function handleExamTursoSyncRequest(params: {
   code: string;
   bearerToken?: string;
   proctorToken?: string;
   fallbackBundle?: { config?: any; questions?: any[]; status?: string; version?: number };
+  syncStudents?: boolean;
 }): Promise<ExamContentHttpResult> {
   const code = String(params.code || '').trim().toUpperCase();
   const headers: Record<string, string> = {
@@ -416,8 +489,12 @@ export async function handleExamTursoSyncRequest(params: {
     });
   }
 
+  if (params.syncStudents) {
+    await reconcileRegisteredStudentsOnServer(code, examRow.school || '', rawConfig);
+  }
+
   const tursoCfg = getServerTursoConfig();
-  const reconcileConfig = isDraft || isClosed ? { dailySessions: [] } : rawConfig;
+  const reconcileConfig = isDraft || isClosed ? { ...rawConfig, dailySessions: [] } : rawConfig;
 
   const tryReconcileSchools = async () => {
     if (!tursoCfg.url || !tursoCfg.authToken) return;
@@ -636,6 +713,139 @@ export async function handleExamTursoDeleteRequest(params: {
       status: 500,
       headers,
       body: { success: false, tursoDeleted: false, error: err?.message || 'TURSO_DELETE_FAILED' },
+    };
+  }
+}
+
+export async function handleExamDeleteRequest(params: {
+  code: string;
+  bearerToken?: string;
+}): Promise<ExamContentHttpResult> {
+  const code = String(params.code || '').trim().toUpperCase();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  };
+
+  if (!code) {
+    return { status: 400, headers, body: { success: false, error: 'EXAM_CODE_REQUIRED' } };
+  }
+
+  const bearer = String(params.bearerToken || '').trim();
+  if (!bearer) {
+    return { status: 401, headers, body: { success: false, error: 'UNAUTHORIZED_TEACHER_TOKEN_REQUIRED' } };
+  }
+
+  const { primaryDb, isServiceRole } = getServerSupabase();
+  let userId = '';
+  try {
+    const { data: userData, error: userErr } = await primaryDb.auth.getUser(bearer);
+    if (userErr || !userData?.user?.id) {
+      return { status: 401, headers, body: { success: false, error: 'INVALID_TEACHER_SESSION' } };
+    }
+    userId = userData.user.id;
+  } catch {
+    return { status: 401, headers, body: { success: false, error: 'AUTH_VERIFICATION_FAILED' } };
+  }
+
+  const { data: examRow } = await fetchAuthoritativeExamRow(code, bearer);
+
+  if (examRow) {
+    let isAuthorized = Boolean(examRow.author_id && examRow.author_id === userId);
+    if (!isAuthorized) {
+      const { data: profile } = await primaryDb
+        .from('profiles')
+        .select('role, school')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (profile?.role === 'super_admin') {
+        isAuthorized = true;
+      } else if (
+        profile?.role === 'admin_sekolah' &&
+        profile?.school &&
+        examRow.school &&
+        String(profile.school).trim().toLowerCase() === String(examRow.school).trim().toLowerCase()
+      ) {
+        isAuthorized = true;
+      }
+    }
+
+    if (!isAuthorized) {
+      return { status: 403, headers, body: { success: false, error: 'FORBIDDEN_NOT_EXAM_OWNER' } };
+    }
+  }
+
+  let tursoDeleted = false;
+  const tursoCfg = getServerTursoConfig();
+  if (tursoCfg.url && tursoCfg.authToken) {
+    try {
+      await ensureTursoSchema(tursoCfg.url, tursoCfg.authToken);
+      await executeTursoPipeline(tursoCfg.url, tursoCfg.authToken, [
+        { sql: 'DELETE FROM turso_exams WHERE code = ?', args: [code] },
+        { sql: 'DELETE FROM turso_exam_kisi_kisi WHERE code = ?', args: [code] },
+      ]);
+      tursoDeleted = true;
+    } catch (err: any) {
+      console.warn('Turso delete warning during exam delete:', err?.message || err);
+    }
+  }
+  invalidateExamCache(code);
+
+  if (!examRow) {
+    return {
+      status: 200,
+      headers,
+      body: { success: true, sqlDeleted: true, alreadyDeleted: true, tursoDeleted },
+    };
+  }
+
+  if (!isServiceRole) {
+    return {
+      status: 200,
+      headers,
+      body: { success: true, sqlDeleted: false, tursoDeleted, reason: 'NO_SERVICE_ROLE' },
+    };
+  }
+
+  try {
+    const { error: regErr } = await primaryDb.from('registered_students').delete().eq('exam_code', code);
+    if (regErr) throw new Error(`registered_students delete failed: ${regErr.message}`);
+
+    const { error: resErr } = await primaryDb.from('results').delete().eq('exam_code', code);
+    if (resErr) throw new Error(`results delete failed: ${resErr.message}`);
+
+    const { error: examErr } = await primaryDb.from('exams').delete().eq('code', code);
+    if (examErr) throw new Error(`exams delete failed: ${examErr.message}`);
+
+    const { data: leftover, error: verifyErr } = await primaryDb
+      .from('exams')
+      .select('code')
+      .eq('code', code)
+      .maybeSingle();
+    if (verifyErr) throw new Error(`exams delete verification failed: ${verifyErr.message}`);
+    if (leftover) throw new Error('EXAM_STILL_EXISTS_AFTER_DELETE');
+
+    try {
+      const { data: files } = await primaryDb.storage.from('soal').list(code);
+      if (files && files.length > 0) {
+        await primaryDb.storage.from('soal').remove(files.map((f) => `${code}/${f.name}`));
+      }
+    } catch {
+      /* ignore non-fatal storage asset cleanup errors */
+    }
+
+    return {
+      status: 200,
+      headers,
+      body: { success: true, sqlDeleted: true, tursoDeleted },
+    };
+  } catch (err: any) {
+    console.error('Server SQL delete error:', err?.message || err);
+    return {
+      status: 500,
+      headers,
+      body: { success: false, sqlDeleted: false, tursoDeleted, error: err?.message || 'SQL_DELETE_FAILED' },
     };
   }
 }

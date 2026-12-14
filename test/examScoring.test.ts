@@ -1,11 +1,27 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzeQuestionTypePerformance,
+  calculateAggregateStats,
   detectEducationalStage,
+  evaluateQuestionAnswerStatus,
+  formatStudentAnswerSummary,
   isAnswerMatch,
   parseList,
 } from "../components/teacher/examUtils";
-import type { Exam, Result } from "../types";
+import { checkAnswerStatus, normalizeQuestion } from "../components/teacher/archive/archiveUtils";
+import {
+  AI_ANALYSIS_BATCH_SIZE,
+  buildArchiveAnalysisPrompt,
+  buildBatchContinuationPrompt,
+  chunkAnalysisTargets,
+  cleanAlienStudentsFromClassReport,
+  deduplicateStudentResults,
+  extractTargetStats,
+  formatCorrectAnswerSummary,
+  getUniqueTargetStudentCount,
+} from "../components/teacher/archive/archivePromptBuilder";
+import { parseAiBatchResponse } from "../components/teacher/archive/archiveAiResponseParser";
+import type { Exam, Question, Result } from "../types";
 
 const makeBaseExam = (questions: Exam["questions"]): Exam => ({
   id: "exam-1",
@@ -19,20 +35,25 @@ const makeBaseExam = (questions: Exam["questions"]): Exam => ({
   questions,
 });
 
-const makeResult = (answers: Record<string, string>): Result => ({
-  id: "res-1",
-  examCode: "EXM001",
+const makeResult = (
+  answers: Record<string, string>,
+  overrides?: Partial<Omit<Result, "student">> & { student?: Partial<Result["student"]> },
+): Result => ({
+  id: overrides?.id || "res-1",
+  examCode: overrides?.examCode || "EXM001",
   student: {
     name: "Budi",
     class: "8A",
     studentId: "S001",
     schoolName: "SMPN 1",
+    ...(overrides?.student || {}),
   },
-  score: 0,
-  totalCorrect: 0,
-  totalQuestions: 0,
+  score: overrides?.score ?? 0,
+  totalCorrect: overrides?.totalCorrect ?? 0,
+  totalQuestions: overrides?.totalQuestions ?? 0,
+  correctAnswers: overrides?.correctAnswers,
   answers,
-  timestamp: "2026-11-26T00:00:00.000Z",
+  timestamp: overrides?.timestamp || "2026-11-26T00:00:00.000Z",
 });
 
 describe("Exam Scoring & Question Matching", () => {
@@ -143,5 +164,432 @@ describe("Exam Scoring & Question Matching", () => {
     expect(detectEducationalStage({ subject: "Matematika SD Kelas 2" }).targetOptionCount).toBe(3);
     expect(detectEducationalStage({ subject: "IPA SMP Kelas 8" }).targetOptionCount).toBe(4);
     expect(detectEducationalStage({ subject: "Fisika SMA Fase F" }).targetOptionCount).toBe(5);
+  });
+
+  it("evaluates MULTIPLE_CHOICE letter keys and all question types identically via evaluateQuestionAnswerStatus and checkAnswerStatus", () => {
+    const mcLetterKey: Question = {
+      id: "q-mc-letter",
+      questionType: "MULTIPLE_CHOICE",
+      questionText: "Di manakah para pedagang menjual dagangannya?",
+      options: [
+        "Di warung permanen di tepi sungai",
+        "Di dermaga beton",
+        "Di atas jukung",
+        "Di pasar darat",
+      ],
+      correctAnswer: "C",
+    };
+    const mcWeighted: Question = {
+      id: "q-mc-weight",
+      questionType: "MULTIPLE_CHOICE",
+      questionText: "Pilih prioritas terbaik",
+      options: ["Opsi 1", "Opsi 2", "Opsi 3"],
+      correctAnswer: "",
+      useCustomWeights: true,
+      optionWeights: [1, 5, 2],
+    };
+    const cmcLetterKey: Question = {
+      id: "q-cmc-letter",
+      questionType: "COMPLEX_MULTIPLE_CHOICE",
+      questionText: "Pilih dua opsi benar",
+      options: ["<p>Apel</p>", "<p>Jeruk</p>", "<p>Batu</p>"],
+      correctAnswer: "A, C",
+    };
+    const tfQuestion: Question = {
+      id: "q-tf-all",
+      questionType: "TRUE_FALSE",
+      questionText: "Pernyataan",
+      trueFalseRows: [
+        { text: "P1", answer: true },
+        { text: "P2", answer: false },
+      ],
+    };
+    const matchQuestion: Question = {
+      id: "q-match-all",
+      questionType: "MATCHING",
+      questionText: "Cocokkan",
+      matchingPairs: [
+        { left: "1 + 1", right: "$1 : 2$" },
+        { left: "Ibu kota", right: "Jakarta" },
+      ],
+    };
+    const questionnaireQ: Question = {
+      id: "q-angket",
+      questionType: "QUESTIONNAIRE",
+      questionText: "Bagaimana pendapatmu?",
+    };
+
+    expect(evaluateQuestionAnswerStatus(mcLetterKey, { "q-mc-letter": "Di atas jukung" })).toBe("CORRECT");
+    expect(checkAnswerStatus(mcLetterKey, { "q-mc-letter": "Di atas jukung" })).toBe("CORRECT");
+    expect(checkAnswerStatus(mcLetterKey, { "q-mc-letter": "c." })).toBe("CORRECT");
+    expect(checkAnswerStatus(mcLetterKey, { "q-mc-letter": "Di dermaga beton" })).toBe("WRONG");
+
+    expect(evaluateQuestionAnswerStatus(mcWeighted, { "q-mc-weight": "Opsi 2" })).toBe("CORRECT");
+    expect(evaluateQuestionAnswerStatus(mcWeighted, { "q-mc-weight": "Opsi 1" })).toBe("WRONG");
+
+    expect(evaluateQuestionAnswerStatus(cmcLetterKey, { "q-cmc-letter": '["<p>Batu</p>","<p>Apel</p>"]' })).toBe("CORRECT");
+    expect(checkAnswerStatus(cmcLetterKey, { "q-cmc-letter": '["Apel"]' })).toBe("WRONG");
+
+    expect(evaluateQuestionAnswerStatus(tfQuestion, { "q-tf-all": JSON.stringify([true, false]) })).toBe("CORRECT");
+    expect(evaluateQuestionAnswerStatus(tfQuestion, { "q-tf-all": JSON.stringify({ 0: "Benar", 1: "Salah" }) })).toBe("CORRECT");
+    expect(evaluateQuestionAnswerStatus(tfQuestion, { "q-tf-all": JSON.stringify({ 0: true, 1: true }) })).toBe("WRONG");
+
+    expect(evaluateQuestionAnswerStatus(matchQuestion, { "q-match-all": JSON.stringify({ 0: "1:2", 1: "jakarta" }) })).toBe("CORRECT");
+    expect(evaluateQuestionAnswerStatus(matchQuestion, { "q-match-all": JSON.stringify({ 0: "1:3", 1: "Tokyo" }) })).toBe("WRONG");
+    expect(evaluateQuestionAnswerStatus(matchQuestion, { "q-match-all": JSON.stringify({ 0: "$1:2$", 1: "Jakarta" }) })).toBe("CORRECT");
+
+    expect(evaluateQuestionAnswerStatus(questionnaireQ, { "q-angket": "5" })).toBe("EMPTY");
+  });
+
+  it("preserves custom weight fields during normalizeQuestion and computes accurate external AI prompt data", () => {
+    const normalizedMc = normalizeQuestion({
+      id: "q-w",
+      questionType: "MULTIPLE_CHOICE",
+      questionText: "Soal bobot",
+      options: ["A", "B"],
+      use_custom_weights: true,
+      option_weights: [1, 3],
+    });
+    expect(normalizedMc.useCustomWeights).toBe(true);
+    expect(normalizedMc.optionWeights).toEqual([1, 3]);
+
+    const exam = makeBaseExam([
+      {
+        id: "q-info",
+        questionType: "INFO",
+        questionText: "Bacaan pembuka",
+      },
+      {
+        id: "q1",
+        questionType: "MULTIPLE_CHOICE",
+        questionText: "Di manakah para pedagang menjual dagangannya?",
+        options: ["Di warung permanen", "Di dermaga beton", "Di atas jukung"],
+        correctAnswer: "C",
+      },
+      {
+        id: "q2",
+        questionType: "TRUE_FALSE",
+        questionText: "Tentukan benar atau salah",
+        trueFalseRows: [
+          { text: "P1", answer: true },
+          { text: "P2", answer: false },
+        ],
+      },
+      {
+        id: "q3",
+        questionType: "MATCHING",
+        questionText: "Pasangkan negara dan ibu kota",
+        matchingPairs: [
+          { left: "Indonesia", right: "Jakarta" },
+          { left: "Jepang", right: "Tokyo" },
+        ],
+      },
+      {
+        id: "q4",
+        questionType: "ESSAY",
+        questionText: "Jelaskan gagasan utama!",
+        correctAnswer: "Gagasan utama berada di awal paragraf",
+      },
+      {
+        id: "q5",
+        questionType: "QUESTIONNAIRE",
+        questionText: "Angket kepuasan",
+      },
+    ]);
+
+    const s1 = makeResult(
+      {
+        q1: "Di atas jukung",
+        q2: JSON.stringify({ 0: true, 1: false }),
+        q3: JSON.stringify({ 0: "Tokyo", 1: "Jakarta" }),
+        q4: "Di awal paragraf",
+        "_grade_q4": "CORRECT",
+        q5: "5",
+      },
+      { id: "res-s1", score: 75, student: { name: "Budi", studentId: "S001" } },
+    );
+    const s2 = makeResult(
+      {
+        q1: "Di atas jukung",
+        q2: JSON.stringify({ 0: true, 1: false }),
+        q3: JSON.stringify({ 0: "Tokyo", 1: "Jakarta" }),
+        q4: "Jawaban siswa kedua",
+        "_grade_q4": "CORRECT",
+        q5: "4",
+      },
+      { id: "res-s2", score: 75, student: { name: "Siti", studentId: "S002" } },
+    );
+    const s3 = makeResult(
+      {
+        q1: "Di warung permanen",
+        q2: JSON.stringify({ 0: true, 1: true }),
+        q3: JSON.stringify({ 0: "Jakarta", 1: "Tokyo" }),
+        q4: "Kurang tepat",
+        "_grade_q4": "WRONG",
+        q5: "5",
+      },
+      { id: "res-s3", score: 25, student: { name: "Andi", studentId: "S003" } },
+    );
+
+    const stats = extractTargetStats(exam, [s1, s2, s3], {
+      key: "OVERALL",
+      label: "Analisis Umum",
+      isOverall: true,
+      studentCount: 3,
+    });
+
+    // q1 (67%), q2 (67%), q4 (67%) are >= 60%, and INFO/QUESTIONNAIRE are excluded.
+    // Only q3 (MATCHING, 33%) is critical (< 60%).
+    expect(stats.criticalItems).toHaveLength(1);
+    expect(stats.criticalItems[0].id).toBe("q3");
+    expect(stats.criticalItems[0].num).toBe(3);
+    expect(stats.criticalItems[0].accuracy).toBe(33);
+    expect(stats.criticalItems[0].topWrongVal).toContain("Indonesia -> Tokyo");
+
+    const prompt = buildArchiveAnalysisPrompt(exam, [s1, s2, s3], [
+      { key: "OVERALL", label: "Analisis Umum", isOverall: true, studentCount: 3 },
+    ]);
+    // Bank Naskah Soal Lengkap berisi semua soal aktif utuh (termasuk Soal #1),
+    // namun daftar BUTIR SOAL KRITIS hanya memuat soal < 60% (Soal #3), bukan Soal #1.
+    expect(prompt).toContain("### Soal #1 [MULTIPLE_CHOICE");
+    expect(prompt).toContain("C. Di atas jukung");
+    const criticalSection = prompt.split("BUTIR SOAL KRITIS (< 60% AKURASI BENAR):")[1] || "";
+    expect(criticalSection).toContain("- Soal #3 [Tipe: MATCHING");
+    expect(criticalSection).toContain("Akurasi 33% Benar");
+    expect(criticalSection).not.toContain("- Soal #1 [");
+    expect(prompt).not.toContain("Angket kepuasan");
+
+    expect(formatStudentAnswerSummary(exam.questions[2], JSON.stringify({ 0: true, 1: false }))).toBe("P1: Benar, P2: Salah");
+
+    const agg = calculateAggregateStats(exam, [s1, s2, s3]);
+    expect(agg.categoryStats[0].percentage).toBe(58);
+  });
+
+  it("deduplicates same-class students to highest score, tracks unique batch counts, flags zero-score + median, and emits complete untruncated question bank", () => {
+    const longStem =
+      "Bacalah paragraf panjang berikut ini dengan sangat cermat sebelum menentukan perbaikan kata baku yang paling tepat dalam kalimat penutup laporan pengamatan lingkungan sekolah dasar hari ini agar tidak terjadi kesalahan penulisan kata serapan.";
+
+    const exam = makeBaseExam([
+      {
+        id: "q-mc",
+        questionType: "MULTIPLE_CHOICE",
+        questionText: "Di manakah para pedagang menjual dagangannya?",
+        options: ["Di warung permanen", "Di dermaga beton", "Di atas jukung", "Di pasar darat"],
+        correctAnswer: "C",
+        explanation: "Pada teks disebutkan pedagang menjual sayur dari atas jukung.",
+      },
+      {
+        id: "q-pgk",
+        questionType: "COMPLEX_MULTIPLE_CHOICE",
+        questionText: longStem,
+        options: ["analisa", "resiko", "efektif", "apotik"],
+        correctAnswer: "A, B, D",
+      },
+    ]);
+
+    const r6aLow = makeResult(
+      { "q-mc": "C", "q-pgk": '["analisa"]' },
+      {
+        id: "dup-low",
+        score: 50,
+        correctAnswers: 1,
+        student: { name: "Ni Putu Ayu", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A1" },
+      },
+    );
+    const r6aHigh = makeResult(
+      { "q-mc": "C", "q-pgk": '["analisa","resiko","apotik"]' },
+      {
+        id: "dup-high",
+        score: 85,
+        correctAnswers: 2,
+        student: { name: "NI PUTU  AYU", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A2" },
+      },
+    );
+    const r6aZeroEmpty = makeResult(
+      {},
+      {
+        id: "zero-empty",
+        score: 0,
+        correctAnswers: 0,
+        student: { name: "Desak", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A3" },
+      },
+    );
+    const r6aMid = makeResult(
+      { "q-mc": "C", "q-pgk": '["analisa","resiko"]' },
+      {
+        id: "mid-1",
+        score: 80,
+        correctAnswers: 1,
+        student: { name: "Made Bagus", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A4" },
+      },
+    );
+    const r6bSameName = makeResult(
+      { "q-mc": "A", "q-pgk": '["efektif"]' },
+      {
+        id: "other-class",
+        score: 0,
+        correctAnswers: 0,
+        student: { name: "Ni Putu Ayu", class: "6B", schoolName: "SDN 11 Padangsambian", studentId: "B1" },
+      },
+    );
+
+    const allResults = [r6aLow, r6aHigh, r6aZeroEmpty, r6aMid, r6bSameName];
+
+    // 1. Deduplikasi mempertahankan siswa bernama sama jika beda kelas (6A vs 6B), namun menyatukan 6A ke skor 85
+    const dedupResult = deduplicateStudentResults(exam, allResults);
+    expect(dedupResult.rawCount).toBe(5);
+    expect(dedupResult.deduped).toHaveLength(4);
+    expect(dedupResult.duplicateMerges).toHaveLength(1);
+    expect(dedupResult.duplicateMerges[0].keptScore).toBe(85);
+    expect(dedupResult.duplicateMerges[0].droppedScores).toEqual([50]);
+
+    // 2. Hitungan peserta unik lintas [OVERALL, 6A, 6B] tidak menghitung ganda (tetap 4, bukan 4+3+1=8)
+    const targets = [
+      { key: "OVERALL", label: "Analisis Umum", isOverall: true, studentCount: 4 },
+      {
+        key: "school_SDN 11 Padangsambian_class_6A",
+        label: "SDN 11 Padangsambian - 6A",
+        isOverall: false,
+        schoolName: "SDN 11 Padangsambian",
+        className: "6A",
+        studentCount: 3,
+      },
+      {
+        key: "school_SDN 11 Padangsambian_class_6B",
+        label: "SDN 11 Padangsambian - 6B",
+        isOverall: false,
+        schoolName: "SDN 11 Padangsambian",
+        className: "6B",
+        studentCount: 1,
+      },
+    ];
+    expect(getUniqueTargetStudentCount(exam, allResults, targets)).toBe(4);
+
+    // 3. Statistik kelas 6A: skor [0, 80, 85] -> Mean = 55, Median = 80, penanda nilai 0 kosong
+    const stats6a = extractTargetStats(exam, allResults, targets[1]);
+    expect(stats6a.totalStudents).toBe(3);
+    expect(stats6a.avgScore).toBe("55");
+    expect(stats6a.medianScore).toBe(80);
+    expect(stats6a.zeroScoreStudents).toHaveLength(1);
+    expect(stats6a.zeroScoreStudents[0].isEmptySubmission).toBe(true);
+
+    // 4. Key formatter menyertakan huruf + teks lengkap opsi
+    expect(formatCorrectAnswerSummary(exam.questions[0])).toBe("C. Di atas jukung");
+    expect(formatCorrectAnswerSummary(exam.questions[1])).toBe("A. analisa, B. resiko, D. apotik");
+
+    // 5. Prompt memuat teks panjang utuh, kunci, pembahasan, sebaran global, penanda 0, median, log ganda, dan flag < 35%
+    const prompt = buildArchiveAnalysisPrompt(exam, allResults, targets);
+    expect(prompt).toContain("Jumlah Peserta Unik (Tanpa Penghitungan Ganda): 4 Siswa");
+    expect(prompt).toContain(longStem);
+    expect(prompt).toContain("Pembahasan Guru: Pada teks disebutkan pedagang menjual sayur dari atas jukung.");
+    expect(prompt).toContain("C. Di atas jukung");
+    expect(prompt).toContain("A. analisa, B. resiko, D. apotik");
+    expect(prompt).toContain("Median (Nilai Tengah): 80 / 100");
+    expect(prompt).toContain("Desak (Nilai 0 - Lembar Kosong)");
+    expect(prompt).toContain("Ni Putu Ayu (Nilai 0 - Jawaban Salah Semua)");
+    expect(prompt).toContain("[AUDIT KUNCI DIPERLUKAN: Akurasi < 35%]");
+    expect(prompt).toContain("Telah disatukan otomatis ke nilai tertinggi");
+
+    // 6. cleanAlienStudentsFromClassReport tetap meloloskan nama dengan penanda (Nilai 0 - ...) & menyaring siswa kelas lain
+    const rawReport = [
+      "| Jenjang Kompetensi | Daftar Siswa Terkait | Diagnosis | Aksi | Target |",
+      "|---|---|---|---|---|",
+      "| Perlu Bimbingan | Desak (Nilai 0 - Lembar Kosong), Siswa Kelas Lain | Kosong | Pendampingan | >= 70 |",
+    ].join("\n");
+    const cleanedReport = cleanAlienStudentsFromClassReport(rawReport, stats6a.tierPerluBimbingan);
+    expect(cleanedReport).toContain("Desak (Nilai 0 - Lembar Kosong)");
+    expect(cleanedReport).not.toContain("Siswa Kelas Lain");
+  });
+
+  it("batches >4 targets into sequential chunks, generates continuation prompts, and recovers broken/wrapped JSON without dumping raw JSON as markdown", () => {
+    const exam = makeBaseExam([
+      {
+        id: "q1",
+        questionType: "MULTIPLE_CHOICE",
+        questionText: "Soal contoh 1?",
+        options: ["A", "B", "C"],
+        correctAnswer: "A",
+      },
+    ]);
+
+    const targets = [
+      { key: "OVERALL", label: "Analisis Umum (Semua Kelas)", isOverall: true, studentCount: 5 },
+      { key: "school_SDN 1_class_6A", label: "Kelas 6A (SDN 1)", isOverall: false, schoolName: "SDN 1", className: "6A", studentCount: 1 },
+      { key: "school_SDN 1_class_6B", label: "Kelas 6B (SDN 1)", isOverall: false, schoolName: "SDN 1", className: "6B", studentCount: 1 },
+      { key: "school_SDN 2_class_6A", label: "Kelas 6A (SDN 2)", isOverall: false, schoolName: "SDN 2", className: "6A", studentCount: 1 },
+      { key: "school_SDN 2_class_6B", label: "Kelas 6B (SDN 2)", isOverall: false, schoolName: "SDN 2", className: "6B", studentCount: 1 },
+      { key: "school_SDN 3_class_6", label: "Kelas 6 (SDN 3)", isOverall: false, schoolName: "SDN 3", className: "6", studentCount: 1 },
+    ];
+
+    const sampleResults = [
+      makeResult({ q1: "A" }, { id: "r1", score: 100, student: { name: "Siswa Satu", class: "6A", schoolName: "SDN 1", studentId: "1" } }),
+      makeResult({ q1: "B" }, { id: "r2", score: 0, student: { name: "Siswa Dua", class: "6B", schoolName: "SDN 1", studentId: "2" } }),
+      makeResult({ q1: "A" }, { id: "r3", score: 100, student: { name: "Siswa Tiga", class: "6A", schoolName: "SDN 2", studentId: "3" } }),
+      makeResult({ q1: "B" }, { id: "r4", score: 0, student: { name: "Siswa Empat", class: "6B", schoolName: "SDN 2", studentId: "4" } }),
+      makeResult({ q1: "A" }, { id: "r5", score: 100, student: { name: "Siswa Lima", class: "6", schoolName: "SDN 3", studentId: "5" } }),
+    ];
+
+    // 1. Batch chunking membagi 6 target -> [4, 2]
+    const chunks = chunkAnalysisTargets(targets, AI_ANALYSIS_BATCH_SIZE);
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toHaveLength(4);
+    expect(chunks[1]).toHaveLength(2);
+
+    // 2. Prompt utama >4 target menginstruksikan Batch 1 penuh & melarang berhenti di OVERALL
+    const batchedPrompt = buildArchiveAnalysisPrompt(exam, sampleResults, targets);
+    expect(batchedPrompt).toContain("MEKANISME PENGERJAAN BERTAHAP (2 BATCH)");
+    expect(batchedPrompt).toContain("=== BATCH 1 DARI 2 (4 TARGET");
+    expect(batchedPrompt).toContain("=== BATCH 2 DARI 2 (2 TARGET");
+    expect(batchedPrompt).toContain("DILARANG KERAS berhenti hanya setelah target pertama");
+
+    // 3. Prompt lanjutan Batch 2 menyertakan tepat kunci Batch 2
+    const continuation = buildBatchContinuationPrompt(chunks[1], 2, 2, "Bahasa Indonesia");
+    expect(continuation).toContain("BATCH 2 dari 2");
+    expect(continuation).toContain('"school_SDN 2_class_6B"');
+    expect(continuation).toContain('"school_SDN 3_class_6"');
+    expect(continuation).not.toContain('"OVERALL"');
+
+    // 4. Parser mengekstrak JSON yang diawali/diakhiri teks pengantar tanpa code fence
+    const wrappedJson = `Berikut hasil analisis Batch 1 Anda:
+
+{
+  "OVERALL": "# LAPORAN UMUM\\n\\n## 1. RINGKASAN EKSEKUTIF\\n- Mean: 60\\n- Median: 100",
+  "school_SDN 2_class_6A": "# LAPORAN SDN 2 6A\\n\\n## 1. RINGKASAN EKSEKUTIF\\nSiswa Tiga tuntas."
+}
+
+Ketik lanjut untuk Batch 2.`;
+    const parsedWrapped = parseAiBatchResponse(wrappedJson, targets, exam, sampleResults, "OVERALL");
+    expect(parsedWrapped.isValid).toBe(true);
+    expect(parsedWrapped.hasMalformedJsonError).toBe(false);
+    expect(parsedWrapped.count).toBe(2);
+    expect(parsedWrapped.detectedAnalyses["OVERALL"]).toContain("# LAPORAN UMUM\n\n## 1. RINGKASAN EKSEKUTIF");
+    expect(parsedWrapped.detectedAnalyses["OVERALL"]).not.toContain('{"OVERALL"');
+    expect(parsedWrapped.detectedAnalyses["school_SDN 2_class_6A"]).toContain("Siswa Tiga tuntas.");
+
+    // 5. Parser memulihkan JSON yang gagal JSON.parse akibat kutip ganda tak ter-escape dan newline mentah (kasus Screenshot 2)
+    const brokenQuotesJson = `{
+  "OVERALL": "# LAPORAN ANALISIS UMUM\\n\\n## 1. RINGKASAN\\nJawaban "salah" terbanyak pada Soal #1.
+Silakan cek tindak lanjut."
+}`;
+    const recoveredBroken = parseAiBatchResponse(brokenQuotesJson, targets, exam, sampleResults, "OVERALL");
+    expect(recoveredBroken.isValid).toBe(true);
+    expect(recoveredBroken.hasMalformedJsonError).toBe(false);
+    expect(recoveredBroken.detectedAnalyses["OVERALL"]).toContain("# LAPORAN ANALISIS UMUM\n\n## 1. RINGKASAN");
+    expect(recoveredBroken.detectedAnalyses["OVERALL"]).toContain('Jawaban "salah" terbanyak');
+    expect(recoveredBroken.detectedAnalyses["OVERALL"]).not.toContain('"OVERALL":');
+
+    // 6. Payload JSON yang benar-benar rusak total DITOLAK (tidak pernah jatuh ke Markdown mentah)
+    const corruptedGarbage = `{ "broken_random": invalid_value_without_quotes\\n## 1. RINGKASAN }`;
+    const rejected = parseAiBatchResponse(corruptedGarbage, targets, exam, sampleResults, "OVERALL");
+    expect(rejected.isValid).toBe(false);
+    expect(rejected.hasMalformedJsonError).toBe(true);
+    expect(rejected.count).toBe(0);
+
+    // 7. Teks Markdown murni tetap didukung melalui fallback target tunggal
+    const plainMarkdown = `# LAPORAN KELAS 6 SDN 3\n\n## 1. RINGKASAN\nSeluruh siswa tuntas.`;
+    const mdParsed = parseAiBatchResponse(plainMarkdown, targets, exam, sampleResults, "school_SDN 3_class_6");
+    expect(mdParsed.isValid).toBe(true);
+    expect(mdParsed.usedManualFallback).toBe(true);
+    expect(mdParsed.detectedAnalyses["school_SDN 3_class_6"]).toContain("Seluruh siswa tuntas.");
   });
 });

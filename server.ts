@@ -8,6 +8,7 @@ import {
   handleExamMetaRequest,
   handleExamTestRequest,
   handleExamSolutionsRequest,
+  handleExamDeleteRequest,
   handleExamTursoDeleteRequest,
   handleExamTursoSyncRequest,
   handleExamWarmRequest,
@@ -203,6 +204,7 @@ async function startServer() {
         bearerToken,
         proctorToken,
         fallbackBundle: req.body?.examBundle,
+        syncStudents: Boolean(req.body?.syncStudents),
       });
       return sendExamContentResponse(res, result);
     } catch (error: any) {
@@ -216,6 +218,17 @@ async function startServer() {
       const bearerToken = extractBearerToken(req.headers);
       const proctorToken = (req.headers["x-proctor-token"] as string) || (req.query.token as string) || "";
       const result = await handleExamTursoDeleteRequest({ code, bearerToken, proctorToken });
+      return sendExamContentResponse(res, result);
+    } catch (error: any) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  app.all("/api/exam-content/:code/delete", async (req, res) => {
+    try {
+      const code = (req.params.code || "").trim().toUpperCase();
+      const bearerToken = extractBearerToken(req.headers);
+      const result = await handleExamDeleteRequest({ code, bearerToken });
       return sendExamContentResponse(res, result);
     } catch (error: any) {
       res.status(500).json({ success: false, error: error.message });

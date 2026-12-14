@@ -525,7 +525,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
 
           {/* Sub-tab content area */}
           {(() => {
-            const renderAIAnalysisBody = () => (
+            const renderAIAnalysisBody = (isForPrint = false) => (
               <>
                 {/* Header Badge */}
                 <div className="mb-6 p-4 rounded-xl bg-gradient-to-r from-indigo-50/60 to-purple-50/60 dark:from-slate-800 dark:to-slate-800/60 border border-indigo-100/60 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
@@ -569,6 +569,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                           results={currentSubTabResults}
                           kkm={exam.config.kkm}
                           subject={exam.config.subject}
+                          printMode={isForPrint}
                         />
                       )}
                     </div>
@@ -597,6 +598,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                           results={currentSubTabResults}
                           kkm={exam.config.kkm}
                           subject={exam.config.subject}
+                          printMode={isForPrint}
                         />
                       )}
                     </div>
@@ -613,14 +615,14 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
             return (
               <div className="p-6">
                 <div id="ai-analysis-print-content" className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-amber-100 dark:border-amber-900/30 shadow-inner">
-                  {renderAIAnalysisBody()}
+                  {renderAIAnalysisBody(false)}
                 </div>
 
                 {isPrintingAI && typeof document !== "undefined" && (
                   <>
-                    <style>{`@media print { body.ai-printing-mode > *:not(#ai-print-portal-root) { display: none !important; } body.ai-printing-mode #ai-print-portal-root { display: block !important; } }`}</style>
+                    <style>{`@media print { :root, html, body { color-scheme: light !important; } body.ai-printing-mode > *:not(#ai-print-portal-root) { display: none !important; } body.ai-printing-mode #ai-print-portal-root { display: block !important; color-scheme: light !important; background-color: #ffffff !important; color: #0f172a !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } body.ai-printing-mode #ai-print-portal-root * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } }`}</style>
                     {createPortal(
-                      <div id="ai-print-portal-root" className="hidden print:block p-6 bg-white text-slate-900 font-sans">
+                      <div id="ai-print-portal-root" className="hidden print:block p-4 bg-white text-slate-900 font-sans">
                         <div className="border-b-2 border-slate-900 pb-3 mb-5">
                           <h1 className="text-xl font-extrabold text-slate-900 m-0 mb-1.5">
                             Laporan Analisis AI - {exam.config.subject}
@@ -630,7 +632,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                           </p>
                         </div>
                         <div className="bg-white rounded-2xl p-4 border border-slate-200">
-                          {renderAIAnalysisBody()}
+                          {renderAIAnalysisBody(true)}
                         </div>
                       </div>,
                       document.body,

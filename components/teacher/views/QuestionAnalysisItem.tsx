@@ -5,7 +5,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
 } from "../../Icons";
-import { parseList, isAnswerMatch, sanitizeHtml } from "../examUtils";
+import { parseList, isAnswerMatch, sanitizeHtml, evaluateQuestionAnswerStatus } from "../examUtils";
 import { useQuestionAnalysisItemLogic } from "./useQuestionAnalysisItemLogic";
 import { getSafeImageUrl } from "../../../utils/mediaWhitelist";
 import { openVisualLightbox } from "../../../utils/lightboxUtils";
@@ -424,6 +424,7 @@ export const QuestionAnalysisItem: React.FC<{
                             tempKey,
                             opt,
                             q.questionType,
+                            q.options,
                           );
                           return (
                             <label
@@ -461,9 +462,9 @@ export const QuestionAnalysisItem: React.FC<{
                       q.options ? (
                       <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto custom-scrollbar">
                         {q.options.map((opt, i) => {
-                          const currentKeys = parseList(tempKey);
+                          const currentKeys = parseList(tempKey, q.options);
                           const isChecked = currentKeys.some((k) =>
-                            isAnswerMatch(k, opt, q.questionType),
+                            isAnswerMatch(k, opt, q.questionType, q.options),
                           );
                           return (
                             <label
@@ -479,7 +480,7 @@ export const QuestionAnalysisItem: React.FC<{
                                     q.options || []
                                   ).filter((o) =>
                                     currentKeys.some((k) =>
-                                      isAnswerMatch(k, o, q.questionType),
+                                      isAnswerMatch(k, o, q.questionType, q.options),
                                     ),
                                   );
                                   let newKeys;
@@ -649,18 +650,55 @@ export const QuestionAnalysisItem: React.FC<{
                       {q.questionType === "MULTIPLE_CHOICE" ||
                       q.questionType === "FILL_IN_THE_BLANK" ? (
                         q.correctAnswer ? (
-                          <div
-                            className="[&_p]:inline [&_img]:max-h-8 [&_img]:inline-block option-content"
-                            dangerouslySetInnerHTML={{
-                              __html: sanitizeHtml(q.correctAnswer),
-                            }}
-                          ></div>
+                          (() => {
+                            const cleanKey = String(q.correctAnswer)
+                              .replace(/<[^>]*>/g, "")
+                              .replace(/&nbsp;|\u00A0/gi, " ")
+                              .trim();
+                            const matchedIdx =
+                              q.questionType === "MULTIPLE_CHOICE" && q.options
+                                ? q.options.findIndex((opt) =>
+                                    isAnswerMatch(
+                                      q.correctAnswer,
+                                      opt,
+                                      "MULTIPLE_CHOICE",
+                                      q.options,
+                                    ),
+                                  )
+                                : -1;
+                            const isLetterOrIdxKey =
+                              matchedIdx !== -1 && /^[A-E0-4][.)]?$/i.test(cleanKey);
+                            if (isLetterOrIdxKey && q.options) {
+                              const letter = String.fromCharCode(65 + matchedIdx);
+                              return (
+                                <div className="flex items-center gap-1.5 flex-wrap option-content">
+                                  <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                                    {letter}.
+                                  </span>
+                                  <div
+                                    className="[&_p]:inline [&_img]:max-h-8 [&_img]:inline-block"
+                                    dangerouslySetInnerHTML={{
+                                      __html: sanitizeHtml(q.options[matchedIdx] || ""),
+                                    }}
+                                  ></div>
+                                </div>
+                              );
+                            }
+                            return (
+                              <div
+                                className="[&_p]:inline [&_img]:max-h-8 [&_img]:inline-block option-content"
+                                dangerouslySetInnerHTML={{
+                                  __html: sanitizeHtml(q.correctAnswer),
+                                }}
+                              ></div>
+                            );
+                          })()
                         ) : (
                           <span className="text-rose-500 italic">Belum diset</span>
                         )
                       ) : q.questionType === "COMPLEX_MULTIPLE_CHOICE" ? (
                         (() => {
-                          const keyList = parseList(q.correctAnswer || "");
+                          const keyList = parseList(q.correctAnswer || "", q.options);
                           return keyList.length > 0 ? (
                             <div
                               className="[&_p]:inline [&_img]:max-h-8 [&_img]:inline-block option-content"
@@ -733,14 +771,14 @@ export const QuestionAnalysisItem: React.FC<{
                   const count = Object.entries(distribution.counts).reduce(
                     (acc, [ans, c]) => {
                       if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-                        const sList = parseList(ans);
+                        const sList = parseList(ans, q.options);
                         return sList.some((a) =>
-                          isAnswerMatch(a, opt, q.questionType),
+                          isAnswerMatch(a, opt, q.questionType, q.options),
                         )
                           ? acc + c
                           : acc;
                       }
-                      return isAnswerMatch(ans, opt, q.questionType)
+                      return isAnswerMatch(ans, opt, q.questionType, q.options)
                         ? acc + c
                         : acc;
                     },
@@ -753,14 +791,15 @@ export const QuestionAnalysisItem: React.FC<{
                       : 0;
                   const isCorrect =
                     q.questionType === "COMPLEX_MULTIPLE_CHOICE"
-                      ? parseList(q.correctAnswer || "").some((a) =>
-                          isAnswerMatch(a, opt, q.questionType),
-                        )
-                      : isAnswerMatch(
-                          q.correctAnswer || "",
-                          opt,
-                          q.questionType,
-                        );
+                      ? q.useCustomWeights &&
+                        q.optionWeights &&
+                        q.optionWeights.length > 0
+                        ? (q.optionWeights[i] || 0) > 0
+                        : parseList(q.correctAnswer || "", q.options).some((a) =>
+                            isAnswerMatch(a, opt, q.questionType, q.options),
+                          )
+                      : evaluateQuestionAnswerStatus(q, { [q.id]: opt }) ===
+                        "CORRECT";
 
                   return (
                     <div
@@ -848,31 +887,29 @@ export const QuestionAnalysisItem: React.FC<{
                       </span>
                     ) : q.questionType === "COMPLEX_MULTIPLE_CHOICE" ? (
                       (() => {
-                        try {
-                          const parsed = JSON.parse(q.correctAnswer || "[]");
+                        const parsed = parseList(q.correctAnswer || "", q.options);
+                        if (q.options && q.options.length > 0) {
                           parsed.sort(
                             (a: string, b: string) =>
                               (q.options || []).indexOf(a) -
                               (q.options || []).indexOf(b),
                           );
-                          return (
-                            <span
-                              className="option-content [&_p]:inline"
-                              dangerouslySetInnerHTML={{
-                                __html: sanitizeHtml(parsed.join(", ")),
-                              }}
-                            ></span>
-                          );
-                        } catch {
-                          return (
-                            <span
-                              className="option-content [&_p]:inline"
-                              dangerouslySetInnerHTML={{
-                                __html: sanitizeHtml(q.correctAnswer || ""),
-                              }}
-                            ></span>
-                          );
                         }
+                        return parsed.length > 0 ? (
+                          <span
+                            className="option-content [&_p]:inline"
+                            dangerouslySetInnerHTML={{
+                              __html: sanitizeHtml(parsed.join(", ")),
+                            }}
+                          ></span>
+                        ) : (
+                          <span
+                            className="option-content [&_p]:inline"
+                            dangerouslySetInnerHTML={{
+                              __html: sanitizeHtml(q.correctAnswer || ""),
+                            }}
+                          ></span>
+                        );
                       })()
                     ) : (
                       <span
@@ -900,6 +937,10 @@ export const QuestionAnalysisItem: React.FC<{
                           const parsed = JSON.parse(ans);
                           if (Array.isArray(parsed)) {
                             parsedTrueFalse = parsed;
+                          } else if (parsed && typeof parsed === "object") {
+                            parsedTrueFalse = q.trueFalseRows.map(
+                              (_, rowIdx) => parsed[rowIdx],
+                            );
                           }
                         } else if (
                           q.questionType === "MATCHING" &&
@@ -912,6 +953,18 @@ export const QuestionAnalysisItem: React.FC<{
                               selected: String(parsed[i] || "-"),
                             }));
                           }
+                        } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
+                          const parsed = parseList(ans, q.options);
+                          if (q.options && q.options.length > 0) {
+                            parsed.sort(
+                              (a: string, b: string) =>
+                                (q.options || []).indexOf(a) -
+                                (q.options || []).indexOf(b),
+                            );
+                          }
+                          displayAns = parsed
+                            .map((p: string) => p.replace(/<[^>]*>?/gm, ""))
+                            .join(", ");
                         } else if (ans.startsWith("{")) {
                           const parsed = JSON.parse(ans);
                           displayAns = Object.entries(parsed)
@@ -919,13 +972,6 @@ export const QuestionAnalysisItem: React.FC<{
                             .join(", ");
                         } else if (ans.startsWith("[")) {
                           const parsed = JSON.parse(ans);
-                          if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-                            parsed.sort(
-                              (a: string, b: string) =>
-                                (q.options || []).indexOf(a) -
-                                (q.options || []).indexOf(b),
-                            );
-                          }
                           displayAns = parsed
                             .map((p: string) => p.replace(/<[^>]*>?/gm, ""))
                             .join(", ");
@@ -956,7 +1002,34 @@ export const QuestionAnalysisItem: React.FC<{
                                       className="inline [&_p]:inline"
                                       dangerouslySetInnerHTML={{ __html: sanitizeHtml(r.text || "") }}
                                     />
-                                    : {parsedTrueFalse![rIdx] ? "Benar" : "Salah"}
+                                    :{" "}
+                                    {(() => {
+                                      const rawVal = parsedTrueFalse![rIdx];
+                                      const strVal = String(rawVal ?? "")
+                                        .trim()
+                                        .toLowerCase();
+                                      const trueLabel =
+                                        q.categoryLabels?.[0] || "Benar";
+                                      const falseLabel =
+                                        q.categoryLabels?.[1] || "Salah";
+                                      if (
+                                        rawVal === true ||
+                                        strVal === "true" ||
+                                        strVal === "1" ||
+                                        strVal === "benar"
+                                      ) {
+                                        return trueLabel;
+                                      }
+                                      if (
+                                        rawVal === false ||
+                                        strVal === "false" ||
+                                        strVal === "0" ||
+                                        strVal === "salah"
+                                      ) {
+                                        return falseLabel;
+                                      }
+                                      return "—";
+                                    })()}
                                   </React.Fragment>
                                 ))}
                               </div>

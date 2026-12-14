@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useCallback, useState } from "react";
+import { useEffect, useMemo, useCallback, useState, useRef } from "react";
 import type {
   Exam,
   Question,
@@ -13,6 +13,7 @@ import { storageService } from "../../services/storage";
 import { useExamEditorStore, DEFAULT_EXAM_CONFIG } from "../../stores/examEditorStore";
 import { useTeacherDashboardStore } from "../../stores/teacherDashboardStore";
 import { useArchiveExam } from "./useArchiveExam";
+import { buildClonedExamConfig } from "./dailySessionClassUtils";
 import { getExamDates } from "./timeUtils";
 import {
   formatDateInIndonesianTimezone,
@@ -331,8 +332,19 @@ export const useTeacherDashboard = ({
       confirmLabel: "Hapus Ujian",
     });
     if (confirmed) {
-      await deleteExam(exam.code);
-      showToast(`Ujian "${examTitle}" berhasil dihapus.`, "success");
+      try {
+        await deleteExam(exam.code);
+        showToast(`Ujian "${examTitle}" berhasil dihapus.`, "success");
+      } catch (err) {
+        await showAlertModal({
+          title: "Gagal Menghapus Ujian",
+          message:
+            err instanceof Error
+              ? err.message
+              : `Terjadi kendala saat menghapus ujian "${examTitle}" dari server.`,
+          tone: "danger",
+        });
+      }
     }
   };
 
@@ -349,25 +361,11 @@ export const useTeacherDashboard = ({
     const localDate = today.toLocaleDateString("en-CA");
     const localTomorrow = tomorrow.toLocaleDateString("en-CA");
 
-    const rawConfig = JSON.parse(JSON.stringify(sourceExam.config || {}));
-    delete (rawConfig as any).code;
-    delete (rawConfig as any).examCode;
-    delete (rawConfig as any).version;
-
-    const newConfig = {
-      ...rawConfig,
-      date: localDate,
-      startDate: localDate,
-      endDate: localTomorrow,
-      isFinished: false,
-      collaborators: [],
-      registeredStudents: Array.isArray(rawConfig.registeredStudents)
-        ? rawConfig.registeredStudents.map((s: any) => ({
-            ...s,
-            exam_code: newExamCode,
-          }))
-        : [],
-    };
+    const newConfig = buildClonedExamConfig(
+      sourceExam.config,
+      localDate,
+      localTomorrow,
+    );
 
     setQuestions(clonedQuestions);
     setConfig(newConfig);
@@ -525,6 +523,92 @@ export const useTeacherDashboard = ({
       });
   }, [publishedExams, nowTimestamp]);
 
+  const isReconcilingArchivesRef = useRef(false);
+  const reconciledAttemptedCodesRef = useRef<Set<string>>(new Set());
+
+  const reconcileFinishedExamsWithArchives = useCallback(
+    async (options?: { force?: boolean; examsOverride?: Exam[] }) => {
+      const force = Boolean(options?.force);
+      if (isReconcilingArchivesRef.current) return;
+
+      const targetList = options?.examsOverride ?? finishedExams;
+      if (targetList.length === 0) return;
+
+      isReconcilingArchivesRef.current = true;
+      try {
+        const archivedCodes = await storageService.getArchivedExamCodes(force);
+        if (!archivedCodes || archivedCodes.size === 0) return;
+
+        const stuckExams = targetList.filter((exam) => {
+          const cleanCode = (exam.code || "").trim().toUpperCase();
+          if (!cleanCode || !archivedCodes.has(cleanCode)) return false;
+          if (!force && reconciledAttemptedCodesRef.current.has(cleanCode)) return false;
+          return true;
+        });
+
+        if (stuckExams.length === 0) return;
+
+        const cleanedCodes: string[] = [];
+        const failedItems: Array<{ code: string; subject: string; reason: string }> = [];
+
+        for (const stuckExam of stuckExams) {
+          const cleanCode = (stuckExam.code || "").trim().toUpperCase();
+          reconciledAttemptedCodesRef.current.add(cleanCode);
+          try {
+            await storageService.deleteExam(cleanCode);
+            cleanedCodes.push(cleanCode);
+          } catch (err) {
+            failedItems.push({
+              code: cleanCode,
+              subject: stuckExam.config?.subject || cleanCode,
+              reason: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+
+        if (cleanedCodes.length > 0) {
+          await onRefreshExams(true);
+          showToast(
+            `Sinkronisasi Arsip: ${cleanedCodes.length} ujian yang sudah diarsipkan dibersihkan dari tab Selesai.`,
+            "success",
+          );
+        }
+
+        if (failedItems.length > 0) {
+          const previewLines = failedItems
+            .slice(0, 5)
+            .map((item) => `- ${item.subject} (${item.code}): ${item.reason}`)
+            .join("\n");
+          const extraNote =
+            failedItems.length > 5
+              ? `\n...dan ${failedItems.length - 5} ujian lainnya.`
+              : "";
+          await showAlertModal({
+            title: "Sinkronisasi Arsip Sebagian Gagal",
+            message: `${failedItems.length} ujian sudah masuk ke Cloud Arsip tetapi gagal dihapus otomatis dari database SQL:\n\n${previewLines}${extraNote}`,
+            tone: "danger",
+          });
+        }
+      } catch (err) {
+        console.warn("Reconcile finished exams with archives failed:", err);
+      } finally {
+        isReconcilingArchivesRef.current = false;
+      }
+    },
+    [finishedExams, onRefreshExams],
+  );
+
+  useEffect(() => {
+    if (view !== "FINISHED_EXAMS" || finishedExams.length === 0) return;
+    void reconcileFinishedExamsWithArchives({ force: false });
+  }, [view, finishedExams, reconcileFinishedExamsWithArchives]);
+
+  const handleRefreshFinishedExams = useCallback(async () => {
+    reconciledAttemptedCodesRef.current.clear();
+    await onRefreshExams(true);
+    await reconcileFinishedExamsWithArchives({ force: true });
+  }, [onRefreshExams, reconcileFinishedExamsWithArchives]);
+
   return {
     // States
     view,
@@ -566,6 +650,7 @@ export const useTeacherDashboard = ({
     handleContinueDraft,
     handleEditExamModal,
     handleArchiveExam,
+    handleRefreshFinishedExams,
     handleCancel,
   };
 };
