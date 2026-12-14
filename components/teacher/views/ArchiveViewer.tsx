@@ -1,17 +1,11 @@
 import React, { useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { useArchiveViewerLogic } from "./useArchiveViewerLogic";
 import type {
   ArchiveViewerProps,
-  ArchiveData,
   Exam,
-  Result,
 } from "../../../types";
 import { storageService } from "../../../services/storage";
-import {
-  calculateAggregateStats,
-  analyzeQuestionTypePerformance,
-} from "../examUtils";
-import { archiveService } from "../../../services/archive";
 import { ExclamationTriangleIcon } from "../../Icons";
 import { MobileInfoModalButton } from "../../ui/MobileInfoModalButton";
 
@@ -28,19 +22,38 @@ import { ArchiveClassAnalysis } from "../archive/ArchiveClassAnalysis";
 import { ArchiveHeaderActions } from "../archive/ArchiveHeaderActions";
 import { ArchiveAiPromptPanel } from "../archive/ArchiveAiPromptPanel";
 import { PrintSoalModal } from "../modals/berlangsung/PrintSoalModal";
-import {
-  fixArchiveDataSorting,
-  getCalculatedStats,
-  checkAnswerStatus,
-} from "../archive/archiveUtils";
 import { useArchiveViewer } from "../useArchiveViewer";
-import { lazyWithRetry } from "../../../utils/cdnFallback";
 import { saveBlobCrossPlatform } from "../../../utils/platformUtils";
+import { isChunkOrDynamicImportError, recoverFromChunkOrCdnError } from "../../../utils/cdnFallback";
+import {
+  resolveArchivePrintTabMeta,
+  waitForPrintContainerReady,
+} from "../archive/archivePrintUtils";
+import type { ArchivePrintLayoutProps } from "../archive/ArchivePrintLayout";
+import { showAlertModal } from "../../../stores/feedbackStore";
 
-const ArchivePrintLayout = lazyWithRetry(
-  () => import("../archive/ArchivePrintLayout").then(module => ({ default: module.ArchivePrintLayout })),
-  "archive-print"
-);
+type ArchivePrintLayoutComponent = React.FC<ArchivePrintLayoutProps>;
+let cachedArchivePrintLayout: ArchivePrintLayoutComponent | null = null;
+let archivePrintLoadPromise: Promise<ArchivePrintLayoutComponent> | null = null;
+
+const loadArchivePrintLayout = async (): Promise<ArchivePrintLayoutComponent> => {
+  if (cachedArchivePrintLayout) return cachedArchivePrintLayout;
+  if (!archivePrintLoadPromise) {
+    archivePrintLoadPromise = import("../archive/ArchivePrintLayout")
+      .then((module) => {
+        cachedArchivePrintLayout = module.ArchivePrintLayout;
+        return module.ArchivePrintLayout;
+      })
+      .catch(async (error) => {
+        archivePrintLoadPromise = null;
+        if (isChunkOrDynamicImportError(error)) {
+          await recoverFromChunkOrCdnError({ storageKey: "ujiancerdas_archive_print_chunk" });
+        }
+        throw error;
+      });
+  }
+  return archivePrintLoadPromise;
+};
 
 export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
   onReuseExam,
@@ -79,7 +92,7 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
   } = useArchiveViewerLogic({ archiveViewer: archiveViewerInstance, teacherProfile });
   const {
     activeTab, setActiveTab, selectedSchool, setSelectedSchool, selectedClass,
-    setSelectedClass, handlePrint,
+    setSelectedClass,
     handleDownloadExcel,
     
     sourceType,
@@ -114,36 +127,198 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
   const exam = archiveData?.exam;
   const results = archiveData?.results || [];
 
-  const [isPrintingActive, setIsPrintingActive] = React.useState(false);
+  const [printPhase, setPrintPhase] = React.useState<"IDLE" | "PREPARING" | "PRINTING">("IDLE");
+  const [printStatusMessage, setPrintStatusMessage] = React.useState(
+    "Menyiapkan tampilan cetak...",
+  );
+  const [LoadedPrintLayout, setLoadedPrintLayout] = React.useState<ArchivePrintLayoutComponent | null>(
+    () => cachedArchivePrintLayout,
+  );
+  const [printPortalNode, setPrintPortalNode] = React.useState<HTMLDivElement | null>(null);
 
-  const handlePrintWithOnDemandLayout = React.useCallback(() => {
-    setIsPrintingActive(true);
-    const isDark = document.documentElement.classList.contains("dark");
-    if (isDark) {
-      document.documentElement.classList.remove("dark");
-      document.documentElement.style.colorScheme = "light";
-    }
-    // Beri waktu 250ms agar DOM ArchivePrintLayout termuat & siap dicetak
-    setTimeout(() => {
-      window.print();
-      if (isDark) {
+  const printCancelledRef = React.useRef(false);
+  const wasDarkBeforePrintRef = React.useRef(false);
+  const layoutMountedResolveRef = React.useRef<(() => void) | null>(null);
+
+  // Preload chunk layout cetak di latar belakang segera setelah arsip terbuka
+  useEffect(() => {
+    if (!archiveData) return;
+    let active = true;
+    loadArchivePrintLayout()
+      .then((Comp) => {
+        if (active) setLoadedPrintLayout(() => Comp);
+      })
+      .catch(() => {
+        // Akan ditangani ulang saat pengguna menekan Print Arsip
+      });
+    return () => {
+      active = false;
+    };
+  }, [archiveData]);
+
+  const cleanupPrintSession = React.useCallback(() => {
+    printCancelledRef.current = true;
+    layoutMountedResolveRef.current?.();
+    layoutMountedResolveRef.current = null;
+    if (typeof document !== "undefined") {
+      document.body.classList.remove("archive-printing-mode");
+      if (wasDarkBeforePrintRef.current) {
         document.documentElement.classList.add("dark");
         document.documentElement.style.colorScheme = "dark";
+        wasDarkBeforePrintRef.current = false;
       }
-      setIsPrintingActive(false);
-    }, 250);
+      const existingPortal = document.getElementById("archive-print-portal-root");
+      if (existingPortal && existingPortal.parentNode) {
+        existingPortal.parentNode.removeChild(existingPortal);
+      }
+    }
+    setPrintPortalNode(null);
+    setPrintPhase("IDLE");
   }, []);
 
+  const ensurePortalElement = React.useCallback((): HTMLDivElement | null => {
+    if (typeof document === "undefined") return null;
+    let node = document.getElementById("archive-print-portal-root") as HTMLDivElement | null;
+    if (!node) {
+      node = document.createElement("div");
+      node.id = "archive-print-portal-root";
+      document.body.appendChild(node);
+    }
+    setPrintPortalNode(node);
+    return node;
+  }, []);
+
+  const handlePrintLayoutReady = React.useCallback(() => {
+    if (layoutMountedResolveRef.current) {
+      layoutMountedResolveRef.current();
+      layoutMountedResolveRef.current = null;
+    }
+  }, []);
+
+  const handlePrintWithOnDemandLayout = React.useCallback(async () => {
+    if (!archiveData || printPhase !== "IDLE") return;
+
+    printCancelledRef.current = false;
+    wasDarkBeforePrintRef.current =
+      typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark");
+
+    setPrintStatusMessage("Memuat modul tata letak cetak...");
+    setPrintPhase("PREPARING");
+
+    try {
+      if (wasDarkBeforePrintRef.current && typeof document !== "undefined") {
+        document.documentElement.classList.remove("dark");
+        document.documentElement.style.colorScheme = "light";
+      }
+
+      const Comp = await loadArchivePrintLayout();
+      if (printCancelledRef.current) return;
+
+      setLoadedPrintLayout(() => Comp);
+      setPrintStatusMessage("Menyusun konten, rumus, dan grafik laporan...");
+
+      const portalEl = ensurePortalElement();
+      if (!portalEl) {
+        cleanupPrintSession();
+        return;
+      }
+
+      // Tunggu sampai ArchivePrintLayout benar-benar ter-mount di dalam portal
+      await new Promise<void>((resolve) => {
+        layoutMountedResolveRef.current = resolve;
+        setTimeout(resolve, 600);
+      });
+      if (printCancelledRef.current) return;
+
+      // Tunggu font, gambar, KaTeX, dan grafik di dalam portal benar-benar siap
+      await waitForPrintContainerReady(portalEl, {
+        isCancelled: () => printCancelledRef.current,
+        onProgress: (msg) => setPrintStatusMessage(msg),
+      });
+      if (printCancelledRef.current) return;
+
+      document.body.classList.add("archive-printing-mode");
+      setPrintPhase("PRINTING");
+
+      // Beri satu tick animasi agar modal loading hilang sebelum dialog cetak terbuka
+      await new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => resolve());
+        } else {
+          setTimeout(resolve, 16);
+        }
+      });
+      if (printCancelledRef.current) return;
+
+      const handleAfterPrint = () => {
+        window.removeEventListener("afterprint", handleAfterPrint);
+        window.removeEventListener("focus", handleFocusFallback);
+        cleanupPrintSession();
+      };
+      const handleFocusFallback = () => {
+        setTimeout(() => {
+          if (!printCancelledRef.current) {
+            handleAfterPrint();
+          }
+        }, 300);
+      };
+
+      window.addEventListener("afterprint", handleAfterPrint, { once: true });
+      window.print();
+      window.addEventListener("focus", handleFocusFallback, { once: true });
+    } catch (err) {
+      console.error("Gagal menyiapkan cetak arsip:", err);
+      cleanupPrintSession();
+      void showAlertModal({
+        title: "Gagal Memuat Tampilan Cetak",
+        message:
+          "Terjadi kendala saat menyiapkan dokumen cetak arsip. Silakan periksa koneksi Anda lalu coba lagi.",
+        tone: "danger",
+      });
+    }
+  }, [archiveData, printPhase, ensurePortalElement, cleanupPrintSession]);
+
+  // Dukungan fallback jika pengguna menekan Ctrl+P secara langsung
   React.useEffect(() => {
-    const handleBeforePrint = () => setIsPrintingActive(true);
-    const handleAfterPrint = () => setIsPrintingActive(false);
+    if (!archiveData || typeof window === "undefined") return;
+    const handleBeforePrint = () => {
+      if (printPhase !== "IDLE") return;
+      if (cachedArchivePrintLayout) {
+        wasDarkBeforePrintRef.current =
+          document.documentElement.classList.contains("dark");
+        if (wasDarkBeforePrintRef.current) {
+          document.documentElement.classList.remove("dark");
+          document.documentElement.style.colorScheme = "light";
+        }
+        setLoadedPrintLayout(() => cachedArchivePrintLayout);
+        ensurePortalElement();
+        document.body.classList.add("archive-printing-mode");
+        setPrintPhase("PRINTING");
+      }
+    };
+    const handleAfterPrint = () => {
+      cleanupPrintSession();
+    };
     window.addEventListener("beforeprint", handleBeforePrint);
     window.addEventListener("afterprint", handleAfterPrint);
     return () => {
       window.removeEventListener("beforeprint", handleBeforePrint);
       window.removeEventListener("afterprint", handleAfterPrint);
     };
-  }, []);
+  }, [archiveData, printPhase, ensurePortalElement, cleanupPrintSession]);
+
+  // Bersihkan portal cetak jika komponen unmount
+  useEffect(() => {
+    return () => {
+      cleanupPrintSession();
+    };
+  }, [cleanupPrintSession]);
+
+  const activePrintTabMeta = useMemo(
+    () => resolveArchivePrintTabMeta(activeTab),
+    [activeTab],
+  );
 
   const handleDownloadJSON = React.useCallback(async () => {
     if (!archiveData) return;
@@ -213,23 +388,52 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
   return (
     <div className="w-full max-w-full mx-auto space-y-6">
       <style>{`
+                #archive-print-portal-root {
+                    position: fixed;
+                    left: -99999px;
+                    top: 0;
+                    width: 794px;
+                    visibility: hidden;
+                    pointer-events: none;
+                    z-index: -1;
+                    background-color: #ffffff;
+                    color: #0f172a;
+                }
                 @media print {
                     @page { margin: 1cm; size: portrait; }
                     :root, html, body { color-scheme: light !important; background-color: #ffffff !important; color: #0f172a !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
                     .dark { color-scheme: light !important; }
-                    *, *:before, *:after { background-color: transparent; border-color: #cbd5e1; }
-                    .print-bg-green { background-color: #dcfce7 !important; border-color: #86efac !important; color: #14532d !important; -webkit-print-color-adjust: exact !important; }
-                    .print-bg-red { background-color: #fee2e2 !important; border-color: #fda4af !important; color: #881337 !important; -webkit-print-color-adjust: exact !important; }
-                    .print-bg-orange { background-color: #ffedd5 !important; border-color: #fdba74 !important; color: #7c2d12 !important; -webkit-print-color-adjust: exact !important; }
-                    .print-bg-gray { background-color: #f1f5f9 !important; border-color: #cbd5e1 !important; color: #475569 !important; -webkit-print-color-adjust: exact !important; }
-                    .print-bar-green { background-color: #10b981 !important; -webkit-print-color-adjust: exact !important; }
-                    .print-bar-orange { background-color: #f97316 !important; -webkit-print-color-adjust: exact !important; }
-                    .print-bar-red { background-color: #ef4444 !important; -webkit-print-color-adjust: exact !important; }
-                    table { width: 100% !important; border-collapse: collapse !important; font-size: 9pt !important; }
-                    th, td { border: 1px solid #94a3b8 !important; padding: 3px 5px !important; color: #0f172a !important; }
-                    thead th { background-color: #f8fafc !important; font-weight: bold !important; -webkit-print-color-adjust: exact !important; }
-                    .print-question-text, .print-question-text * { font-size: 9pt !important; line-height: 1.4 !important; color: #0f172a !important; background-color: transparent !important; }
-                    .print-question-text img { max-width: 100% !important; height: auto !important; }
+                    body.archive-printing-mode > *:not(#archive-print-portal-root) { display: none !important; }
+                    body.archive-printing-mode #archive-print-portal-root {
+                        display: block !important;
+                        position: static !important;
+                        left: auto !important;
+                        top: auto !important;
+                        width: 100% !important;
+                        visibility: visible !important;
+                        pointer-events: auto !important;
+                        z-index: auto !important;
+                        background-color: #ffffff !important;
+                        color: #0f172a !important;
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                    }
+                    #archive-print-portal-root *, #archive-print-portal-root *:before, #archive-print-portal-root *:after {
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                    }
+                    #archive-print-portal-root .print-bg-green { background-color: #dcfce7 !important; border-color: #86efac !important; color: #14532d !important; }
+                    #archive-print-portal-root .print-bg-red { background-color: #fee2e2 !important; border-color: #fda4af !important; color: #881337 !important; }
+                    #archive-print-portal-root .print-bg-orange { background-color: #ffedd5 !important; border-color: #fdba74 !important; color: #7c2d12 !important; }
+                    #archive-print-portal-root .print-bg-gray { background-color: #f1f5f9 !important; border-color: #cbd5e1 !important; color: #475569 !important; }
+                    #archive-print-portal-root .print-bar-green { background-color: #10b981 !important; }
+                    #archive-print-portal-root .print-bar-orange { background-color: #f97316 !important; }
+                    #archive-print-portal-root .print-bar-red { background-color: #ef4444 !important; }
+                    #archive-print-portal-root table { width: 100% !important; border-collapse: collapse !important; font-size: 9pt !important; }
+                    #archive-print-portal-root th, #archive-print-portal-root td { border: 1px solid #94a3b8 !important; padding: 3px 5px !important; color: #0f172a !important; }
+                    #archive-print-portal-root thead th { background-color: #f8fafc !important; font-weight: bold !important; }
+                    #archive-print-portal-root .print-question-text, #archive-print-portal-root .print-question-text * { font-size: 9pt !important; line-height: 1.4 !important; color: #0f172a !important; }
+                    #archive-print-portal-root .print-question-text img { max-width: 100% !important; height: auto !important; }
                     .no-print, .print\\:hidden { display: none !important; }
                     .page-break { break-before: page; }
                     .break-before-page { break-before: page; }
@@ -439,12 +643,49 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
         )}
       </div>
 
-      {/* ON-DEMAND PRINT STYLES Sequential Blueprint View */}
-      {isPrintingActive && (
-        <React.Suspense fallback={<div className="hidden print:block">Memuat layout cetak...</div>}>
-          <ArchivePrintLayout
+      {/* Indikator Loading saat Menyiapkan Tampilan Cetak */}
+      {printPhase === "PREPARING" && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-[120] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 print:hidden no-print"
+        >
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl max-w-sm w-full p-6 flex flex-col items-center text-center gap-3">
+            <div className="w-11 h-11 border-4 border-indigo-200 dark:border-indigo-900 border-t-indigo-600 dark:border-t-indigo-400 rounded-full animate-spin" />
+            <div>
+              <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                Menyiapkan Tampilan Cetak
+              </h3>
+              <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 mt-0.5">
+                {activePrintTabMeta.title}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
+                {printStatusMessage}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={cleanupPrintSession}
+              className="mt-1 px-4 py-1.5 rounded-lg border border-slate-200 dark:border-slate-600 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Portal Cetak Terisolasi di document.body */}
+      {printPhase !== "IDLE" &&
+        LoadedPrintLayout &&
+        printPortalNode &&
+        createPortal(
+          <LoadedPrintLayout
+            activeTab={activeTab}
             exam={exam}
-            results={results}
+            allResults={results}
+            filteredResults={filteredResults}
+            selectedSchool={selectedSchool}
+            selectedClass={selectedClass}
             averageScore={averageScore}
             highestScore={highestScore}
             lowestScore={lowestScore}
@@ -454,12 +695,16 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
             levelStats={levelStats}
             questionTypeStats={questionTypeStats}
             uniqueSchools={uniqueSchools}
-            sortedResults={sortedResults}
             questionAnalysisData={questionAnalysisData}
+            classAnalysisData={classAnalysisData}
             ai_analyses={archiveData?.ai_analyses}
-          />
-        </React.Suspense>
-      )}
+            aiAnalysisResult={aiAnalysisResult}
+            activeAiSubTab={activeAiSubTab}
+            studentStatsMap={studentStatsMap}
+            onReady={handlePrintLayoutReady}
+          />,
+          printPortalNode,
+        )}
 
       {showEditMetadata && (
         <EditMetadataModal

@@ -1,6 +1,10 @@
 import React from "react";
 import type { Exam, Result } from "../../../../types";
 import { evaluateQuestionAnswerStatus, isAnswerMatch, parseList, sanitizeHtml } from "../../examUtils";
+import { renderMathInHtml } from "../../../../utils/mathRenderer";
+
+const renderPrintHtml = (raw?: string): string =>
+  renderMathInHtml(sanitizeHtml(raw || "", { forPrint: true }));
 
 interface PrintItemDifficultyProps {
   exam: Exam;
@@ -11,17 +15,19 @@ interface PrintItemDifficultyProps {
     options?: string[];
     distribution: Record<string, number>;
   }[];
+  pageBreakBefore?: boolean;
 }
 
 export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
   exam,
   results,
   questionAnalysisData,
+  pageBreakBefore = false,
 }) => {
   return (
-      <div className="mb-4 break-before-page pt-4">
+      <div className={`mb-4 ${pageBreakBefore ? "break-before-page pt-4" : "pt-2"}`}>
         <h3 className="font-bold text-sm uppercase tracking-wider mb-2 border-l-4 border-slate-800 pl-2 break-after-avoid">
-          3. Analisis Butir Soal
+          Analisis Butir Soal
         </h3>
 
         <div className="grid grid-cols-2 gap-4">
@@ -129,7 +135,7 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
                               </span>
                               <div
                                 className="min-w-0 option-content [&_p]:inline [&_br]:hidden [&_img]:max-h-20 [&_img]:w-auto [&_img]:inline-block"
-                                dangerouslySetInnerHTML={{ __html: sanitizeHtml(opt || "", { forPrint: true }) }}
+                                dangerouslySetInnerHTML={{ __html: renderPrintHtml(opt || "") }}
                               ></div>
                             </div>
                             <span className="shrink-0 ml-2">
@@ -230,7 +236,7 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
                                           <span
                                             className="inline"
                                             dangerouslySetInnerHTML={{
-                                              __html: sanitizeHtml(token, { forPrint: true }),
+                                              __html: renderPrintHtml(token),
                                             }}
                                           />
                                         ) : (

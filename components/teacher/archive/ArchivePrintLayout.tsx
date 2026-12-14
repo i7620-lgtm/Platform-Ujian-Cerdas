@@ -1,14 +1,26 @@
-import React, { useMemo } from "react";
-import type { Exam, Result } from "../../../types";
+import React, { useEffect, useMemo } from "react";
+import type { ArchiveTab, Exam, Result } from "../../../types";
 import { PrintGeneralReport } from "./print/PrintGeneralReport";
-import { PrintSchoolClassReport } from "./print/PrintSchoolClassReport";
 import { PrintItemDifficulty } from "./print/PrintItemDifficulty";
 import { PrintQuestionBank } from "./print/PrintQuestionBank";
 import { PrintAIAnalysis } from "./print/PrintAIAnalysis";
+import { PrintStudentsRecap } from "./print/PrintStudentsRecap";
+import {
+  PrintClassAnalysisTable,
+  type ClassAnalysisPrintItem,
+} from "./print/PrintClassAnalysisTable";
+import {
+  resolveActiveAiSubTabContext,
+  resolveArchivePrintTabMeta,
+} from "./archivePrintUtils";
 
-interface ArchivePrintLayoutProps {
+export interface ArchivePrintLayoutProps {
+  activeTab: ArchiveTab;
   exam: Exam;
-  results: Result[];
+  allResults: Result[];
+  filteredResults: Result[];
+  selectedSchool: string;
+  selectedClass: string;
   averageScore: number;
   highestScore: number;
   lowestScore: number;
@@ -18,19 +30,30 @@ interface ArchivePrintLayoutProps {
   levelStats: { name: string; percentage: number }[];
   questionTypeStats: { type: string; typeName: string; percentage: number }[];
   uniqueSchools: string[];
-  sortedResults: Result[];
   questionAnalysisData: {
     id: string;
     correctRate: number;
     options?: string[];
     distribution: Record<string, number>;
   }[];
+  classAnalysisData: ClassAnalysisPrintItem[];
   ai_analyses?: Record<string, string>;
+  aiAnalysisResult?: string | null;
+  activeAiSubTab?: string;
+  studentStatsMap?: Map<
+    string,
+    { correct: number; wrong: number; empty: number; score: number; duration: number }
+  >;
+  onReady?: () => void;
 }
 
 export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
+  activeTab,
   exam,
-  results,
+  allResults,
+  filteredResults,
+  selectedSchool,
+  selectedClass,
   averageScore,
   highestScore,
   lowestScore,
@@ -40,102 +63,174 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
   levelStats,
   questionTypeStats,
   uniqueSchools,
-  sortedResults,
   questionAnalysisData,
+  classAnalysisData,
   ai_analyses,
+  aiAnalysisResult,
+  activeAiSubTab,
+  studentStatsMap,
+  onReady,
 }) => {
+  const tabMeta = useMemo(() => resolveArchivePrintTabMeta(activeTab), [activeTab]);
+
+  const filteredUniqueSchools = useMemo(() => {
+    const present = new Set(
+      filteredResults.map((r) => r.student.schoolName || "Tanpa Sekolah"),
+    );
+    const ordered = uniqueSchools.filter((s) => present.has(s));
+    present.forEach((s) => {
+      if (!ordered.includes(s)) ordered.push(s);
+    });
+    return ordered;
+  }, [filteredResults, uniqueSchools]);
+
+  const aiContext = useMemo(
+    () =>
+      resolveActiveAiSubTabContext({
+        aiAnalyses: ai_analyses,
+        aiAnalysisResult,
+        activeAiSubTab,
+        selectedSchool,
+        selectedClass,
+        allResults,
+        filteredResults,
+        authorSchool: exam.authorSchool,
+        uniqueSchoolsCount: uniqueSchools.length,
+      }),
+    [
+      ai_analyses,
+      aiAnalysisResult,
+      activeAiSubTab,
+      selectedSchool,
+      selectedClass,
+      allResults,
+      filteredResults,
+      exam.authorSchool,
+      uniqueSchools.length,
+    ],
+  );
+
+  useEffect(() => {
+    onReady?.();
+  }, [onReady, activeTab, selectedSchool, selectedClass, aiContext.subTabKey]);
+
+  const filterSummaryParts: string[] = [];
+  if (selectedSchool !== "ALL") {
+    filterSummaryParts.push(`Sekolah: ${selectedSchool}`);
+  }
+  if (selectedClass !== "ALL") {
+    filterSummaryParts.push(`Kelas: ${selectedClass}`);
+  }
+  const filterLabel =
+    filterSummaryParts.length > 0
+      ? filterSummaryParts.join(" • ")
+      : "Semua Sekolah & Kelas";
+
   return (
-    <div className="hidden print:block text-slate-900 bg-white">
-      {/* Global Header */}
-      <div className="border-b-2 border-slate-900 pb-2 mb-6">
-        <h1 className="text-2xl font-black uppercase tracking-tight">
-          {exam.config.subject}
-        </h1>
-        <div className="flex justify-between items-end mt-2">
-          <div className="text-xs font-bold text-slate-600">
-            <p>
-              KODE UJIAN:{" "}
-              <span className="font-code slashed-zero text-slate-900 text-sm bg-slate-100 px-1">
-                {exam.code}
-              </span>
+    <div className="text-slate-900 bg-white font-sans p-2 sm:p-4">
+      {/* Formal Archive Header */}
+      <div className="border-b-2 border-slate-900 pb-3 mb-5">
+        <div className="flex flex-wrap justify-between items-start gap-3">
+          <div>
+            <p className="text-[9pt] font-bold uppercase tracking-widest text-indigo-700 mb-0.5">
+              {tabMeta.title}
             </p>
-            <p>
-              TANGGAL:{" "}
-              {exam.config.date
-                ? new Date(exam.config.date).toLocaleDateString("id-ID", {
-                    weekday: "long",
-                    year: "numeric",
-                    month: "long",
-                    day: "numeric",
-                  })
-                : "-"}
-            </p>
-            <p>SEKOLAH: {exam.authorSchool || "-"}</p>
+            <h1 className="text-xl font-black uppercase tracking-tight text-slate-900 m-0">
+              {exam.config.subject}
+            </h1>
+            <p className="text-[8.5pt] text-slate-600 mt-0.5">{tabMeta.subtitle}</p>
           </div>
-          <div className="text-right">
-            <p className="text-xs font-bold text-slate-500 uppercase">
-              Arsip Lengkap Ujian
+          <div className="text-right text-[8.5pt] text-slate-600 space-y-0.5">
+            <p className="font-bold text-slate-800 uppercase">Arsip Ujian</p>
+            <p>
+              Filter: <span className="font-semibold text-slate-800">{filterLabel}</span>
             </p>
           </div>
+        </div>
+
+        <div className="flex flex-wrap gap-x-5 gap-y-1 mt-3 pt-2 border-t border-slate-200 text-[8.5pt] font-semibold text-slate-700">
+          <span>
+            KODE UJIAN:{" "}
+            <span className="font-code slashed-zero text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+              {exam.code}
+            </span>
+          </span>
+          <span>
+            TANGGAL:{" "}
+            {exam.config.date
+              ? new Date(exam.config.date).toLocaleDateString("id-ID", {
+                  weekday: "long",
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                })
+              : "-"}
+          </span>
+          <span>SEKOLAH: {exam.authorSchool || "-"}</span>
         </div>
       </div>
 
-      <PrintGeneralReport
-        averageScore={averageScore}
-        highestScore={highestScore}
-        lowestScore={lowestScore}
-        totalStudents={totalStudents}
-        averageCompletionTime={averageCompletionTime}
-        categoryStats={categoryStats}
-        levelStats={levelStats}
-        questionTypeStats={questionTypeStats}
-        uniqueSchools={uniqueSchools}
-        results={results}
-        exam={exam}
-      />
+      {/* Tab-scoped Printable Content */}
+      {activeTab === "DETAIL" && <PrintQuestionBank exam={exam} />}
 
-      <PrintSchoolClassReport uniqueSchools={uniqueSchools} results={results} sortedResults={sortedResults} exam={exam} />
+      {activeTab === "STUDENTS" && (
+        <PrintStudentsRecap
+          exam={exam}
+          results={filteredResults}
+          uniqueSchools={uniqueSchools}
+          selectedSchool={selectedSchool}
+          studentStatsMap={studentStatsMap}
+        />
+      )}
 
-      <PrintItemDifficulty
-        exam={exam}
-        results={results}
-        questionAnalysisData={questionAnalysisData}
-      />
-
-      <PrintQuestionBank exam={exam} />
-
-      {ai_analyses && Object.keys(ai_analyses).length > 0 && (
-        <div className="page-break mt-10 border-t-2 border-slate-900 pt-6">
-          <h2 className="text-xl font-black uppercase tracking-tight mb-4">
-            ✨ Laporan Analisis Lanjutan AI
-          </h2>
-                    {Object.entries(ai_analyses).map(([key, content]) => {
-            let title = "Analisis Keseluruhan";
-            let filteredResults = results;
-            if (key !== "OVERALL") {
-              const match = key.match(/school_(.*)_class_(.*)/);
-              if (match) {
-                title = `Analisis Kelas: ${match[2]} (${match[1]})`;
-                filteredResults = results.filter(
-                  (r) =>
-                    (r.student.schoolName || exam.authorSchool || "Unknown School") === match[1] &&
-                    r.student.class === match[2]
-                );
-              } else {
-                title = `Analisis: ${key}`;
-              }
-            }
-            return (
-              <PrintAIAnalysis
-                key={key}
-                title={title}
-                content={content}
-                results={filteredResults}
-                exam={exam}
-              />
-            );
-          })}
+      {activeTab === "ANALYSIS" && (
+        <div className="space-y-6">
+          <PrintGeneralReport
+            averageScore={averageScore}
+            highestScore={highestScore}
+            lowestScore={lowestScore}
+            totalStudents={totalStudents}
+            averageCompletionTime={averageCompletionTime}
+            categoryStats={categoryStats}
+            levelStats={levelStats}
+            questionTypeStats={questionTypeStats}
+            uniqueSchools={filteredUniqueSchools}
+            results={filteredResults}
+            exam={exam}
+          />
+          <PrintItemDifficulty
+            exam={exam}
+            results={filteredResults}
+            questionAnalysisData={questionAnalysisData}
+          />
         </div>
+      )}
+
+      {activeTab === "CLASS_ANALYSIS" && (
+        <PrintClassAnalysisTable
+          exam={exam}
+          classAnalysisData={classAnalysisData}
+          selectedSchool={selectedSchool}
+        />
+      )}
+
+      {activeTab === "AI_ANALYSIS" && (
+        <>
+          {aiContext.hasAnalysis ? (
+            <PrintAIAnalysis
+              title={aiContext.title}
+              badge={aiContext.badge}
+              isOverall={aiContext.subTabKey === "OVERALL"}
+              content={aiContext.content}
+              results={aiContext.scopedResults}
+              exam={exam}
+            />
+          ) : (
+            <div className="p-6 border border-slate-300 rounded-lg text-center text-xs text-slate-500">
+              Belum ada laporan Analisis AI untuk filter atau sub-tab yang sedang dibuka.
+            </div>
+          )}
+        </>
       )}
     </div>
   );

@@ -13,6 +13,7 @@ import { archiveService } from "../../../services/archive";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ClassPerformanceDistribution } from "./ClassPerformanceDistribution";
+import { hydrateMathInContainer } from "../../../utils/mathRenderer";
 
 interface QuestionTypeStat {
   type: string;
@@ -72,6 +73,8 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [isPrintingAI, setIsPrintingAI] = useState(false);
+  const aiScreenContentRef = React.useRef<HTMLDivElement>(null);
+  const aiPrintPortalContentRef = React.useRef<HTMLDivElement>(null);
 
   const filteredResults = useMemo(() => {
     if (!results) return [];
@@ -194,8 +197,25 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
   }, [currentSubTabKey, filteredResults.length, currentSubTabResults.length, uniqueSchools.length, analysisSchools.length]);
 
   useEffect(() => {
+    if (aiScreenContentRef.current) {
+      try {
+        hydrateMathInContainer(aiScreenContentRef.current);
+      } catch {
+        // Abaikan error non-kritis KaTeX
+      }
+    }
+  }, [currentSubTabKey, currentRawAnalysis, viewMode]);
+
+  useEffect(() => {
     if (!isPrintingAI) return;
     document.body.classList.add("ai-printing-mode");
+    if (aiPrintPortalContentRef.current) {
+      try {
+        hydrateMathInContainer(aiPrintPortalContentRef.current);
+      } catch {
+        // Abaikan error non-kritis KaTeX
+      }
+    }
     const cleanup = () => {
       document.body.classList.remove("ai-printing-mode");
       setIsPrintingAI(false);
@@ -548,7 +568,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                 </div>
 
                 {splitAnalysis.splitFound ? (
-                  <div className="space-y-6">
+                  <div key={`split-${currentSubTabKey}-${isForPrint}`} className="space-y-6">
                     <div className="prose prose-sm dark:prose-invert max-w-none prose-headings:text-slate-800 dark:prose-headings:text-slate-100 prose-a:text-indigo-600 dark:prose-a:text-indigo-400">
                       <div className="markdown-body">
                         <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{splitAnalysis.before}</Markdown>
@@ -583,7 +603,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-6">
+                  <div key={`full-${currentSubTabKey}-${isForPrint}`} className="space-y-6">
                     <div className="border-b border-slate-100 dark:border-slate-800 pb-6 mb-6">
                       <div className="mb-4">
                         <h4 className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
@@ -614,7 +634,11 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
 
             return (
               <div className="p-6">
-                <div id="ai-analysis-print-content" className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-amber-100 dark:border-amber-900/30 shadow-inner">
+                <div
+                  ref={aiScreenContentRef}
+                  id="ai-analysis-print-content"
+                  className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-amber-100 dark:border-amber-900/30 shadow-inner"
+                >
                   {renderAIAnalysisBody(false)}
                 </div>
 
@@ -622,7 +646,11 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                   <>
                     <style>{`@media print { :root, html, body { color-scheme: light !important; } body.ai-printing-mode > *:not(#ai-print-portal-root) { display: none !important; } body.ai-printing-mode #ai-print-portal-root { display: block !important; color-scheme: light !important; background-color: #ffffff !important; color: #0f172a !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } body.ai-printing-mode #ai-print-portal-root * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } }`}</style>
                     {createPortal(
-                      <div id="ai-print-portal-root" className="hidden print:block p-4 bg-white text-slate-900 font-sans">
+                      <div
+                        ref={aiPrintPortalContentRef}
+                        id="ai-print-portal-root"
+                        className="hidden print:block p-4 bg-white text-slate-900 font-sans"
+                      >
                         <div className="border-b-2 border-slate-900 pb-3 mb-5">
                           <h1 className="text-xl font-extrabold text-slate-900 m-0 mb-1.5">
                             Laporan Analisis AI - {exam.config.subject}

@@ -31,8 +31,8 @@ export const PrintGeneralReport: React.FC<PrintGeneralReportProps> = ({
 }) => {
   return (
       <div className="mb-8 avoid-break-inside">
-        <h3 className="font-bold text-sm uppercase tracking-wider mb-3 border-l-4 border-slate-800 pl-2">
-          1. Laporan Umum
+        <h3 className="font-bold text-sm uppercase tracking-wider mb-3 border-l-4 border-slate-800 pl-2 break-after-avoid">
+          Ringkasan Statistik Ujian
         </h3>
 
         {/* Stats Grid */}

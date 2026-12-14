@@ -8,29 +8,67 @@ import { getSafeImageUrl } from "../../../../utils/mediaWhitelist";
 
 interface PrintQuestionBankProps {
   exam: Exam;
+  pageBreakBefore?: boolean;
 }
 
 const renderPrintHtml = (raw?: string): string =>
   renderMathInHtml(sanitizeHtml(raw || "", { forPrint: true }));
 
-export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({ exam }) => {
+export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
+  exam,
+  pageBreakBefore = false,
+}) => {
   return (
-    <div className="mb-4 break-before-page pt-4">
+    <div className={`mb-4 ${pageBreakBefore ? "break-before-page pt-4" : ""}`}>
       <h3 className="font-bold text-sm uppercase tracking-wider mb-3 border-l-4 border-slate-800 pl-2 break-after-avoid">
-        4. Bank Soal & Kunci Jawaban
+        Naskah Soal, Kunci Jawaban &amp; Pembahasan
       </h3>
       <div className="space-y-4">
-        {exam.questions.filter(q => q.questionType !== "INFO").map((q, index) => {
+        {exam.questions.map((q, rawIdx) => {
+          const isInfo = q.questionType === "INFO" || (q as { type?: string }).type === "INFO";
+          const questionNumber =
+            exam.questions
+              .slice(0, rawIdx)
+              .filter(
+                (item) =>
+                  item.questionType !== "INFO" &&
+                  (item as { type?: string }).type !== "INFO",
+              ).length + 1;
           const safeImageUrl = getSafeImageUrl(q.imageUrl);
           return (
-          <div key={q.id} className="avoid-break-inside mb-4 p-4 border border-slate-200 rounded-lg">
-            <div className="flex items-center gap-2 mb-3">
-              <span className="w-6 h-6 flex items-center justify-center bg-slate-100 rounded text-xs font-bold text-slate-500">
-                {index + 1}
-              </span>
-              <span className="text-[9px] font-bold bg-purple-50 text-purple-600 px-2 py-0.5 rounded border border-purple-100 uppercase">
-                Bobot: {q.scoreWeight || 1}
-              </span>
+          <div
+            key={q.id}
+            className={`avoid-break-inside mb-4 p-4 border rounded-lg ${
+              isInfo
+                ? "border-blue-300 border-l-4 border-l-blue-600 bg-blue-50/40"
+                : "border-slate-200 bg-white"
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              {isInfo ? (
+                <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded text-[10px] font-black uppercase border border-blue-200">
+                  INFO / STIMULUS
+                </span>
+              ) : (
+                <>
+                  <span className="w-6 h-6 flex items-center justify-center bg-slate-100 rounded text-xs font-bold text-slate-700 border border-slate-200">
+                    {questionNumber}
+                  </span>
+                  {q.category && (
+                    <span className="text-[9px] font-bold text-slate-600">
+                      Kategori: {q.category}
+                    </span>
+                  )}
+                  {q.level && (
+                    <span className="text-[9px] font-bold text-indigo-700">
+                      • Level: {q.level}
+                    </span>
+                  )}
+                  <span className="text-[9px] font-bold bg-purple-50 text-purple-700 px-2 py-0.5 rounded border border-purple-200 uppercase">
+                    Bobot: {q.scoreWeight || 1}
+                  </span>
+                </>
+              )}
             </div>
             
             <div dangerouslySetInnerHTML={{ __html: renderPrintHtml(q.questionText).replace(/(?:<p>)?\s*\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]\s*(?:<\/p>)?/gi, "") }} className="print-soal-content prose prose-sm max-w-none text-slate-800 mb-3" />
@@ -38,7 +76,7 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({ exam }) =>
               <div className="my-2 text-center">
                 <img
                   src={safeImageUrl}
-                  alt={`Stimulus Soal ${index + 1}`}
+                  alt={`Stimulus Soal ${isInfo ? rawIdx + 1 : questionNumber}`}
                   className="mx-auto max-h-56 max-w-full object-contain rounded border border-slate-200"
                   referrerPolicy="no-referrer"
                 />

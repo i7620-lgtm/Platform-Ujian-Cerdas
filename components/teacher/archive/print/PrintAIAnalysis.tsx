@@ -1,132 +1,29 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import type { Result, Exam } from "../../../../types";
 import { filterEvaluationSection } from "../archiveUtils";
 import Markdown from "react-markdown";
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  ReferenceLine,
-  Legend,
-} from "recharts";
+import remarkGfm from "remark-gfm";
+import { ClassPerformanceDistribution } from "../ClassPerformanceDistribution";
+import { hydrateMathInContainer } from "../../../../utils/mathRenderer";
 
 interface PrintAIAnalysisProps {
   title: string;
+  badge?: string;
+  isOverall?: boolean;
   content: string;
   results: Result[];
   exam: Exam;
 }
 
-export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({ title, content, results, exam }) => {
-  const stats = useMemo(() => {
-    if (results.length === 0) return { mean: 0, stdDev: 0, count: 0 };
-    const scores = results.map((r) => Number(r.score) || 0);
-    const n = scores.length;
-    const mean = scores.reduce((sum, val) => sum + val, 0) / n;
-    const variance =
-      scores.reduce((sum, val) => sum + Math.pow(val - mean, 2), 0) /
-      (n > 1 ? n - 1 : 1);
-    const stdDev = Math.sqrt(variance);
-    return {
-      mean: Math.round(mean) || 0,
-      stdDev: Math.round(stdDev) || 5,
-      count: n,
-    };
-  }, [results]);
-
-  const normalCurveData = useMemo(() => {
-    if (results.length === 0) return [];
-    const scores = results.map((r) => Number(r.score) || 0);
-    const n = scores.length;
-    const mean = stats.mean;
-    const stdDev = stats.stdDev || 5;
-    const points = Array.from({ length: 11 }, (_, i) => i * 10);
-    return points.map((x) => {
-      const minVal = x === 0 ? 0 : x - 5;
-      const maxVal = x === 100 ? 100 : x + 4.99;
-      const actualCount = scores.filter(
-        (s) => s >= minVal && s <= maxVal
-      ).length;
-      const exponent = -Math.pow(x - mean, 2) / (2 * Math.pow(stdDev, 2));
-      const pdf = (1 / (stdDev * Math.sqrt(2 * Math.PI))) * Math.exp(exponent);
-      const theoreticalFrequency = Number((pdf * n * 10).toFixed(2));
-      return {
-        score: x,
-        label: `Nilai ${x}`,
-        "Frekuensi Aktual": actualCount,
-        "Kurva Normal": theoreticalFrequency,
-      };
-    });
-  }, [results, stats]);
-
-  const renderChart = () => {
-    if (results.length === 0) return null;
-    return (
-      <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm mt-4 mb-6 avoid-break-inside">
-        <div className="h-[250px] w-full">
-            <LineChart
-              width={600}
-              height={250}
-              data={normalCurveData}
-              margin={{ top: 30, right: 30, left: 15, bottom: 10 }}
-              style={{ width: "100%", height: "100%" }}
-            >
-              <CartesianGrid strokeDasharray="3 3" className="stroke-slate-200" />
-              <XAxis
-                dataKey="score"
-                tick={{ fill: "#64748b", fontSize: 10 }}
-                label={{
-                  value: "Nilai Ujian",
-                  position: "insideBottomRight",
-                  offset: -5,
-                  fill: "#64748b",
-                  fontSize: 10,
-                }}
-              />
-              <YAxis
-                tick={{ fill: "#64748b", fontSize: 10 }}
-                label={{
-                  value: "Frekuensi (Siswa)",
-                  angle: -90,
-                  position: "insideLeft",
-                  offset: 5,
-                  fill: "#64748b",
-                  fontSize: 10,
-                  style: { textAnchor: 'middle' }
-                }}
-              />
-              <Legend verticalAlign="top" height={36} wrapperStyle={{ top: -10 }} />
-              {exam.config.kkm && (
-                <ReferenceLine
-                  x={exam.config.kkm}
-                  stroke="#f43f5e"
-                  strokeDasharray="4 4"
-                  strokeWidth={1.5}
-                  label={{
-                    value: `Batas KKM (${exam.config.kkm})`,
-                    fill: "#f43f5e",
-                    fontSize: 9,
-                    position: "insideTopRight",
-                    offset: 5,
-                  }}
-                />
-              )}
-              <Line
-                type="monotone"
-                dataKey="Frekuensi Aktual"
-                stroke="#4f46e5"
-                strokeWidth={2.5}
-                activeDot={{ r: 6, strokeWidth: 0 }}
-                dot={{ fill: "#4f46e5", r: 3, strokeWidth: 0 }}
-                name="Frekuensi Aktual (Siswa)"
-              />
-            </LineChart>
-        </div>
-      </div>
-    );
-  };
+export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({
+  title,
+  badge,
+  isOverall = false,
+  content,
+  results,
+  exam,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
 
   const isTKA = useMemo(() => {
     const typeStr = (exam.config.examType || "").toLowerCase().trim();
@@ -140,9 +37,10 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({ title, content
 
   let splitAnalysis = { before: "", after: "", splitFound: false };
   if (sanitizedContent && isTKA) {
-    const regex = /(?:^|\n)(#{1,6}\s+.*Evaluasi Nilai Rata-Rata Berdasarkan Standar Nasional.*|\*\*(?:Evaluasi Nilai Rata-Rata Berdasarkan Standar Nasional|Evaluasi Nilai Rata-Rata)\*\*:?)/i;
+    const regex =
+      /(?:^|\n)(#{1,6}\s+.*Evaluasi Nilai Rata-Rata Berdasarkan Standar Nasional.*|\*\*(?:Evaluasi Nilai Rata-Rata Berdasarkan Standar Nasional|Evaluasi Nilai Rata-Rata)\*\*:?)/i;
     const match = sanitizedContent.match(regex);
-    
+
     if (match && match.index !== undefined) {
       splitAnalysis = {
         before: sanitizedContent.substring(0, match.index),
@@ -156,44 +54,167 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({ title, content
     splitAnalysis = { before: sanitizedContent, after: "", splitFound: false };
   }
 
-  const markdownComponents = {
-    h1: ({node, ...props}: any) => <h1 className="break-after-avoid avoid-break-inside mt-4 mb-2 font-bold text-lg text-slate-900" {...props} />,
-    h2: ({node, ...props}: any) => <h2 className="break-after-avoid avoid-break-inside mt-4 mb-2 font-bold text-md text-slate-800" {...props} />,
-    h3: ({node, ...props}: any) => <h3 className="break-after-avoid avoid-break-inside mt-3 mb-1 font-bold text-slate-800" {...props} />,
-    h4: ({node, ...props}: any) => <h4 className="break-after-avoid avoid-break-inside mt-3 mb-1 font-bold text-slate-800" {...props} />,
-    p: ({node, children, ...props}: any) => {
-      // If the paragraph only contains a strong tag (like a school name), keep it with the next element
-      const isSubheading = node?.children?.length === 1 && node?.children[0]?.tagName === 'strong';
-      return <p className={`avoid-break-inside mb-2 ${isSubheading ? 'break-after-avoid font-bold' : ''}`} {...props}>{children}</p>;
-    },
-    ul: ({node, ...props}: any) => <ul className="mb-3 pl-4 list-disc" {...props} />,
-    ol: ({node, ...props}: any) => <ol className="mb-3 pl-4 list-decimal" {...props} />,
-    li: ({node, ...props}: any) => <li className="avoid-break-inside mb-1 pl-1" {...props} />,
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    try {
+      hydrateMathInContainer(el);
+    } catch {
+      // Abaikan kesalahan non-kritis agar cetak tetap berjalan
+    }
+  }, [sanitizedContent]);
+
+  const markdownComponents = useMemo(
+    () => ({
+      table: ({ node: _node, ...props }: React.HTMLAttributes<HTMLTableElement> & { node?: unknown }) => (
+        <div className="my-4 rounded-lg border border-slate-300 overflow-hidden bg-white avoid-break-inside">
+          <table
+            className="w-full divide-y divide-slate-300 text-[9pt] text-left border-collapse"
+            {...props}
+          />
+        </div>
+      ),
+      thead: ({ node: _node, ...props }: React.HTMLAttributes<HTMLTableSectionElement> & { node?: unknown }) => (
+        <thead
+          className="bg-slate-100 text-[8.5pt] font-bold text-slate-800 uppercase tracking-wider border-b border-slate-300"
+          {...props}
+        />
+      ),
+      th: ({ node: _node, ...props }: React.ThHTMLAttributes<HTMLTableCellElement> & { node?: unknown }) => (
+        <th
+          className="px-2.5 py-2 font-bold border border-slate-300 text-slate-900"
+          {...props}
+        />
+      ),
+      td: ({ node: _node, ...props }: React.TdHTMLAttributes<HTMLTableCellElement> & { node?: unknown }) => (
+        <td
+          className="px-2.5 py-2 border border-slate-300 align-top text-slate-800 leading-relaxed"
+          {...props}
+        />
+      ),
+      tr: ({ node: _node, ...props }: React.HTMLAttributes<HTMLTableRowElement> & { node?: unknown }) => (
+        <tr className="avoid-break odd:bg-slate-50/40" {...props} />
+      ),
+      h1: ({ node: _node, ...props }: React.HTMLAttributes<HTMLHeadingElement> & { node?: unknown }) => (
+        <h1
+          className="break-after-avoid avoid-break-inside mt-5 mb-2.5 pb-1.5 border-b border-slate-300 font-black text-base text-slate-900"
+          {...props}
+        />
+      ),
+      h2: ({ node: _node, ...props }: React.HTMLAttributes<HTMLHeadingElement> & { node?: unknown }) => (
+        <h2
+          className="break-after-avoid avoid-break-inside mt-4 mb-2 border-l-4 border-indigo-600 pl-2.5 font-bold text-sm text-slate-900"
+          {...props}
+        />
+      ),
+      h3: ({ node: _node, ...props }: React.HTMLAttributes<HTMLHeadingElement> & { node?: unknown }) => (
+        <h3
+          className="break-after-avoid avoid-break-inside mt-3 mb-1.5 font-bold text-xs text-indigo-800"
+          {...props}
+        />
+      ),
+      h4: ({ node: _node, ...props }: React.HTMLAttributes<HTMLHeadingElement> & { node?: unknown }) => (
+        <h4
+          className="break-after-avoid avoid-break-inside mt-3 mb-1 font-bold text-xs text-slate-800"
+          {...props}
+        />
+      ),
+      blockquote: ({ node: _node, ...props }: React.HTMLAttributes<HTMLQuoteElement> & { node?: unknown }) => (
+        <blockquote
+          className="border-l-4 border-amber-500 bg-amber-50/70 text-slate-800 p-3 rounded-r-lg my-3 text-[9pt] avoid-break-inside"
+          {...props}
+        />
+      ),
+      p: ({ node, children, ...props }: React.HTMLAttributes<HTMLParagraphElement> & { node?: { children?: Array<{ tagName?: string }> } }) => {
+        const isSubheading =
+          node?.children?.length === 1 && node?.children[0]?.tagName === "strong";
+        return (
+          <p
+            className={`avoid-break-inside mb-2 ${isSubheading ? "break-after-avoid font-bold" : ""}`}
+            {...props}
+          >
+            {children}
+          </p>
+        );
+      },
+      ul: ({ node: _node, ...props }: React.HTMLAttributes<HTMLUListElement> & { node?: unknown }) => (
+        <ul className="mb-3 pl-5 list-disc space-y-0.5" {...props} />
+      ),
+      ol: ({ node: _node, ...props }: React.HTMLAttributes<HTMLOListElement> & { node?: unknown }) => (
+        <ol className="mb-3 pl-5 list-decimal space-y-0.5" {...props} />
+      ),
+      li: ({ node: _node, ...props }: React.LiHTMLAttributes<HTMLLIElement> & { node?: unknown }) => (
+        <li className="avoid-break-inside pl-0.5" {...props} />
+      ),
+    }),
+    [],
+  );
+
+  const renderDistribution = () => {
+    if (results.length === 0) return null;
+    return (
+      <div className="my-4 p-3 rounded-xl border border-slate-300 bg-slate-50/50 avoid-break-inside">
+        <div className="mb-3">
+          <h4 className="font-bold text-xs text-slate-900 uppercase tracking-wide">
+            Visualisasi Sebaran Performa ({title})
+          </h4>
+        </div>
+        <ClassPerformanceDistribution
+          results={results}
+          kkm={exam.config.kkm}
+          subject={exam.config.subject}
+          printMode={true}
+        />
+      </div>
+    );
   };
 
   return (
-    <div className="mb-6 page-break-after-auto">
-      <h3 className="font-bold text-sm uppercase tracking-wider mb-3 border-l-4 border-slate-800 pl-2 break-after-avoid">
-        {title}
-      </h3>
-      <div className="prose prose-sm max-w-none text-slate-800 print-question-text">
+    <div ref={containerRef} className="mb-6">
+      {/* Header Badge matching ArchiveClassAnalysis */}
+      <div className="mb-5 p-3.5 rounded-xl bg-slate-50 border border-slate-300 flex items-center justify-between gap-3 avoid-break-inside">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-sm">
+            {isOverall ? "🌐" : "🏫"}
+          </div>
+          <div>
+            <h3 className="font-extrabold text-sm text-slate-900 m-0">{title}</h3>
+            <p className="text-[9pt] text-slate-600 m-0">
+              Menganalisis hasil belajar {results.length} siswa terdaftar
+            </p>
+          </div>
+        </div>
+        {badge && (
+          <span className="px-2.5 py-1 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-md text-[8.5pt] font-bold">
+            {badge}
+          </span>
+        )}
+      </div>
+
+      <div key={sanitizedContent} className="prose prose-sm max-w-none text-slate-800 print-question-text">
         {splitAnalysis.splitFound ? (
           <>
             <div className="markdown-body">
-              <Markdown components={markdownComponents}>{splitAnalysis.before}</Markdown>
+              <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                {splitAnalysis.before}
+              </Markdown>
             </div>
-            {renderChart()}
+            {renderDistribution()}
             {splitAnalysis.after && (
               <div className="markdown-body mt-4">
-                <Markdown components={markdownComponents}>{splitAnalysis.after}</Markdown>
+                <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                  {splitAnalysis.after}
+                </Markdown>
               </div>
             )}
           </>
         ) : (
           <>
-            {renderChart()}
+            {renderDistribution()}
             <div className="markdown-body mt-4">
-              <Markdown components={markdownComponents}>{sanitizedContent}</Markdown>
+              <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                {sanitizedContent}
+              </Markdown>
             </div>
           </>
         )}
