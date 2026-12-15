@@ -4,12 +4,16 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import type { Exam, Result } from "../types";
 import {
+  ALL_ARCHIVE_PRINT_SECTIONS,
+  buildArchiveClassKey,
   resolveActiveAiSubTabContext,
+  resolveArchivePrintBundles,
   resolveArchivePrintTabMeta,
   waitForPrintContainerReady,
 } from "../components/teacher/archive/archivePrintUtils";
 import { ArchivePrintLayout } from "../components/teacher/archive/ArchivePrintLayout";
 import { ArchiveClassAnalysis } from "../components/teacher/archive/ArchiveClassAnalysis";
+import { PrintArchiveScopeModal } from "../components/teacher/archive/PrintArchiveScopeModal";
 
 const mockExam: Exam = {
   code: "1KGPAR",
@@ -317,5 +321,222 @@ describe("Archive Print Tab Scoping & Readiness", () => {
     expect(printView.container.textContent).not.toContain("Ringkasan Umum");
     expect(printView.container.querySelector(".katex")).not.toBeNull();
     printView.unmount();
+  });
+
+  it("resolves print bundles accurately for ALL_OVERALL, PER_SCHOOL (split & single), and PER_CLASS (split & single)", () => {
+    const multiSchoolResults: Result[] = [
+      ...mockResults.slice(0, 10), // Sekolah A, 6A (10 siswa, answers alternating -> 6/10? wait: idx % 3 === 0 wrong)
+      {
+        examCode: "1KGPAR",
+        student: {
+          studentId: "stu-b1",
+          fullName: "Siswa B1",
+          schoolName: "SD Negeri 13 Kesiman",
+          class: "6A",
+          absentNumber: "1",
+        },
+        answers: { "q-1": "0" },
+        score: 100,
+        correctAnswers: 1,
+        totalQuestions: 1,
+        completionTime: 500,
+        timestamp: "2026-12-07T09:00:00.000Z",
+      } as unknown as Result,
+      {
+        examCode: "1KGPAR",
+        student: {
+          studentId: "stu-b2",
+          fullName: "Siswa B2",
+          schoolName: "SD Negeri 13 Kesiman",
+          class: "6B",
+          absentNumber: "2",
+        },
+        answers: { "q-1": "1" },
+        score: 0,
+        correctAnswers: 0,
+        totalQuestions: 1,
+        completionTime: 700,
+        timestamp: "2026-12-07T09:00:00.000Z",
+      } as unknown as Result,
+    ];
+
+    const aiAnalyses = {
+      OVERALL: "## Analisis Umum\n\nRingkasan seluruh sekolah.",
+      "school_SD Negeri 13 Kesiman_class_6A": "## AI Kesiman 6A\n\nSangat baik.",
+      "school_SD Negeri 2 Padangsambian_class_6A": "## AI Padangsambian 6A\n\nStabil.",
+    };
+
+    // 1. ALL_OVERALL -> 1 bundle across all 12 students + OVERALL AI
+    const overallPlan = resolveArchivePrintBundles({
+      exam: mockExam,
+      allResults: multiSchoolResults,
+      filteredResults: multiSchoolResults.slice(0, 10), // screen is filtered, should be ignored!
+      selectedSchool: "SD Negeri 2 Padangsambian",
+      selectedClass: "6A",
+      uniqueSchools: ["SD Negeri 13 Kesiman", "SD Negeri 2 Padangsambian"],
+      activeTab: "STUDENTS",
+      aiAnalyses,
+      config: {
+        dataScope: "ALL_OVERALL",
+        schoolTarget: "ALL_SPLIT",
+        classTarget: "ALL_SPLIT",
+        contentMode: "FULL_ARCHIVE",
+        sections: { ...ALL_ARCHIVE_PRINT_SECTIONS },
+      },
+    });
+    expect(overallPlan.bundles).toHaveLength(1);
+    expect(overallPlan.bundles[0].results).toHaveLength(12);
+    expect(overallPlan.bundles[0].aiReports[0]?.subTabKey).toBe("OVERALL");
+    expect(overallPlan.includeDetailAppendix).toBe(true);
+
+    // 2. PER_SCHOOL ALL_SPLIT -> 2 bundles sorted by school, isolated stats & AI
+    const splitSchoolPlan = resolveArchivePrintBundles({
+      exam: mockExam,
+      allResults: multiSchoolResults,
+      filteredResults: multiSchoolResults,
+      selectedSchool: "ALL",
+      selectedClass: "ALL",
+      uniqueSchools: ["SD Negeri 13 Kesiman", "SD Negeri 2 Padangsambian"],
+      activeTab: "ANALYSIS",
+      aiAnalyses,
+      config: {
+        dataScope: "PER_SCHOOL",
+        schoolTarget: "ALL_SPLIT",
+        classTarget: "ALL_SPLIT",
+        contentMode: "FULL_ARCHIVE",
+        sections: { ...ALL_ARCHIVE_PRINT_SECTIONS },
+      },
+    });
+    expect(splitSchoolPlan.bundles).toHaveLength(2);
+    expect(splitSchoolPlan.isMultiBundle).toBe(true);
+    expect(splitSchoolPlan.bundles[0].selectedSchoolFilter).toBe("SD Negeri 2 Padangsambian");
+    expect(splitSchoolPlan.bundles[0].results).toHaveLength(10);
+    expect(splitSchoolPlan.bundles[0].aiReports.map((a) => a.subTabKey)).toEqual([
+      "school_SD Negeri 2 Padangsambian_class_6A",
+    ]);
+    expect(splitSchoolPlan.bundles[1].selectedSchoolFilter).toBe("SD Negeri 13 Kesiman");
+    expect(splitSchoolPlan.bundles[1].results).toHaveLength(2);
+    expect(splitSchoolPlan.bundles[1].aiReports.map((a) => a.subTabKey)).toEqual([
+      "school_SD Negeri 13 Kesiman_class_6A",
+    ]);
+
+    // 3. PER_CLASS single target -> 1 bundle scoped strictly to Kesiman 6A
+    const singleClassPlan = resolveArchivePrintBundles({
+      exam: mockExam,
+      allResults: multiSchoolResults,
+      filteredResults: multiSchoolResults,
+      selectedSchool: "ALL",
+      selectedClass: "ALL",
+      uniqueSchools: ["SD Negeri 13 Kesiman", "SD Negeri 2 Padangsambian"],
+      activeTab: "DETAIL",
+      aiAnalyses,
+      config: {
+        dataScope: "PER_CLASS",
+        schoolTarget: "ALL_SPLIT",
+        classTarget: buildArchiveClassKey("SD Negeri 13 Kesiman", "6A"),
+        contentMode: "FULL_ARCHIVE",
+        sections: { ...ALL_ARCHIVE_PRINT_SECTIONS },
+      },
+    });
+    expect(singleClassPlan.bundles).toHaveLength(1);
+    expect(singleClassPlan.bundles[0].results).toHaveLength(1);
+    expect(singleClassPlan.bundles[0].stats.averageScore).toBe(100);
+    expect(singleClassPlan.bundles[0].aiReports[0]?.subTabKey).toBe(
+      "school_SD Negeri 13 Kesiman_class_6A",
+    );
+  });
+
+  it("renders all 5 archive sections in comprehensive order in FULL_ARCHIVE mode and lets PrintArchiveScopeModal confirm selection", async () => {
+    const aiAnalyses = {
+      OVERALL: "## Analisis Keseluruhan\n\nSeluruh kelas tuntas.",
+      "school_SD Negeri 2 Padangsambian_class_6A": "## Analisis 6A\n\nTuntas 100%.",
+    };
+
+    const fullView = await renderIntoContainer(
+      <ArchivePrintLayout
+        activeTab="DETAIL"
+        exam={mockExam}
+        allResults={mockResults}
+        filteredResults={mockResults}
+        selectedSchool="ALL"
+        selectedClass="ALL"
+        averageScore={76}
+        highestScore={85}
+        lowestScore={65}
+        totalStudents={mockResults.length}
+        averageCompletionTime={685}
+        categoryStats={[{ name: "Bilangan", percentage: 67 }]}
+        levelStats={[{ name: "L2", percentage: 67 }]}
+        questionTypeStats={[{ type: "MULTIPLE_CHOICE", typeName: "Pilihan Ganda", percentage: 67 }]}
+        uniqueSchools={["SD Negeri 2 Padangsambian"]}
+        questionAnalysisData={[]}
+        classAnalysisData={[]}
+        ai_analyses={aiAnalyses}
+        printConfig={{
+          dataScope: "ALL_OVERALL",
+          schoolTarget: "ALL_SPLIT",
+          classTarget: "ALL_SPLIT",
+          contentMode: "FULL_ARCHIVE",
+          sections: { ...ALL_ARCHIVE_PRINT_SECTIONS },
+        }}
+      />,
+    );
+
+    const sectionElements = Array.from(
+      fullView.container.querySelectorAll("section[data-print-section]"),
+    ).map((el) => el.getAttribute("data-print-section"));
+
+    expect(sectionElements).toEqual([
+      "analysis",
+      "classAnalysis",
+      "aiAnalysis",
+      "students",
+      "detail",
+    ]);
+    expect(fullView.container.textContent).toContain("Detail Konfigurasi Ujian");
+    expect(fullView.container.textContent).toContain("Naskah Soal, Kunci Jawaban & Pembahasan");
+    expect(fullView.container.textContent).toContain("Siswa 18");
+    fullView.unmount();
+
+    // Test PrintArchiveScopeModal selecting Per Kelas + Seluruh Data (Semua 5 Bagian)
+    const onConfirmPrint = vi.fn();
+    const modalView = await renderIntoContainer(
+      <PrintArchiveScopeModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onConfirmPrint={onConfirmPrint}
+        exam={mockExam}
+        allResults={mockResults}
+        filteredResults={mockResults.slice(0, 10)}
+        activeTab="STUDENTS"
+        selectedSchool="SD Negeri 2 Padangsambian"
+        selectedClass="6A"
+        hasAiAnalysis={true}
+        aiReportCount={2}
+      />,
+    );
+
+    const buttons = Array.from(modalView.container.querySelectorAll("button"));
+    const perClassBtn = buttons.find((b) => b.textContent?.includes("Per Kelas yang Dipilih"));
+    const fullArchiveBtn = buttons.find((b) =>
+      b.textContent?.includes("Seluruh Data (Semua 5 Bagian)"),
+    );
+    const confirmBtn = buttons.find((b) => b.textContent?.includes("Cetak Sekarang"));
+
+    expect(perClassBtn).toBeDefined();
+    expect(fullArchiveBtn).toBeDefined();
+    expect(confirmBtn).toBeDefined();
+
+    perClassBtn!.click();
+    fullArchiveBtn!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    confirmBtn!.click();
+
+    expect(onConfirmPrint).toHaveBeenCalledTimes(1);
+    const submittedConfig = onConfirmPrint.mock.calls[0][0];
+    expect(submittedConfig.dataScope).toBe("PER_CLASS");
+    expect(submittedConfig.contentMode).toBe("FULL_ARCHIVE");
+    expect(submittedConfig.sections).toEqual(ALL_ARCHIVE_PRINT_SECTIONS);
+    modalView.unmount();
   });
 });

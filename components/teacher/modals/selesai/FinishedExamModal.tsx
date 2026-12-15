@@ -208,6 +208,8 @@ export const FinishedExamModal: React.FC<FinishedExamModalProps> = ({
               questionStats={questionStats}
               handleUpdateKey={handleUpdateKey}
               olympiadMedalDistribution={olympiadMedalDistribution}
+              onRetryLoadQuestions={() => fetchData(displayExam.code)}
+              isRefreshingQuestions={isLoading || isSilentRefreshing}
             />
           ) : (
             <FinishedStudentsTab
@@ -226,6 +228,8 @@ export const FinishedExamModal: React.FC<FinishedExamModalProps> = ({
               formatDuration={formatDuration}
               checkAnswerStatus={checkAnswerStatus}
               drainState={drainState}
+              onRetryLoadQuestions={() => fetchData(displayExam.code)}
+              isRefreshingQuestions={isLoading || isSilentRefreshing}
             />
           )}
         </div>

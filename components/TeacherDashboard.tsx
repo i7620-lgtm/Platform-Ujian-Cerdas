@@ -53,6 +53,7 @@ interface TeacherDashboardProps {
   teacherProfile: TeacherProfile;
   addExam: (newExam: Exam) => void;
   updateExam: (updatedExam: Exam) => void;
+  onLocalExamFinished?: (finishedExam: Exam) => void;
   deleteExam: (code: string) => Promise<void>;
   exams: Record<string, Exam>;
   results: Result[];
@@ -70,6 +71,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   teacherProfile,
   addExam,
   updateExam,
+  onLocalExamFinished,
   deleteExam,
   exams,
   results,
@@ -410,7 +412,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             onRefreshExams(false);
           }}
           onExamFinished={(finishedExam) => {
-            updateExam(finishedExam);
+            onLocalExamFinished?.(finishedExam);
             setSelectedOngoingExam(null);
             setView("FINISHED_EXAMS");
             onRefreshExams(true);

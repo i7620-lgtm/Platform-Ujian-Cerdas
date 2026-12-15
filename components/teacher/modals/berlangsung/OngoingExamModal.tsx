@@ -98,6 +98,7 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
     setIsGuideModalOpen,
     setIsPrintModalOpen,
     setIsKisiKisiModalOpen,
+    kisiKisiQuestions,
     setConfirmDialog,
     setAlertDialog,
     setEditingStudent,
@@ -1096,7 +1097,11 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
         <PrintKisiKisiModal
           isOpen={isKisiKisiModalOpen}
           onClose={() => setIsKisiKisiModalOpen(false)}
-          exam={displayExam}
+          exam={
+            kisiKisiQuestions.length > 0 && !displayExam.questions?.some((q) => Boolean(q?.questionText?.trim()))
+              ? { ...displayExam, questions: kisiKisiQuestions }
+              : displayExam
+          }
           teacherProfile={teacherProfile}
         />
       )}

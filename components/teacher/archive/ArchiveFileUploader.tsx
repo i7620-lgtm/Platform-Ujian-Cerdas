@@ -33,11 +33,19 @@ export const ArchiveFileUploader: React.FC<ArchiveFileUploaderProps> = ({
           if (
             data &&
             data.exam &&
-            data.exam.questions &&
             data.exam.config &&
             Array.isArray(data.results)
           ) {
-            const normalized = fixArchiveDataSorting(data, teacherProfile);
+            const safeData: ArchiveData = {
+              ...data,
+              exam: {
+                ...data.exam,
+                questions: Array.isArray(data.exam.questions)
+                  ? data.exam.questions
+                  : [],
+              },
+            };
+            const normalized = fixArchiveDataSorting(safeData, teacherProfile);
             onFileProcessed(normalized);
           } else {
             setError("File JSON tidak valid atau bukan format arsip lengkap.");

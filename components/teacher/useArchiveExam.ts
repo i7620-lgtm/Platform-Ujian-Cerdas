@@ -6,6 +6,7 @@ import {
   analyzeExamSubmissionDrainState,
   formatCountdownIndonesia,
 } from "../../utils/syncQueueUtils";
+import { hasValidExamQuestions } from "../../utils/questionValidation";
 
 export const useArchiveExam = (
   teacherProfile: TeacherProfile,
@@ -35,6 +36,16 @@ export const useArchiveExam = (
     setIsLoadingArchive(true);
     try {
       const fullExam = await storageService.ensureExamQuestions(exam);
+      if (!hasValidExamQuestions(fullExam.questions)) {
+        await showAlertModal({
+          title: "Arsip Dibatalkan",
+          message:
+            "Data butir soal kosong atau gagal dimuat lengkap. Proses arsip dibatalkan agar data ujian dan hasil siswa di database SQL tetap dipertahankan.",
+          tone: "danger",
+        });
+        return;
+      }
+
       const currentResults = await storageService.getResults(
         fullExam.code,
         undefined,

@@ -37,6 +37,7 @@ import {
     isSessionTargetTagEquivalent,
 } from '../components/teacher/dailySessionClassUtils';
 import { resolveSchoolAndClassFromTag } from '../components/teacher/schoolSessionUtils';
+import { hasOnlyStubQuestions, hasValidExamQuestions } from '../utils/questionValidation';
 
 export { ModerationError };
 
@@ -781,7 +782,28 @@ export class ExamService {
             if (exam.code !== cleanCode && this.teacherExamsMemoryCache[exam.code]) {
                 delete this.teacherExamsMemoryCache[exam.code];
             }
-            this.teacherExamsMemoryCache[cleanCode] = { ...exam, code: cleanCode };
+            const existingLocal = this.teacherExamsMemoryCache[cleanCode];
+            const incomingValid = !exam.questionsDeferred && hasValidExamQuestions(exam.questions);
+            const existingValid = Boolean(existingLocal && !existingLocal.questionsDeferred && hasValidExamQuestions(existingLocal.questions));
+            const shouldPreserveExistingQuestions =
+                existingValid &&
+                (Boolean(exam.questionsDeferred) || !hasValidExamQuestions(exam.questions)) &&
+                !(exam.status === 'DRAFT' && exam.questionsDeferred === false && Array.isArray(exam.questions) && exam.questions.length === 0);
+
+            const normalizedToSave: Exam = shouldPreserveExistingQuestions && existingLocal
+                ? {
+                    ...exam,
+                    code: cleanCode,
+                    questions: existingLocal.questions,
+                    questionsDeferred: false,
+                }
+                : {
+                    ...exam,
+                    code: cleanCode,
+                    questionsDeferred: incomingValid ? false : Boolean(exam.questionsDeferred || !hasValidExamQuestions(exam.questions)),
+                };
+
+            this.teacherExamsMemoryCache[cleanCode] = normalizedToSave;
             if (options?.pendingSync === true) {
                 this.teacherExamPendingSyncSet.add(cleanCode);
                 this.teacherExamSyncedKnownSet.delete(cleanCode);
@@ -912,8 +934,7 @@ export class ExamService {
                     const canReuseLocalQuestions = Boolean(
                         localMatch &&
                         !localMatch.questionsDeferred &&
-                        Array.isArray(localMatch.questions) &&
-                        localMatch.questions.length > 0 &&
+                        hasValidExamQuestions(localMatch.questions) &&
                         localMatch.status === status &&
                         (serverVersion === undefined || serverVersion === localVersion)
                     );
@@ -979,7 +1000,7 @@ export class ExamService {
     async ensureExamQuestions(exam: Exam, options?: { refreshConfig?: boolean }): Promise<Exam> {
         if (!exam?.code) return exam;
         const refreshConfig = Boolean(options?.refreshConfig);
-        if (!refreshConfig && !exam.questionsDeferred && Array.isArray(exam.questions) && exam.questions.length > 0) {
+        if (!refreshConfig && !exam.questionsDeferred && hasValidExamQuestions(exam.questions)) {
             return exam;
         }
 
@@ -992,8 +1013,7 @@ export class ExamService {
             !refreshConfig &&
             localMatch &&
             !localMatch.questionsDeferred &&
-            Array.isArray(localMatch.questions) &&
-            localMatch.questions.length > 0
+            hasValidExamQuestions(localMatch.questions)
         ) {
             const localVersion = typeof localMatch.config?.version === 'number'
                 ? localMatch.config.version
@@ -1011,8 +1031,7 @@ export class ExamService {
         try {
             const needQuestions =
                 Boolean(exam.questionsDeferred) ||
-                !Array.isArray(exam.questions) ||
-                exam.questions.length === 0;
+                !hasValidExamQuestions(exam.questions);
 
             const selectColumns = needQuestions
                 ? 'code, author_id, school, config, questions, status, created_at'
@@ -1171,12 +1190,26 @@ export class ExamService {
                     };
                 }
 
-                const resolvedQuestions = Array.isArray((data as any).questions)
+                let resolvedQuestions: Question[] = hasValidExamQuestions((data as any).questions)
                     ? ((data as any).questions as Question[])
-                    : Array.isArray(localMatch?.questions) && localMatch.questions.length > 0
-                      ? localMatch.questions
-                      : exam.questions || [];
+                    : hasValidExamQuestions(localMatch?.questions)
+                      ? (localMatch?.questions as Question[])
+                      : hasValidExamQuestions(exam.questions)
+                        ? exam.questions
+                        : [];
 
+                if (!hasValidExamQuestions(resolvedQuestions)) {
+                    try {
+                        const offlineExam = (await offlineService.getLocalProgress(`offline_exam_${cleanCode}`)) as Exam | null;
+                        if (offlineExam && hasValidExamQuestions(offlineExam.questions)) {
+                            resolvedQuestions = offlineExam.questions;
+                        }
+                    } catch {
+                        /* ignore */
+                    }
+                }
+
+                const hasValidResolved = hasValidExamQuestions(resolvedQuestions);
                 const hydrated: Exam = {
                     code: (data as any).code,
                     authorId: (data as any).author_id,
@@ -1184,24 +1217,39 @@ export class ExamService {
                     authorSchool: (data as any).school,
                     config: finalConfig,
                     questions: resolvedQuestions,
-                    questionsDeferred: false,
+                    questionsDeferred: !hasValidResolved,
                     status: (data as any).status as 'DRAFT' | 'PUBLISHED',
                     createdAt: (data as any).created_at,
                     version: typeof finalConfig?.version === 'number' ? finalConfig.version : exam.version,
                 };
-                this.saveLocalTeacherExam(hydrated, { pendingSync: false });
+                if (hasValidResolved) {
+                    this.saveLocalTeacherExam(hydrated, { pendingSync: false });
+                }
                 return hydrated;
             }
         } catch (err) {
             console.warn("ensureExamQuestions fetch failed, falling back to local cache:", err);
         }
 
-        if (localMatch && Array.isArray(localMatch.questions) && localMatch.questions.length > 0) {
+        if (localMatch && hasValidExamQuestions(localMatch.questions)) {
             return {
                 ...exam,
                 questions: localMatch.questions,
                 questionsDeferred: false,
             };
+        }
+
+        try {
+            const offlineExam = (await offlineService.getLocalProgress(`offline_exam_${cleanCode}`)) as Exam | null;
+            if (offlineExam && hasValidExamQuestions(offlineExam.questions)) {
+                return {
+                    ...exam,
+                    questions: offlineExam.questions,
+                    questionsDeferred: false,
+                };
+            }
+        } catch {
+            /* ignore */
         }
 
         return exam;
@@ -2426,9 +2474,18 @@ export class ExamService {
             }
         }
 
-        // Immediate local cache save to prevent data loss or UI disappearance
+        const incomingHasValidQuestions = hasValidExamQuestions(exam.questions);
+        const incomingHasOnlyStubs = hasOnlyStubQuestions(exam.questions);
+
+        if (incomingHasOnlyStubs) {
+            throw new Error("Data soal tidak lengkap (hanya kisi-kisi). Penyimpanan dibatalkan agar naskah soal asli tidak tertimpa.");
+        }
+
+        // Immediate local cache save only when questions are valid (or not deferred)
         this.unmarkRecentlyDeleted(exam.code);
-        this.saveLocalTeacherExam(exam, { pendingSync: true });
+        if (!exam.questionsDeferred && incomingHasValidQuestions) {
+            this.saveLocalTeacherExam(exam, { pendingSync: true });
+        }
 
         if (exam.config && (exam.config.examMode || '').trim().toUpperCase() === 'PR') {
             exam.config.detectBehavior = false;
@@ -2445,10 +2502,38 @@ export class ExamService {
         (exam.config as any).version = nextVersion;
         
         let finalAuthorId = exam.authorId;
+        let questionsForSave: Question[] = Array.isArray(exam.questions) ? exam.questions : [];
+        let preserveExistingDbQuestions = false;
 
         if (existing) {
             finalAuthorId = existing.author_id;
+            const resolvedStatusCheck = exam.status || 'PUBLISHED';
+            if (exam.questionsDeferred || (!incomingHasValidQuestions && resolvedStatusCheck !== 'DRAFT')) {
+                const { data: existingWithQuestions } = await supabase
+                    .from('exams')
+                    .select('questions')
+                    .eq('code', examCode)
+                    .maybeSingle();
+                const existingQuestions = Array.isArray((existingWithQuestions as { questions?: unknown } | null)?.questions)
+                    ? ((existingWithQuestions as { questions: Question[] }).questions)
+                    : [];
+                if (hasValidExamQuestions(existingQuestions)) {
+                    questionsForSave = existingQuestions;
+                    preserveExistingDbQuestions = true;
+                } else {
+                    const localExams = await this.getLocalTeacherExamsAsync();
+                    const localMatch = localExams[this.normalizeExamCode(examCode)];
+                    if (localMatch && hasValidExamQuestions(localMatch.questions)) {
+                        questionsForSave = localMatch.questions;
+                    } else {
+                        throw new Error("Data naskah soal belum termuat penuh. Penyimpanan dibatalkan untuk melindungi soal ujian.");
+                    }
+                }
+            }
         } else {
+            if (exam.questionsDeferred) {
+                throw new Error("Data soal belum termuat penuh. Muat ulang soal terlebih dahulu sebelum menyimpan ujian baru.");
+            }
             const { error: initError } = await supabase.from('exams').insert({
                 code: exam.code, 
                 author_id: finalAuthorId, 
@@ -2460,7 +2545,9 @@ export class ExamService {
             if (initError) throw initError;
         }
 
-        const processedQuestions = await this.prepareQuestionsForSave(exam.questions, examCode);
+        const processedQuestions = preserveExistingDbQuestions
+            ? questionsForSave
+            : await this.prepareQuestionsForSave(questionsForSave, examCode);
         exam.config = this.withQuestionCountMetadata(exam.config, processedQuestions);
         const resolvedStatus = exam.status || 'PUBLISHED';
         const publishedExamSnapshot: Exam = {
@@ -2619,9 +2706,32 @@ export class ExamService {
             throw new Error("Akses ditolak. Token kolaborator tidak valid atau Anda hanya memiliki akses 'viewer'.");
         }
 
+        if (hasOnlyStubQuestions(exam.questions)) {
+            throw new Error("Data soal tidak lengkap (hanya kisi-kisi). Penyimpanan kolaborator dibatalkan.");
+        }
         const currentVersion = typeof (config as any).version === 'number' ? (config as any).version : 1;
         const nextVersion = currentVersion + 1;
-        const processedQuestions = await this.prepareQuestionsForSave(exam.questions, examCode);
+        let questionsToProcess = Array.isArray(exam.questions) ? exam.questions : [];
+        let skipPrepare = false;
+        if (exam.questionsDeferred || !hasValidExamQuestions(questionsToProcess)) {
+            const { data: existingQData } = await supabase
+                .from('exams')
+                .select('questions')
+                .eq('code', exam.code)
+                .maybeSingle();
+            const existingQuestions = Array.isArray((existingQData as { questions?: unknown } | null)?.questions)
+                ? ((existingQData as { questions: Question[] }).questions)
+                : [];
+            if (hasValidExamQuestions(existingQuestions)) {
+                questionsToProcess = existingQuestions;
+                skipPrepare = true;
+            } else {
+                throw new Error("Data naskah soal belum termuat penuh. Penyimpanan kolaborator dibatalkan.");
+            }
+        }
+        const processedQuestions = skipPrepare
+            ? questionsToProcess
+            : await this.prepareQuestionsForSave(questionsToProcess, examCode);
 
         const nextConfig = this.withQuestionCountMetadata({
             ...exam.config,
@@ -2742,16 +2852,43 @@ export class ExamService {
     }
 
     async getExamForArchive(code: string): Promise<Exam | null> {
-        const { data, error } = await supabase.from('exams').select('code, author_id, school, config, questions, status, created_at').eq('code', code).maybeSingle();
+        const cleanCode = this.normalizeExamCode(code);
+        const { data, error } = await supabase.from('exams').select('code, author_id, school, config, questions, status, created_at').eq('code', cleanCode).maybeSingle();
         if (error || !data) return null;
 
+        let resolvedQuestions: Question[] = Array.isArray(data.questions)
+            ? (data.questions as Question[])
+            : [];
+
+        if (!hasValidExamQuestions(resolvedQuestions)) {
+            const localExams = await this.getLocalTeacherExamsAsync();
+            const localMatch = localExams[cleanCode];
+            if (localMatch && hasValidExamQuestions(localMatch.questions)) {
+                resolvedQuestions = localMatch.questions;
+            } else {
+                try {
+                    const offlineExam = (await offlineService.getLocalProgress(`offline_exam_${cleanCode}`)) as Exam | null;
+                    if (offlineExam && hasValidExamQuestions(offlineExam.questions)) {
+                        resolvedQuestions = offlineExam.questions;
+                    }
+                } catch {
+                    /* ignore */
+                }
+            }
+        }
+
         const examData: Exam = {
-            code: data.code, authorId: data.author_id, authorSchool: data.school,
-            config: data.config, questions: data.questions, status: data.status, createdAt: data.created_at
+            code: data.code,
+            authorId: data.author_id,
+            authorSchool: data.school,
+            config: data.config,
+            questions: resolvedQuestions,
+            status: data.status,
+            createdAt: data.created_at
         };
 
         const revertHtmlImages = async (html: string): Promise<string> => {
-            if (!html.includes('<img')) return html;
+            if (!html || !html.includes('<img')) return html;
             const parser = new DOMParser();
             const doc = parser.parseFromString(html, 'text/html');
             const images = doc.getElementsByTagName('img');
@@ -2797,16 +2934,21 @@ export class ExamService {
         };
 
         for (const q of examData.questions) {
-            q.questionText = await revertHtmlImages(q.questionText);
-            if (q.options) {
+            if (!q) continue;
+            if (typeof q.questionText === 'string') {
+                q.questionText = await revertHtmlImages(q.questionText);
+            }
+            if (Array.isArray(q.options)) {
                 for (let i = 0; i < q.options.length; i++) {
-                    q.options[i] = await revertHtmlImages(q.options[i]);
+                    if (typeof q.options[i] === 'string') {
+                        q.options[i] = await revertHtmlImages(q.options[i]);
+                    }
                 }
             }
-            if (q.hint) {
+            if (typeof q.hint === 'string' && q.hint) {
                 q.hint = await revertHtmlImages(q.hint);
             }
-            if (q.solutionSteps) {
+            if (typeof q.solutionSteps === 'string' && q.solutionSteps) {
                 q.solutionSteps = await revertHtmlImages(q.solutionSteps);
             }
         }

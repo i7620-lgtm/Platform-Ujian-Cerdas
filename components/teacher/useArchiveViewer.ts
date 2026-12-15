@@ -14,6 +14,7 @@ import type {
   ArchiveTab,
 } from "../../types";
 import { showAlertModal, showConfirmModal, showToast } from "../../stores/feedbackStore";
+import { hasScorableExamQuestions } from "../../utils/questionValidation";
 
 interface UseArchiveViewerParams {
   teacherProfile: TeacherProfile;
@@ -72,8 +73,16 @@ export const useArchiveViewer = ({
       const data = (await storageService.downloadArchive(
         filename,
       )) as unknown as ArchiveData | null;
-      if (data && data.exam && data.exam.questions) {
-        setArchiveData(fixArchiveDataSorting(data, teacherProfile));
+      if (data && data.exam && data.exam.config) {
+        const safeArchive: ArchiveData = {
+          ...data,
+          exam: {
+            ...data.exam,
+            questions: Array.isArray(data.exam.questions) ? data.exam.questions : [],
+          },
+          results: Array.isArray(data.results) ? data.results : [],
+        };
+        setArchiveData(fixArchiveDataSorting(safeArchive, teacherProfile));
         setActiveTab("DETAIL");
         setSourceType("CLOUD");
         setCurrentCloudFilename(filename);
@@ -174,8 +183,11 @@ export const useArchiveViewer = ({
       const optimizedExam = JSON.parse(
         JSON.stringify(currentData.exam),
       ) as Exam;
-      for (let i = 0; i < optimizedExam.questions.length; i++) {
-        const q = optimizedExam.questions[i];
+      const optQuestions = Array.isArray(optimizedExam.questions)
+        ? optimizedExam.questions
+        : [];
+      for (let i = 0; i < optQuestions.length; i++) {
+        const q = optQuestions[i];
         q.questionText = await processHtmlString(q.questionText);
         if (q.options) {
           for (let j = 0; j < q.options.length; j++) {
@@ -515,6 +527,80 @@ export const useArchiveViewer = ({
     return false;
   };
 
+  const syncArchiveToCloud = async (
+    updatedArchive: ArchiveData,
+    options?: { registerStats?: boolean },
+  ): Promise<boolean> => {
+    if (!updatedArchive?.exam) return false;
+    setIsLoadingCloud(true);
+    setLoadingMessage("Menyimpan perbaikan arsip ke Cloud...");
+    try {
+      const normalized = fixArchiveDataSorting(updatedArchive, teacherProfile);
+      const jsonString = JSON.stringify(normalized);
+      const newFilename = await storageService.uploadArchive(
+        normalized.exam.code,
+        jsonString,
+        {
+          school: normalized.exam.authorSchool,
+          subject: normalized.exam.config.subject,
+          classLevel: normalized.exam.config.classLevel,
+          examType: normalized.exam.config.examType,
+          targetClasses: normalized.exam.config.targetClasses,
+          date: normalized.exam.config.date,
+          participantCount: normalized.results.length,
+          authorId: normalized.exam.authorId,
+          hasAiAnalysis: Boolean(
+            normalized.ai_analyses && Object.keys(normalized.ai_analyses).length > 0,
+          ),
+        },
+      );
+
+      if (currentCloudFilename && currentCloudFilename !== newFilename) {
+        try {
+          await storageService.deleteArchive(currentCloudFilename);
+        } catch (delErr) {
+          console.warn("Failed to delete previous archive on sync", delErr);
+        }
+      }
+
+      if (options?.registerStats && hasScorableExamQuestions(normalized.exam.questions)) {
+        try {
+          await storageService.registerLegacyArchive(
+            normalized.exam,
+            normalized.results,
+          );
+        } catch (regErr) {
+          console.warn("Failed to update archive summary statistics:", regErr);
+        }
+      }
+
+      const list = await storageService.getArchivedList();
+      setCloudArchives(
+        list as {
+          name: string;
+          created_at: string;
+          size: number;
+          metadata?: ArchiveMetadata;
+        }[],
+      );
+      setSourceType("CLOUD");
+      setCurrentCloudFilename(newFilename);
+      setArchiveData(normalized);
+      showToast("Perbaikan arsip berhasil disimpan ke Cloud Storage.", "success");
+      return true;
+    } catch (err) {
+      console.error("Failed to sync recovered archive to cloud:", err);
+      await showAlertModal({
+        title: "Gagal Menyimpan ke Cloud",
+        message: "Terjadi kesalahan saat menyimpan perbaikan arsip ke Cloud Storage.",
+        tone: "danger",
+      });
+      return false;
+    } finally {
+      setIsLoadingCloud(false);
+    }
+  };
+
   return {
     cloudArchives,
     archiveData,
@@ -549,6 +635,7 @@ export const useArchiveViewer = ({
     handleDeleteArchive,
     handleUploadToCloud,
     handleReclaimArchive,
+    syncArchiveToCloud,
     resetView,
     handlePrint,
     handleDownloadQuestionsPDF,

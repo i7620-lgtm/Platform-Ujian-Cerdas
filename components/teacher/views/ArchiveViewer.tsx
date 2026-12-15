@@ -21,6 +21,7 @@ import { ArchiveQuestionAnalysis } from "../archive/ArchiveQuestionAnalysis";
 import { ArchiveClassAnalysis } from "../archive/ArchiveClassAnalysis";
 import { ArchiveHeaderActions } from "../archive/ArchiveHeaderActions";
 import { ArchiveAiPromptPanel } from "../archive/ArchiveAiPromptPanel";
+import { PrintArchiveScopeModal } from "../archive/PrintArchiveScopeModal";
 import { PrintSoalModal } from "../modals/berlangsung/PrintSoalModal";
 import { useArchiveViewer } from "../useArchiveViewer";
 import { saveBlobCrossPlatform } from "../../../utils/platformUtils";
@@ -28,6 +29,7 @@ import { isChunkOrDynamicImportError, recoverFromChunkOrCdnError } from "../../.
 import {
   resolveArchivePrintTabMeta,
   waitForPrintContainerReady,
+  type ArchivePrintConfig,
 } from "../archive/archivePrintUtils";
 import type { ArchivePrintLayoutProps } from "../archive/ArchivePrintLayout";
 import { showAlertModal } from "../../../stores/feedbackStore";
@@ -88,6 +90,13 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
     handleGenerateAI,
     handleSaveImportedAnalysisBatch,
     studentStatsMap,
+    isRecoveringQuestions,
+    isRecoveredUnsaved,
+    otherCloudArchives,
+    handleAutoRetryRecoverQuestions,
+    handleRecoverQuestionsFromFile,
+    handleRecoverQuestionsFromCloudArchive,
+    handleSaveRecoveredArchiveToCloud,
   } = useArchiveViewerLogic({ archiveViewer: archiveViewerInstance, teacherProfile });
   const {
     activeTab, setActiveTab, selectedSchool, setSelectedSchool, selectedClass,
@@ -127,6 +136,10 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
   const results = archiveData?.results || [];
 
   const [printPhase, setPrintPhase] = React.useState<"IDLE" | "PREPARING" | "PRINTING">("IDLE");
+  const [isPrintScopeModalOpen, setIsPrintScopeModalOpen] = React.useState(false);
+  const [activePrintConfig, setActivePrintConfig] = React.useState<
+    ArchivePrintConfig | undefined
+  >(undefined);
   const [printStatusMessage, setPrintStatusMessage] = React.useState(
     "Menyiapkan tampilan cetak...",
   );
@@ -172,6 +185,7 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
       }
     }
     setPrintPortalNode(null);
+    setActivePrintConfig(undefined);
     setPrintPhase("IDLE");
   }, []);
 
@@ -194,7 +208,7 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
     }
   }, []);
 
-  const handlePrintWithOnDemandLayout = React.useCallback(async () => {
+  const handlePrintWithOnDemandLayout = React.useCallback(async (config?: ArchivePrintConfig) => {
     if (!archiveData || printPhase !== "IDLE") return;
 
     printCancelledRef.current = false;
@@ -202,6 +216,7 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
       typeof document !== "undefined" &&
       document.documentElement.classList.contains("dark");
 
+    setActivePrintConfig(config);
     setPrintStatusMessage("Memuat modul tata letak cetak...");
     setPrintPhase("PREPARING");
 
@@ -290,6 +305,7 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
           document.documentElement.classList.remove("dark");
           document.documentElement.style.colorScheme = "light";
         }
+        setActivePrintConfig(undefined);
         setLoadedPrintLayout(() => cachedArchivePrintLayout);
         ensurePortalElement();
         document.body.classList.add("archive-printing-mode");
@@ -317,6 +333,36 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
   const activePrintTabMeta = useMemo(
     () => resolveArchivePrintTabMeta(activeTab),
     [activeTab],
+  );
+
+  const printLoadingTitle = useMemo(() => {
+    if (!activePrintConfig || activePrintConfig.contentMode === "ACTIVE_TAB") {
+      return activePrintTabMeta.title;
+    }
+    if (activePrintConfig.contentMode === "FULL_ARCHIVE") {
+      return "Laporan Arsip Lengkap (5 Bagian)";
+    }
+    return "Laporan Arsip Kustom";
+  }, [activePrintConfig, activePrintTabMeta.title]);
+
+  const aiReportCount = useMemo(() => {
+    if (archiveData?.ai_analyses) {
+      return Object.values(archiveData.ai_analyses).filter((v) => Boolean(v && v.trim())).length;
+    }
+    return aiAnalysisResult ? 1 : 0;
+  }, [archiveData, aiAnalysisResult]);
+
+  const handleOpenPrintScopeModal = React.useCallback(() => {
+    if (!archiveData || printPhase !== "IDLE") return;
+    setIsPrintScopeModalOpen(true);
+  }, [archiveData, printPhase]);
+
+  const handleConfirmPrintWithScope = React.useCallback(
+    (config: ArchivePrintConfig) => {
+      setIsPrintScopeModalOpen(false);
+      void handlePrintWithOnDemandLayout(config);
+    },
+    [handlePrintWithOnDemandLayout],
   );
 
   const handleDownloadJSON = React.useCallback(async () => {
@@ -444,12 +490,28 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
             `}</style>
 
       {fixMessage && (
-        <div className="no-print bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 p-4 rounded-xl flex items-center gap-3 animate-fade-in shadow-sm">
-          <ExclamationTriangleIcon className="w-6 h-6 shrink-0 text-amber-600 dark:text-amber-400" />
-          <div className="flex-1">
-            <p className="text-sm font-bold">Auto-Correction Active</p>
-            <p className="text-xs">{fixMessage}</p>
+        <div className="no-print bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fade-in">
+          <div className="flex items-start sm:items-center gap-3">
+            <ExclamationTriangleIcon className="w-6 h-6 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div className="flex-1">
+              <p className="text-sm font-bold">
+                {isRecoveredUnsaved
+                  ? "Pemulihan Soal Siap Disimpan"
+                  : "Pemulihan & Auto-Koreksi Arsip"}
+              </p>
+              <p className="text-xs mt-0.5">{fixMessage}</p>
+            </div>
           </div>
+          {isRecoveredUnsaved && sourceType === "CLOUD" && (
+            <button
+              type="button"
+              onClick={handleSaveRecoveredArchiveToCloud}
+              disabled={isLoadingCloud}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-60"
+            >
+              Simpan Perbaikan ke Cloud
+            </button>
+          )}
         </div>
       )}
 
@@ -475,7 +537,7 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
         isLoadingCloud={isLoadingCloud}
         onReset={resetView}
         onEditMetadata={() => setShowEditMetadata(true)}
-        onPrint={handlePrintWithOnDemandLayout}
+        onPrint={handleOpenPrintScopeModal}
         onDownloadPDF={handleDownloadQuestionsPDF}
         onDownloadExcel={handleDownloadExcel}
         onReuseExam={onReuseExam}
@@ -570,7 +632,17 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
             </div>
           )}
 
-        {activeTab === "DETAIL" && <ArchiveDetailUjianView exam={exam} />}
+        {activeTab === "DETAIL" && (
+          <ArchiveDetailUjianView
+            exam={exam}
+            participantCount={results.length}
+            isRecoveringQuestions={isRecoveringQuestions}
+            otherCloudArchives={otherCloudArchives}
+            onAutoRetryRecover={handleAutoRetryRecoverQuestions}
+            onRecoverFromFile={handleRecoverQuestionsFromFile}
+            onRecoverFromCloudArchive={handleRecoverQuestionsFromCloudArchive}
+          />
+        )}
 
         {activeTab === "STUDENTS" && (
           <ArchiveStudentsRecapView
@@ -600,6 +672,11 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
             questionTypeStats={questionTypeStats}
             questionStats={questionStats}
             onUpdateKey={handleUpdateKey}
+            isRecoveringQuestions={isRecoveringQuestions}
+            otherCloudArchives={otherCloudArchives}
+            onAutoRetryRecover={handleAutoRetryRecoverQuestions}
+            onRecoverFromFile={handleRecoverQuestionsFromFile}
+            onRecoverFromCloudArchive={handleRecoverQuestionsFromCloudArchive}
           />
         )}
 
@@ -652,7 +729,7 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
                 Menyiapkan Tampilan Cetak
               </h3>
               <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 mt-0.5">
-                {activePrintTabMeta.title}
+                {printLoadingTitle}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
                 {printStatusMessage}
@@ -667,6 +744,24 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Modal Pilih Cakupan Cetak Arsip */}
+      {isPrintScopeModalOpen && exam && (
+        <PrintArchiveScopeModal
+          key={`${exam.code}-${activeTab}-${selectedSchool}-${selectedClass}`}
+          isOpen={isPrintScopeModalOpen}
+          onClose={() => setIsPrintScopeModalOpen(false)}
+          onConfirmPrint={handleConfirmPrintWithScope}
+          exam={exam}
+          allResults={results}
+          filteredResults={filteredResults}
+          activeTab={activeTab}
+          selectedSchool={selectedSchool}
+          selectedClass={selectedClass}
+          hasAiAnalysis={aiReportCount > 0}
+          aiReportCount={aiReportCount}
+        />
       )}
 
       {/* Portal Cetak Terisolasi di document.body */}
@@ -696,6 +791,7 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
             aiAnalysisResult={aiAnalysisResult}
             activeAiSubTab={activeAiSubTab}
             studentStatsMap={studentStatsMap}
+            printConfig={activePrintConfig}
             onReady={handlePrintLayoutReady}
           />,
           printPortalNode,

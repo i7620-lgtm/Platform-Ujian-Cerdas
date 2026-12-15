@@ -21,6 +21,10 @@ import {
   analyzeExamSubmissionDrainState,
   type ExamSubmissionDrainState,
 } from "../../../../utils/syncQueueUtils";
+import {
+  hasScorableExamQuestions,
+  hasValidExamQuestions,
+} from "../../../../utils/questionValidation";
 
 interface UseFinishedExamModalProps {
   exam: Exam;
@@ -108,10 +112,15 @@ export const useFinishedExamModal = ({
     }
     try {
       const currentExamSnapshot = activeDisplayExamRef.current;
-      const examHydrationPromise =
-        currentExamSnapshot && currentExamSnapshot.code === targetCode && currentExamSnapshot.questionsDeferred
-          ? storageService.ensureExamQuestions(currentExamSnapshot)
-          : Promise.resolve(currentExamSnapshot);
+      const needsQuestionHydration = Boolean(
+        currentExamSnapshot &&
+        currentExamSnapshot.code === targetCode &&
+        (currentExamSnapshot.questionsDeferred ||
+          !hasValidExamQuestions(currentExamSnapshot.questions))
+      );
+      const examHydrationPromise = needsQuestionHydration && currentExamSnapshot
+        ? storageService.ensureExamQuestions(currentExamSnapshot)
+        : Promise.resolve(currentExamSnapshot);
 
       const [hydratedExam, data] = await Promise.all([
         examHydrationPromise,
@@ -308,6 +317,27 @@ export const useFinishedExamModal = ({
 
   const computeStudentStats = useCallback(
     (r: Result) => {
+      if (!hasScorableExamQuestions(activeDisplayExam?.questions)) {
+        const storedScore = Math.round(Number(r.score ?? 0)) || 0;
+        const storedCorrect = Math.round(Number(r.correctAnswers ?? 0)) || 0;
+        const storedTotal = Math.max(
+          storedCorrect,
+          Math.round(Number(r.totalQuestions ?? 0)) || 0,
+        );
+        return {
+          correct: storedCorrect,
+          wrong: Math.max(0, storedTotal - storedCorrect),
+          empty: 0,
+          score: storedScore,
+          duration: r.completionTime || 0,
+          olympiadTier: undefined,
+          maxScore: 100,
+          minScore: 0,
+          correctScore: 0,
+          wrongPenalty: 0,
+          emptyScore: 0,
+        };
+      }
       const grading = calculateExamScore(activeDisplayExam, r.answers || {});
       const duration = r.completionTime || 0;
       const correct = Math.round(Number(grading.correctAnswers ?? 0)) || 0;

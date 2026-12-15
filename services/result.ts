@@ -823,7 +823,8 @@ export class ResultService {
       let updatedExam: Exam | null = null;
       try {
           const localTeacherExams = await examService.getLocalTeacherExamsAsync();
-          const target = providedExam || localTeacherExams[cleanCode];
+          const localTarget = localTeacherExams[cleanCode];
+          const target = providedExam || localTarget;
           if (target) {
               resolvedTz = target.config?.timezone || resolvedTz;
               nowTime = formatTimeInIndonesianTimezone(now, resolvedTz);
@@ -833,8 +834,23 @@ export class ResultService {
                   endDate: nowIso,
                   endTime: nowTime,
               };
+              const targetHasValidQuestions =
+                  !target.questionsDeferred &&
+                  Array.isArray(target.questions) &&
+                  target.questions.some((q) => Boolean(q && (q.questionText?.trim() || (q.options && q.options.length > 0) || q.imageUrl || q.matchingPairs?.length || q.trueFalseRows?.length)));
+              const localHasValidQuestions =
+                  !localTarget?.questionsDeferred &&
+                  Array.isArray(localTarget?.questions) &&
+                  localTarget.questions.some((q) => Boolean(q && (q.questionText?.trim() || (q.options && q.options.length > 0) || q.imageUrl || q.matchingPairs?.length || q.trueFalseRows?.length)));
+              const resolvedQuestions = targetHasValidQuestions
+                  ? target.questions
+                  : localHasValidQuestions && localTarget
+                    ? localTarget.questions
+                    : [];
               updatedExam = {
                   ...target,
+                  questions: resolvedQuestions,
+                  questionsDeferred: resolvedQuestions.length === 0 ? true : false,
                   config: updatedConfig,
               };
               examService.saveLocalTeacherExam(updatedExam);
@@ -846,7 +862,13 @@ export class ResultService {
       // 3. Update exam config to isFinished: true and adjusted end date in Supabase DB
       let isRealtimeDisabled = Boolean(updatedExam?.config?.disableRealtime);
       try {
-          const selectCols = updatedExam
+          const hasHydratedQuestions = Boolean(
+              updatedExam &&
+              !updatedExam.questionsDeferred &&
+              Array.isArray(updatedExam.questions) &&
+              updatedExam.questions.length > 0
+          );
+          const selectCols = hasHydratedQuestions
               ? 'code, author_id, school, config, status'
               : 'code, author_id, school, config, questions, status';
           const { data } = await supabase.from('exams').select(selectCols).eq('code', cleanCode).maybeSingle();
@@ -873,21 +895,28 @@ export class ResultService {
                   .update({ config: newConfig })
                   .eq('code', cleanCode);
 
+              const dbQuestions = Array.isArray(rawExamData.questions) ? rawExamData.questions : [];
               if (!updatedExam) {
                   updatedExam = {
                       code: rawExamData.code,
                       authorId: rawExamData.author_id,
                       authorSchool: rawExamData.school,
                       config: newConfig,
-                      questions: rawExamData.questions || [],
+                      questions: dbQuestions,
+                      questionsDeferred: dbQuestions.length === 0,
                       status: rawExamData.status,
                       version: newVer
                   };
                   examService.saveLocalTeacherExam(updatedExam);
               } else {
+                  const finalQuestions = hasHydratedQuestions
+                      ? updatedExam.questions
+                      : dbQuestions;
                   updatedExam = {
                       ...updatedExam,
                       config: newConfig,
+                      questions: finalQuestions,
+                      questionsDeferred: finalQuestions.length === 0,
                       version: newVer
                   };
                   examService.saveLocalTeacherExam(updatedExam);

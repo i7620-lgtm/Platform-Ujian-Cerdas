@@ -9,6 +9,7 @@ import { getSafeImageUrl } from "../../../../utils/mediaWhitelist";
 interface PrintQuestionBankProps {
   exam: Exam;
   pageBreakBefore?: boolean;
+  showConfigSummary?: boolean;
 }
 
 const renderPrintHtml = (raw?: string): string =>
@@ -17,17 +18,69 @@ const renderPrintHtml = (raw?: string): string =>
 export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
   exam,
   pageBreakBefore = false,
+  showConfigSummary = false,
 }) => {
+  const questions = Array.isArray(exam?.questions) ? exam.questions : [];
+  const activeQuestionCount = questions.filter(
+    (q) => q.questionType !== "INFO" && (q as { type?: string }).type !== "INFO",
+  ).length;
+  const infoStimulusCount = questions.length - activeQuestionCount;
+  const targetClassesText =
+    Array.isArray(exam.config.targetClasses) && exam.config.targetClasses.length > 0
+      ? exam.config.targetClasses.join(", ")
+      : "Semua Kelas";
+
   return (
     <div className={`mb-4 ${pageBreakBefore ? "break-before-page pt-4" : ""}`}>
+      {showConfigSummary && (
+        <div className="mb-5 p-3.5 rounded-lg border border-slate-300 bg-slate-50/70 avoid-break-inside">
+          <h3 className="font-bold text-xs uppercase tracking-wider mb-2.5 text-slate-800 border-b border-slate-200 pb-1.5">
+            Detail Konfigurasi Ujian
+          </h3>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[8.5pt]">
+            <div>
+              <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">Mata Pelajaran</p>
+              <p className="font-bold text-slate-900">{exam.config.subject}</p>
+            </div>
+            <div>
+              <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">Jenjang / Jenis</p>
+              <p className="font-bold text-slate-900">
+                {exam.config.classLevel || "-"} • {exam.config.examType || "-"}
+              </p>
+            </div>
+            <div>
+              <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">KKM / Durasi</p>
+              <p className="font-bold text-slate-900">
+                KKM {exam.config.kkm ?? "-"} • {exam.config.timeLimit || "-"} Menit
+              </p>
+            </div>
+            <div>
+              <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">Komposisi Soal</p>
+              <p className="font-bold text-slate-900">
+                {activeQuestionCount} Butir Soal
+                {infoStimulusCount > 0 ? ` + ${infoStimulusCount} Stimulus` : ""}
+              </p>
+            </div>
+          </div>
+          <div className="mt-2 pt-2 border-t border-slate-200 text-[8pt] text-slate-700">
+            <span className="font-bold text-slate-800">Target Kelas:</span> {targetClassesText}
+          </div>
+        </div>
+      )}
+
       <h3 className="font-bold text-sm uppercase tracking-wider mb-3 border-l-4 border-slate-800 pl-2 break-after-avoid">
         Naskah Soal, Kunci Jawaban &amp; Pembahasan
       </h3>
-      <div className="space-y-4">
-        {exam.questions.map((q, rawIdx) => {
+      {questions.length === 0 ? (
+        <div className="p-4 border border-slate-300 rounded-lg bg-slate-50 text-xs text-slate-700">
+          Naskah soal tidak tersedia pada arsip ini. Gunakan fitur pemulihan soal pada Pratinjau Arsip sebelum mencetak bank soal.
+        </div>
+      ) : (
+        <div className="space-y-4">
+        {questions.map((q, rawIdx) => {
           const isInfo = q.questionType === "INFO" || (q as { type?: string }).type === "INFO";
           const questionNumber =
-            exam.questions
+            questions
               .slice(0, rawIdx)
               .filter(
                 (item) =>
@@ -214,7 +267,8 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
           </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </div>
   );
 };
