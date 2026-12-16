@@ -53,6 +53,7 @@ interface TeacherDashboardProps {
   teacherProfile: TeacherProfile;
   addExam: (newExam: Exam) => void;
   updateExam: (updatedExam: Exam) => void;
+  onLocalExamFinished?: (finishedExam: Exam) => void;
   deleteExam: (code: string) => Promise<void>;
   exams: Record<string, Exam>;
   results: Result[];
@@ -70,6 +71,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   teacherProfile,
   addExam,
   updateExam,
+  onLocalExamFinished,
   deleteExam,
   exams,
   results,
@@ -144,7 +146,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-900 transition-colors duration-300">
       {isLoadingArchive && (
-        <div className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center pointer-events-auto">
+        <div className="fixed inset-0 z-[100] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center pointer-events-auto print:hidden">
           <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl shadow-2xl flex flex-col items-center gap-4 animate-bounce">
             <div className="w-12 h-12 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
             <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
@@ -157,7 +159,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
         </div>
       )}
 
-      <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-100 dark:border-slate-800 sticky top-0 z-40 transition-colors duration-300">
+      <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-100 dark:border-slate-800 sticky top-0 z-40 transition-colors duration-300 print:hidden no-print">
         <div className="w-full max-w-full mx-auto px-4 md:px-6">
           <div className="py-3 md:py-5 flex justify-between items-center">
             <div className="min-w-0 flex-1 mr-4">
@@ -410,7 +412,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             onRefreshExams(false);
           }}
           onExamFinished={(finishedExam) => {
-            updateExam(finishedExam);
+            onLocalExamFinished?.(finishedExam);
             setSelectedOngoingExam(null);
             setView("FINISHED_EXAMS");
             onRefreshExams(true);

@@ -1,14 +1,29 @@
-import React, { useMemo } from "react";
-import type { Exam, Result } from "../../../types";
+import React, { useEffect, useMemo } from "react";
+import type { ArchiveTab, Exam, Result } from "../../../types";
 import { PrintGeneralReport } from "./print/PrintGeneralReport";
-import { PrintSchoolClassReport } from "./print/PrintSchoolClassReport";
 import { PrintItemDifficulty } from "./print/PrintItemDifficulty";
 import { PrintQuestionBank } from "./print/PrintQuestionBank";
 import { PrintAIAnalysis } from "./print/PrintAIAnalysis";
+import { PrintStudentsRecap } from "./print/PrintStudentsRecap";
+import {
+  PrintClassAnalysisTable,
+  type ClassAnalysisPrintItem,
+} from "./print/PrintClassAnalysisTable";
+import {
+  resolveArchivePrintBundles,
+  resolveArchivePrintTabMeta,
+  type ArchivePrintConfig,
+  type ArchiveStatsSnapshot,
+  type StudentStatsMap,
+} from "./archivePrintUtils";
 
-interface ArchivePrintLayoutProps {
+export interface ArchivePrintLayoutProps {
+  activeTab: ArchiveTab;
   exam: Exam;
-  results: Result[];
+  allResults: Result[];
+  filteredResults: Result[];
+  selectedSchool: string;
+  selectedClass: string;
   averageScore: number;
   highestScore: number;
   lowestScore: number;
@@ -18,19 +33,91 @@ interface ArchivePrintLayoutProps {
   levelStats: { name: string; percentage: number }[];
   questionTypeStats: { type: string; typeName: string; percentage: number }[];
   uniqueSchools: string[];
-  sortedResults: Result[];
   questionAnalysisData: {
     id: string;
     correctRate: number;
     options?: string[];
     distribution: Record<string, number>;
   }[];
+  classAnalysisData: ClassAnalysisPrintItem[];
   ai_analyses?: Record<string, string>;
+  aiAnalysisResult?: string | null;
+  activeAiSubTab?: string;
+  studentStatsMap?: StudentStatsMap;
+  printConfig?: ArchivePrintConfig;
+  onReady?: () => void;
 }
 
+const FormalArchiveHeader: React.FC<{
+  kickerTitle: string;
+  subject: string;
+  subtitle: string;
+  filterLabel: string;
+  examCode: string;
+  examDate?: string | number;
+  schoolLabel?: string;
+  scopeTag?: string;
+}> = ({
+  kickerTitle,
+  subject,
+  subtitle,
+  filterLabel,
+  examCode,
+  examDate,
+  schoolLabel,
+  scopeTag,
+}) => (
+  <div className="border-b-2 border-slate-900 pb-3 mb-5">
+    <div className="flex flex-wrap justify-between items-start gap-3">
+      <div>
+        <p className="text-[9pt] font-bold uppercase tracking-widest text-indigo-700 mb-0.5">
+          {kickerTitle}
+        </p>
+        <h1 className="text-xl font-black uppercase tracking-tight text-slate-900 m-0">
+          {subject}
+        </h1>
+        <p className="text-[8.5pt] text-slate-600 mt-0.5">{subtitle}</p>
+      </div>
+      <div className="text-right text-[8.5pt] text-slate-600 space-y-0.5">
+        <p className="font-bold text-slate-800 uppercase">
+          {scopeTag || "Arsip Ujian"}
+        </p>
+        <p>
+          Filter: <span className="font-semibold text-slate-800">{filterLabel}</span>
+        </p>
+      </div>
+    </div>
+
+    <div className="flex flex-wrap gap-x-5 gap-y-1 mt-3 pt-2 border-t border-slate-200 text-[8.5pt] font-semibold text-slate-700">
+      <span>
+        KODE UJIAN:{" "}
+        <span className="font-code slashed-zero text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+          {examCode}
+        </span>
+      </span>
+      <span>
+        TANGGAL:{" "}
+        {examDate
+          ? new Date(examDate).toLocaleDateString("id-ID", {
+              weekday: "long",
+              year: "numeric",
+              month: "long",
+              day: "numeric",
+            })
+          : "-"}
+      </span>
+      <span>SEKOLAH: {schoolLabel || "-"}</span>
+    </div>
+  </div>
+);
+
 export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
+  activeTab,
   exam,
-  results,
+  allResults,
+  filteredResults,
+  selectedSchool,
+  selectedClass,
   averageScore,
   highestScore,
   lowestScore,
@@ -40,102 +127,295 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
   levelStats,
   questionTypeStats,
   uniqueSchools,
-  sortedResults,
   questionAnalysisData,
+  classAnalysisData,
   ai_analyses,
+  aiAnalysisResult,
+  activeAiSubTab,
+  studentStatsMap,
+  printConfig,
+  onReady,
 }) => {
-  return (
-    <div className="hidden print:block text-slate-900 bg-white">
-      {/* Global Header */}
-      <div className="border-b-2 border-slate-900 pb-2 mb-6">
-        <h1 className="text-2xl font-black uppercase tracking-tight">
-          {exam.config.subject}
-        </h1>
-        <div className="flex justify-between items-end mt-2">
-          <div className="text-xs font-bold text-slate-600">
-            <p>
-              KODE UJIAN:{" "}
-              <span className="font-code slashed-zero text-slate-900 text-sm bg-slate-100 px-1">
-                {exam.code}
-              </span>
-            </p>
-            <p>
-              TANGGAL:{" "}
-              {exam.config.date
-                ? new Date(exam.config.date).toLocaleDateString("id-ID", {
-                    weekday: "long",
-                    year: "numeric",
-                    month: "long",
-                    day: "numeric",
-                  })
-                : "-"}
-            </p>
-            <p>SEKOLAH: {exam.authorSchool || "-"}</p>
-          </div>
-          <div className="text-right">
-            <p className="text-xs font-bold text-slate-500 uppercase">
-              Arsip Lengkap Ujian
-            </p>
-          </div>
-        </div>
+  const currentSnapshot = useMemo<ArchiveStatsSnapshot>(() => {
+    const presentSchools = new Set(
+      filteredResults.map((r) => r.student.schoolName || "Tanpa Sekolah"),
+    );
+    const orderedSchools = uniqueSchools.filter((s) => presentSchools.has(s));
+    presentSchools.forEach((s) => {
+      if (!orderedSchools.includes(s)) orderedSchools.push(s);
+    });
+
+    return {
+      averageScore,
+      highestScore,
+      lowestScore,
+      totalStudents,
+      averageCompletionTime,
+      categoryStats,
+      levelStats,
+      questionTypeStats,
+      uniqueSchools: orderedSchools,
+      questionAnalysisData,
+      classAnalysisData,
+    };
+  }, [
+    filteredResults,
+    uniqueSchools,
+    averageScore,
+    highestScore,
+    lowestScore,
+    totalStudents,
+    averageCompletionTime,
+    categoryStats,
+    levelStats,
+    questionTypeStats,
+    questionAnalysisData,
+    classAnalysisData,
+  ]);
+
+  const plan = useMemo(
+    () =>
+      resolveArchivePrintBundles({
+        exam,
+        allResults,
+        filteredResults,
+        selectedSchool,
+        selectedClass,
+        uniqueSchools,
+        activeTab,
+        activeAiSubTab,
+        aiAnalyses: ai_analyses,
+        aiAnalysisResult,
+        studentStatsMap,
+        config: printConfig,
+        currentSnapshot,
+      }),
+    [
+      exam,
+      allResults,
+      filteredResults,
+      selectedSchool,
+      selectedClass,
+      uniqueSchools,
+      activeTab,
+      activeAiSubTab,
+      ai_analyses,
+      aiAnalysisResult,
+      studentStatsMap,
+      printConfig,
+      currentSnapshot,
+    ],
+  );
+
+  const bundleSignature = plan.bundles.map((b) => b.key).join("|");
+
+  useEffect(() => {
+    onReady?.();
+  }, [
+    onReady,
+    activeTab,
+    selectedSchool,
+    selectedClass,
+    activeAiSubTab,
+    bundleSignature,
+    plan.activeSectionCount,
+  ]);
+
+  const detailMeta = resolveArchivePrintTabMeta("DETAIL");
+
+  const showSectionBanner = plan.activeSectionCount > 1;
+  const { effectiveSections } = plan;
+
+  const sectionOrder = useMemo(() => {
+    let seq = 0;
+    return {
+      analysis: effectiveSections.analysis ? ++seq : 0,
+      classAnalysis: effectiveSections.classAnalysis ? ++seq : 0,
+      aiAnalysis: effectiveSections.aiAnalysis ? ++seq : 0,
+      students: effectiveSections.students ? ++seq : 0,
+    };
+  }, [effectiveSections]);
+
+  // Kasus khusus: hanya mencetak Detail Ujian & Bank Soal saja
+  if (plan.isDetailOnly) {
+    const firstBundle = plan.bundles[0];
+    return (
+      <div className="text-slate-900 bg-white font-sans p-2 sm:p-4">
+        <FormalArchiveHeader
+          kickerTitle={detailMeta.title}
+          subject={exam.config.subject}
+          subtitle={detailMeta.subtitle}
+          filterLabel={firstBundle?.filterLabel || "Naskah Ujian"}
+          examCode={exam.code}
+          examDate={exam.config.date}
+          schoolLabel={exam.authorSchool || "-"}
+        />
+        <PrintQuestionBank exam={exam} showConfigSummary={true} />
       </div>
+    );
+  }
 
-      <PrintGeneralReport
-        averageScore={averageScore}
-        highestScore={highestScore}
-        lowestScore={lowestScore}
-        totalStudents={totalStudents}
-        averageCompletionTime={averageCompletionTime}
-        categoryStats={categoryStats}
-        levelStats={levelStats}
-        questionTypeStats={questionTypeStats}
-        uniqueSchools={uniqueSchools}
-        results={results}
-        exam={exam}
-      />
+  const renderSectionBanner = (seqNo: number, label: string, filterLabel: string) =>
+    showSectionBanner ? (
+      <div className="mb-3 pb-1 border-b border-slate-300 flex items-center justify-between break-after-avoid">
+        <span className="text-[8.5pt] font-black uppercase tracking-wider text-indigo-700">
+          Bagian {seqNo} · {label}
+        </span>
+        <span className="text-[8pt] text-slate-500">{filterLabel}</span>
+      </div>
+    ) : null;
 
-      <PrintSchoolClassReport uniqueSchools={uniqueSchools} results={results} sortedResults={sortedResults} exam={exam} />
-
-      <PrintItemDifficulty
-        exam={exam}
-        results={results}
-        questionAnalysisData={questionAnalysisData}
-      />
-
-      <PrintQuestionBank exam={exam} />
-
-      {ai_analyses && Object.keys(ai_analyses).length > 0 && (
-        <div className="page-break mt-10 border-t-2 border-slate-900 pt-6">
-          <h2 className="text-xl font-black uppercase tracking-tight mb-4">
-            ✨ Laporan Analisis Lanjutan AI
-          </h2>
-                    {Object.entries(ai_analyses).map(([key, content]) => {
-            let title = "Analisis Keseluruhan";
-            let filteredResults = results;
-            if (key !== "OVERALL") {
-              const match = key.match(/school_(.*)_class_(.*)/);
-              if (match) {
-                title = `Analisis Kelas: ${match[2]} (${match[1]})`;
-                filteredResults = results.filter(
-                  (r) =>
-                    (r.student.schoolName || exam.authorSchool || "Unknown School") === match[1] &&
-                    r.student.class === match[2]
-                );
-              } else {
-                title = `Analisis: ${key}`;
+  return (
+    <div className="text-slate-900 bg-white font-sans p-2 sm:p-4">
+      {plan.bundles.map((bundle, bundleIndex) => (
+          <div
+            key={bundle.key}
+            className={bundleIndex > 0 ? "break-before-page pt-2" : ""}
+          >
+            <FormalArchiveHeader
+              kickerTitle={bundle.title}
+              subject={exam.config.subject}
+              subtitle={bundle.subtitle}
+              filterLabel={bundle.filterLabel}
+              examCode={exam.code}
+              examDate={exam.config.date}
+              schoolLabel={bundle.schoolBannerName || exam.authorSchool || "-"}
+              scopeTag={
+                plan.isMultiBundle
+                  ? `Paket ${bundleIndex + 1} / ${plan.bundles.length}`
+                  : "Arsip Ujian"
               }
-            }
-            return (
-              <PrintAIAnalysis
-                key={key}
-                title={title}
-                content={content}
-                results={filteredResults}
-                exam={exam}
-              />
-            );
-          })}
-        </div>
+            />
+
+            <div className="space-y-8">
+              {/* 1. Ringkasan Statistik & Analisis Soal */}
+              {effectiveSections.analysis && (
+                <section data-print-section="analysis">
+                  {renderSectionBanner(
+                    sectionOrder.analysis,
+                    "Analisis Soal & Statistik Ujian",
+                    bundle.filterLabel,
+                  )}
+                  <div className="space-y-6">
+                    <PrintGeneralReport
+                      averageScore={bundle.stats.averageScore}
+                      highestScore={bundle.stats.highestScore}
+                      lowestScore={bundle.stats.lowestScore}
+                      totalStudents={bundle.stats.totalStudents}
+                      averageCompletionTime={bundle.stats.averageCompletionTime}
+                      categoryStats={bundle.stats.categoryStats}
+                      levelStats={bundle.stats.levelStats}
+                      questionTypeStats={bundle.stats.questionTypeStats}
+                      uniqueSchools={bundle.stats.uniqueSchools}
+                      results={bundle.results}
+                      exam={exam}
+                    />
+                    <PrintItemDifficulty
+                      exam={exam}
+                      results={bundle.results}
+                      questionAnalysisData={bundle.stats.questionAnalysisData}
+                    />
+                  </div>
+                </section>
+              )}
+
+              {/* 2. Analisis Perbandingan Kelas */}
+              {effectiveSections.classAnalysis && (
+                <section data-print-section="classAnalysis">
+                  {renderSectionBanner(
+                    sectionOrder.classAnalysis,
+                    "Analisis Perbandingan Kelas",
+                    bundle.filterLabel,
+                  )}
+                  <PrintClassAnalysisTable
+                    exam={exam}
+                    classAnalysisData={bundle.stats.classAnalysisData}
+                    selectedSchool={bundle.selectedSchoolFilter}
+                  />
+                </section>
+              )}
+
+              {/* 3. Analisis Lanjutan AI */}
+              {effectiveSections.aiAnalysis && (
+                <section data-print-section="aiAnalysis">
+                  {renderSectionBanner(
+                    sectionOrder.aiAnalysis,
+                    "Analisis Lanjutan AI",
+                    bundle.filterLabel,
+                  )}
+                  {bundle.aiReports.length > 0 ? (
+                    <div className="space-y-6">
+                      {bundle.aiReports.map((aiItem, aiIdx) => (
+                        <div
+                          key={aiItem.subTabKey}
+                          className={aiIdx > 0 ? "break-before-page pt-2" : ""}
+                        >
+                          <PrintAIAnalysis
+                            title={aiItem.title}
+                            badge={aiItem.badge}
+                            isOverall={aiItem.isOverall}
+                            content={aiItem.content}
+                            results={aiItem.scopedResults}
+                            exam={exam}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="p-5 border border-slate-300 rounded-lg text-center text-xs text-slate-500">
+                      Belum ada laporan Analisis AI yang tersimpan untuk cakupan{" "}
+                      <span className="font-semibold text-slate-700">
+                        {bundle.filterLabel}
+                      </span>
+                      .
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* 4. Rekap Nilai & Hasil Siswa */}
+              {effectiveSections.students && (
+                <section
+                  data-print-section="students"
+                  className={showSectionBanner ? "break-before-page pt-2" : ""}
+                >
+                  {renderSectionBanner(
+                    sectionOrder.students,
+                    "Rekap Nilai & Hasil Siswa",
+                    bundle.filterLabel,
+                  )}
+                  <PrintStudentsRecap
+                    exam={exam}
+                    results={bundle.results}
+                    uniqueSchools={
+                      bundle.stats.uniqueSchools.length > 0
+                        ? bundle.stats.uniqueSchools
+                        : uniqueSchools
+                    }
+                    selectedSchool={bundle.selectedSchoolFilter}
+                    studentStatsMap={studentStatsMap}
+                  />
+                </section>
+              )}
+            </div>
+          </div>
+      ))}
+
+      {/* 5. Lampiran Detail Ujian & Bank Soal (dicetak sekali di bagian akhir saat mode multi-bagian) */}
+      {plan.includeDetailAppendix && (
+        <section data-print-section="detail" className="break-before-page pt-2">
+          <FormalArchiveHeader
+            kickerTitle={`Lampiran · ${detailMeta.title}`}
+            subject={exam.config.subject}
+            subtitle={detailMeta.subtitle}
+            filterLabel="Berlaku untuk Seluruh Peserta Ujian"
+            examCode={exam.code}
+            examDate={exam.config.date}
+            schoolLabel={exam.authorSchool || "-"}
+            scopeTag="Lampiran Ujian"
+          />
+          <PrintQuestionBank exam={exam} showConfigSummary={true} />
+        </section>
       )}
     </div>
   );

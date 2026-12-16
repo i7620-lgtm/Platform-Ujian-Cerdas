@@ -24,6 +24,7 @@ import {
 } from "../../../../utils/studentIdentity";
 import { analyzeExamSubmissionDrainState } from "../../../../utils/syncQueueUtils";
 import { formatTimeInIndonesianTimezone } from "../../../../utils/timezoneUtils";
+import { hasValidExamQuestions } from "../../../../utils/questionValidation";
 
 interface UseOngoingExamModalProps {
   exam: Exam | null;
@@ -92,6 +93,7 @@ export const useOngoingExamModal = ({
   const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [isKisiKisiModalOpen, setIsKisiKisiModalOpen] = useState(false);
+  const [kisiKisiQuestions, setKisiKisiQuestions] = useState<Exam["questions"]>([]);
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
     message: string;
@@ -152,6 +154,7 @@ export const useOngoingExamModal = ({
     setLoadError(null);
     setFallbackRegisteredStudents([]);
     setBroadcastCounts({});
+    setKisiKisiQuestions([]);
     hasCompletedInitialLoadRef.current = false;
 
     if (!exam?.code) {
@@ -162,7 +165,7 @@ export const useOngoingExamModal = ({
     }
 
     setIsInitialLoading(true);
-    if (!exam.questionsDeferred) {
+    if (!exam.questionsDeferred && hasValidExamQuestions(exam.questions)) {
       hydratedCodeRef.current = exam.code;
     } else if (hydratedCodeRef.current !== exam.code) {
       hydratedCodeRef.current = null;
@@ -214,7 +217,34 @@ export const useOngoingExamModal = ({
   useEffect(() => {
     if (!displayExam?.code) return;
     if (!isPrintModalOpen && !isKisiKisiModalOpen) return;
-    if (!displayExam.questionsDeferred || hydratedCodeRef.current === displayExam.code) {
+
+    const needsFullQuestions =
+      Boolean(displayExam.questionsDeferred) ||
+      !hasValidExamQuestions(displayExam.questions);
+
+    if (!needsFullQuestions) {
+      return;
+    }
+
+    if (hydratedCodeRef.current === displayExam.code) {
+      if (isKisiKisiModalOpen && kisiKisiQuestions.length === 0) {
+        let cancelled = false;
+        storageService
+          .getExamKisiKisi(
+            displayExam.code,
+            displayExam.status === "DRAFT",
+            displayExam,
+          )
+          .then((kisiItems) => {
+            if (!cancelled && kisiItems.length > 0) {
+              setKisiKisiQuestions(kisiItems);
+            }
+          })
+          .catch(() => {});
+        return () => {
+          cancelled = true;
+        };
+      }
       return;
     }
 
@@ -224,7 +254,7 @@ export const useOngoingExamModal = ({
       .ensureExamQuestions(displayExam)
       .then(async (hydrated) => {
         if (cancelled) return;
-        if (Array.isArray(hydrated.questions) && hydrated.questions.length > 0) {
+        if (hasValidExamQuestions(hydrated.questions)) {
           setDisplayExam((prev) =>
             prev && prev.code === hydrated.code
               ? { ...hydrated, config: prev.config || hydrated.config }
@@ -239,11 +269,7 @@ export const useOngoingExamModal = ({
             hydrated,
           );
           if (!cancelled && kisiItems.length > 0) {
-            setDisplayExam((prev) =>
-              prev && prev.code === hydrated.code
-                ? { ...prev, questions: kisiItems }
-                : prev,
-            );
+            setKisiKisiQuestions(kisiItems);
           }
         }
       })
@@ -257,11 +283,7 @@ export const useOngoingExamModal = ({
               displayExam,
             );
             if (!cancelled && kisiItems.length > 0) {
-              setDisplayExam((prev) =>
-                prev && prev.code === displayExam.code
-                  ? { ...prev, questions: kisiItems }
-                  : prev,
-              );
+              setKisiKisiQuestions(kisiItems);
               return;
             }
           } catch {
@@ -274,7 +296,7 @@ export const useOngoingExamModal = ({
     return () => {
       cancelled = true;
     };
-  }, [displayExam, isPrintModalOpen, isKisiKisiModalOpen]);
+  }, [displayExam, isPrintModalOpen, isKisiKisiModalOpen, kisiKisiQuestions.length]);
 
   const fetchLatest = useCallback(
     async (silent = false) => {
@@ -1206,8 +1228,11 @@ export const useOngoingExamModal = ({
           displayExam.config?.timezone || "WIB",
         );
 
+        const hasValidCurrentQuestions = hasValidExamQuestions(displayExam.questions);
         const finishedExam: Exam = {
           ...displayExam,
+          questions: hasValidCurrentQuestions ? displayExam.questions : [],
+          questionsDeferred: !hasValidCurrentQuestions,
           config: {
             ...displayExam.config,
             isFinished: true,
@@ -1229,8 +1254,12 @@ export const useOngoingExamModal = ({
         setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
 
         // 3. Stop exam overall in backend & local cache
+        let resolvedFinishedExam: Exam = finishedExam;
         try {
-          await storageService.stopExamOverall(displayExam.code, finishedExam);
+          const stopped = await storageService.stopExamOverall(displayExam.code, finishedExam);
+          if (stopped) {
+            resolvedFinishedExam = stopped;
+          }
         } catch (e) {
           console.error("Non-fatal storage error stopping exam:", e);
         } finally {
@@ -1239,7 +1268,7 @@ export const useOngoingExamModal = ({
 
         // 4. Notify parent dashboard to update state, close modal, and switch to Selesai tab immediately
         if (onExamFinished) {
-          onExamFinished(finishedExam);
+          onExamFinished(resolvedFinishedExam);
         } else {
           onClose();
         }
@@ -1429,6 +1458,7 @@ export const useOngoingExamModal = ({
     setIsPrintModalOpen,
     isKisiKisiModalOpen,
     setIsKisiKisiModalOpen,
+    kisiKisiQuestions,
     confirmDialog,
     setConfirmDialog,
     alertDialog,

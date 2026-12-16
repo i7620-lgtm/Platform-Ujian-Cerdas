@@ -8,8 +8,11 @@ import {
   ClockIcon,
   ListBulletIcon,
   TableCellsIcon,
+  ExclamationTriangleIcon,
+  ArrowPathIcon,
 } from "../../../Icons";
 import { QuestionAnalysisItem, StatWidget } from "../../DashboardViews";
+import { hasScorableExamQuestions } from "../../../../utils/questionValidation";
 
 interface FinishedAnalysisTabProps {
   displayExam: Exam;
@@ -37,6 +40,8 @@ interface FinishedAnalysisTabProps {
     maxPossibleScore: number;
     minPossibleScore: number;
   } | null;
+  onRetryLoadQuestions?: () => void;
+  isRefreshingQuestions?: boolean;
 }
 
 export const FinishedAnalysisTab: React.FC<FinishedAnalysisTabProps> = ({
@@ -54,8 +59,14 @@ export const FinishedAnalysisTab: React.FC<FinishedAnalysisTabProps> = ({
   questionStats,
   handleUpdateKey,
   olympiadMedalDistribution,
+  onRetryLoadQuestions,
+  isRefreshingQuestions,
 }) => {
   const isOlympiad = !!displayExam.config?.isOlympiadMode;
+  const scorableQuestions = (displayExam.questions || []).filter(
+    (q) => q.questionType !== "INFO",
+  );
+  const hasScorable = hasScorableExamQuestions(displayExam.questions);
 
   return (
     <div className="space-y-8 font-sans">
@@ -345,9 +356,8 @@ export const FinishedAnalysisTab: React.FC<FinishedAnalysisTabProps> = ({
           Analisis Butir Soal
         </h3>
         <div className="grid grid-cols-1 gap-4">
-          {displayExam.questions
-            .filter((q) => q.questionType !== "INFO")
-            .map((q, idx) => {
+          {hasScorable && scorableQuestions.length > 0 ? (
+            scorableQuestions.map((q, idx) => {
               const stats = questionStats.find((s) => s.id === q.id) || {
                 correctRate: 0,
               };
@@ -361,7 +371,35 @@ export const FinishedAnalysisTab: React.FC<FinishedAnalysisTabProps> = ({
                   onUpdateKey={handleUpdateKey}
                 />
               );
-            })}
+            })
+          ) : (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 shrink-0">
+                  <ExclamationTriangleIcon className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Data Butir Soal Belum Termuat
+                  </h4>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Daftar butir soal tidak ditemukan pada memori ujian ini sehingga rincian per soal belum dapat ditampilkan. Nilai peserta tetap terjaga.
+                  </p>
+                </div>
+              </div>
+              {onRetryLoadQuestions && (
+                <button
+                  type="button"
+                  onClick={onRetryLoadQuestions}
+                  disabled={isRefreshingQuestions}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  <ArrowPathIcon className={`w-4 h-4 ${isRefreshingQuestions ? "animate-spin" : ""}`} />
+                  <span>{isRefreshingQuestions ? "Memuat..." : "Muat Ulang Soal"}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

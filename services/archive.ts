@@ -4,6 +4,7 @@ import { examService } from './exam';
 import { resultService } from './result';
 import type { Exam, Result, Question, ExamSummary, TeacherProfile, AccountType, ExamConfig } from '../types';
 import { evaluateQuestionAnswerStatus, formatStudentAnswerSummary } from '../components/teacher/examUtils';
+import { hasValidExamQuestions } from '../utils/questionValidation';
 
 export function extractExamCodeFromArchiveFilename(fileName: string): string {
   const safeName = typeof fileName === 'string' ? fileName.trim() : '';
@@ -21,7 +22,19 @@ export class ArchiveService {
   async performFullArchive(exam: Exam): Promise<{ backupUrl?: string; sqlDeleted: boolean }> {
       // 1. Get Fat Exam Object (Base64 Images)
       const fatExam = await examService.getExamForArchive(exam.code);
-      if (!fatExam) throw new Error("Gagal mengambil data ujian.");
+      if (!fatExam) {
+          throw new Error("Gagal mengambil data ujian. Arsip dibatalkan dan data asli dipertahankan.");
+      }
+
+      if (!hasValidExamQuestions(fatExam.questions)) {
+          if (hasValidExamQuestions(exam.questions)) {
+              fatExam.questions = exam.questions;
+          } else {
+              throw new Error(
+                  "Data butir soal kosong atau gagal dimuat. Proses arsip dibatalkan dan data asli di database SQL tetap dipertahankan."
+              );
+          }
+      }
 
       // 2. Get All Results for this exam
       const examResults = await resultService.getResults(exam.code, undefined);

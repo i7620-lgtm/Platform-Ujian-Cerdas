@@ -2,6 +2,7 @@ import type { Exam, Result, Question } from "../../../types";
 import { compressImage, calculateExamScore, evaluateQuestionAnswerStatus } from "../examUtils";
 import { storageService } from "../../../services/storage";
 import { getSafeAudioUrl, getSafeImageUrl, getSafeVideoUrl } from "../../../utils/mediaWhitelist";
+import { hasScorableExamQuestions } from "../../../utils/questionValidation";
 
 export type ArchiveData = {
   exam: Exam;
@@ -26,8 +27,45 @@ export const checkAnswerStatus = (
 ): string => evaluateQuestionAnswerStatus(q, studentAnswers);
 
 export const getCalculatedStats = (r: Result, exam: Exam) => {
-  const grading = calculateExamScore(exam, r.answers || {});
   const duration = r.completionTime || 0;
+  const answers = r.answers || {};
+  const questions = Array.isArray(exam?.questions) ? exam.questions : [];
+
+  const preserveStoredStats = () => {
+    const storedCorrect = Math.max(0, Math.round(Number(r.correctAnswers ?? 0)) || 0);
+    const storedTotal = Math.max(
+      storedCorrect,
+      Math.round(
+        Number(
+          r.totalQuestions ??
+            exam?.config?.scorableQuestionCount ??
+            exam?.config?.totalQuestionCount ??
+            0,
+        ),
+      ) || 0,
+    );
+    return {
+      correct: storedCorrect,
+      wrong: Math.max(0, storedTotal - storedCorrect),
+      empty: 0,
+      score: Math.round(Number(r.score ?? 0)) || 0,
+      duration,
+    };
+  };
+
+  if (!hasScorableExamQuestions(questions)) {
+    return preserveStoredStats();
+  }
+
+  const answerKeys = Object.keys(answers).filter((k) => k && !k.startsWith("_"));
+  if (answerKeys.length > 0 && Number(r.score ?? 0) > 0) {
+    const hasIdOverlap = questions.some((q) => answerKeys.includes(q.id));
+    if (!hasIdOverlap) {
+      return preserveStoredStats();
+    }
+  }
+
+  const grading = calculateExamScore({ ...exam, questions }, answers);
   const correct = Math.round(Number(grading.correctAnswers ?? 0)) || 0;
   const empty = Math.round(Number(grading.unansweredQuestions ?? 0)) || 0;
   const wrong = Math.max(
@@ -273,16 +311,22 @@ export const fixArchiveDataSorting = (
   rawExam.authorSchool = normalizedAuthorSchool;
 
   // Standardize list of questions in the exam to standard casing and structures
-  if (rawExam && Array.isArray(rawExam.questions)) {
-    rawExam.questions = rawExam.questions.map((q: any) => normalizeQuestion(q));
+  if (rawExam) {
+    rawExam.questions = Array.isArray(rawExam.questions)
+      ? rawExam.questions.map((q: any) => normalizeQuestion(q))
+      : [];
   }
 
-  const fixedResults = data.results.map((r) => {
-    const newAnswers = { ...r.answers };
+  const normalizedQuestions: Question[] = Array.isArray(rawExam?.questions)
+    ? rawExam.questions
+    : [];
+
+  const fixedResults = (Array.isArray(data.results) ? data.results : []).map((r) => {
+    const newAnswers = { ...(r.answers || {}) };
     let changed = false;
 
     Object.keys(newAnswers).forEach((qId) => {
-      const q = data.exam.questions.find((item) => item.id === qId);
+      const q = normalizedQuestions.find((item) => item.id === qId);
       if (q) {
         if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
           try {

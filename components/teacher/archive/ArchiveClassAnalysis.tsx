@@ -1,18 +1,11 @@
-import React, { useState, useMemo, useEffect } from "react";
-import { createPortal } from "react-dom";
-import type { Exam, Result, TeacherProfile, ExamSummary } from "../../../types";
-import {
-  ChartBarIcon,
-  SparklesIcon,
-  PrinterIcon,
-  DocumentDuplicateIcon,
-  CheckCircleIcon,
-} from "../../Icons";
+import React, { useMemo, useEffect } from "react";
+import type { Exam, Result } from "../../../types";
+import { ChartBarIcon, SparklesIcon } from "../../Icons";
 import { formatDuration, filterEvaluationSection } from "./archiveUtils";
-import { archiveService } from "../../../services/archive";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ClassPerformanceDistribution } from "./ClassPerformanceDistribution";
+import { hydrateMathInContainer } from "../../../utils/mathRenderer";
 
 interface QuestionTypeStat {
   type: string;
@@ -40,12 +33,10 @@ interface ArchiveClassAnalysisProps {
   selectedClass?: string;
   exam: Exam;
   results?: Result[];
-  teacherProfile?: TeacherProfile | null;
   ai_analyses?: Record<string, string>;
   aiAnalysisResult?: string | null;
   activeAiSubTab?: string;
   onSelectAiSubTab?: (key: string) => void;
-  onDeleteAIAnalysis?: (key?: string) => void;
   onOpenTargetModal?: () => void;
   viewMode?: "CLASS_ONLY" | "AI_ONLY" | "BOTH";
   isGeneratingAI?: boolean;
@@ -59,19 +50,16 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
   selectedClass = "ALL",
   exam,
   results = [],
-  teacherProfile,
   ai_analyses,
   aiAnalysisResult,
   activeAiSubTab,
   onSelectAiSubTab,
-  onDeleteAIAnalysis,
   onOpenTargetModal,
   viewMode = "BOTH",
   isGeneratingAI,
   aiProgressStatus,
 }) => {
-  const [copied, setCopied] = useState(false);
-  const [isPrintingAI, setIsPrintingAI] = useState(false);
+  const aiScreenContentRef = React.useRef<HTMLDivElement>(null);
 
   const filteredResults = useMemo(() => {
     if (!results) return [];
@@ -194,39 +182,14 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
   }, [currentSubTabKey, filteredResults.length, currentSubTabResults.length, uniqueSchools.length, analysisSchools.length]);
 
   useEffect(() => {
-    if (!isPrintingAI) return;
-    document.body.classList.add("ai-printing-mode");
-    const cleanup = () => {
-      document.body.classList.remove("ai-printing-mode");
-      setIsPrintingAI(false);
-    };
-    window.addEventListener("afterprint", cleanup, { once: true });
-    const timer = window.setTimeout(() => {
-      window.print();
-      window.addEventListener("focus", cleanup, { once: true });
-    }, 150);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("afterprint", cleanup);
-      window.removeEventListener("focus", cleanup);
-      document.body.classList.remove("ai-printing-mode");
-    };
-  }, [isPrintingAI]);
-
-  const handlePrintAI = () => {
-    setIsPrintingAI(true);
-  };
-
-  const handleCopyText = async () => {
-    if (!currentRawAnalysis) return;
-    try {
-      await navigator.clipboard.writeText(currentRawAnalysis);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch (e) {
-      console.error("Gagal menyalin analisis:", e);
+    if (aiScreenContentRef.current) {
+      try {
+        hydrateMathInContainer(aiScreenContentRef.current);
+      } catch {
+        // Abaikan error non-kritis KaTeX
+      }
     }
-  };
+  }, [currentSubTabKey, currentRawAnalysis, viewMode]);
 
   const sanitizedAnalysis = useMemo(() => {
     if (!currentRawAnalysis) return "";
@@ -282,17 +245,6 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
       <blockquote className="border-l-4 border-amber-500 bg-amber-50/70 dark:bg-amber-950/20 text-slate-700 dark:text-slate-300 p-4 rounded-r-xl my-4 text-sm" {...props} />
     ),
   }), []);
-
-  const renderClassPerformanceChart = () => {
-    if (filteredResults.length === 0) return null;
-    return (
-      <ClassPerformanceDistribution
-        results={filteredResults}
-        kkm={exam.config.kkm}
-        subject={exam.config.subject}
-      />
-    );
-  };
 
   return (
     <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 shadow-sm overflow-hidden">
@@ -442,8 +394,8 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
       {(viewMode === "BOTH" || viewMode === "AI_ONLY") && hasAnalyses && (
         <div className="bg-slate-50 dark:bg-slate-800/50 border-t border-slate-100 dark:border-slate-700">
           {/* Sub-tabs header */}
-          <div className="bg-slate-100/70 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-700 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 py-1 flex-1">
+          <div className="bg-slate-100/70 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-700 px-6 py-3">
+            <div className="flex flex-wrap items-center gap-2 py-1">
               {displayedKeys.map((key) => {
                 let label = "Analisis Umum";
                 let icon = "🌐";
@@ -466,7 +418,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                     key={key}
                     type="button"
                     onClick={() => onSelectAiSubTab && onSelectAiSubTab(key)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                       isActive
                         ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm border border-slate-200/80 dark:border-slate-700 font-extrabold ring-1 ring-indigo-500/20"
                         : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-slate-700/50"
@@ -478,55 +430,15 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                 );
               })}
             </div>
-
-            {/* Sub-tab actions: Copy, Print, Delete */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleCopyText}
-                className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all"
-                title="Salin isi laporan analisis ini ke clipboard"
-              >
-                {copied ? (
-                  <>
-                    <CheckCircleIcon className="w-3.5 h-3.5 text-emerald-500" />
-                    <span className="text-emerald-600 dark:text-emerald-400">Tersalin!</span>
-                  </>
-                ) : (
-                  <>
-                    <DocumentDuplicateIcon className="w-3.5 h-3.5 text-slate-500" />
-                    <span>Salin Teks</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={handlePrintAI}
-                className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all"
-                title="Cetak Laporan Tab Ini ke PDF"
-              >
-                <PrinterIcon className="w-3.5 h-3.5 text-slate-500" />
-                <span>Cetak PDF</span>
-              </button>
-              {onDeleteAIAnalysis && (
-                <button
-                  type="button"
-                  onClick={() => onDeleteAIAnalysis(currentSubTabKey)}
-                  className="p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-xl text-xs font-bold shadow-xs transition-colors"
-                  title="Hapus analisis tab ini"
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
-                </button>
-              )}
-            </div>
           </div>
 
           {/* Sub-tab content area */}
-          {(() => {
-            const renderAIAnalysisBody = (isForPrint = false) => (
-              <>
+          <div className="p-6">
+            <div
+              ref={aiScreenContentRef}
+              id="ai-analysis-print-content"
+              className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-amber-100 dark:border-amber-900/30 shadow-inner"
+            >
                 {/* Header Badge */}
                 <div className="mb-6 p-4 rounded-xl bg-gradient-to-r from-indigo-50/60 to-purple-50/60 dark:from-slate-800 dark:to-slate-800/60 border border-indigo-100/60 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -548,7 +460,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                 </div>
 
                 {splitAnalysis.splitFound ? (
-                  <div className="space-y-6">
+                  <div key={`split-${currentSubTabKey}`} className="space-y-6">
                     <div className="prose prose-sm dark:prose-invert max-w-none prose-headings:text-slate-800 dark:prose-headings:text-slate-100 prose-a:text-indigo-600 dark:prose-a:text-indigo-400">
                       <div className="markdown-body">
                         <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{splitAnalysis.before}</Markdown>
@@ -569,7 +481,6 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                           results={currentSubTabResults}
                           kkm={exam.config.kkm}
                           subject={exam.config.subject}
-                          printMode={isForPrint}
                         />
                       )}
                     </div>
@@ -583,7 +494,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-6">
+                  <div key={`full-${currentSubTabKey}`} className="space-y-6">
                     <div className="border-b border-slate-100 dark:border-slate-800 pb-6 mb-6">
                       <div className="mb-4">
                         <h4 className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
@@ -598,7 +509,6 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                           results={currentSubTabResults}
                           kkm={exam.config.kkm}
                           subject={exam.config.subject}
-                          printMode={isForPrint}
                         />
                       )}
                     </div>
@@ -609,39 +519,8 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                     </div>
                   </div>
                 )}
-              </>
-            );
-
-            return (
-              <div className="p-6">
-                <div id="ai-analysis-print-content" className="bg-white dark:bg-slate-900 rounded-2xl p-6 border border-amber-100 dark:border-amber-900/30 shadow-inner">
-                  {renderAIAnalysisBody(false)}
-                </div>
-
-                {isPrintingAI && typeof document !== "undefined" && (
-                  <>
-                    <style>{`@media print { :root, html, body { color-scheme: light !important; } body.ai-printing-mode > *:not(#ai-print-portal-root) { display: none !important; } body.ai-printing-mode #ai-print-portal-root { display: block !important; color-scheme: light !important; background-color: #ffffff !important; color: #0f172a !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } body.ai-printing-mode #ai-print-portal-root * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; } }`}</style>
-                    {createPortal(
-                      <div id="ai-print-portal-root" className="hidden print:block p-4 bg-white text-slate-900 font-sans">
-                        <div className="border-b-2 border-slate-900 pb-3 mb-5">
-                          <h1 className="text-xl font-extrabold text-slate-900 m-0 mb-1.5">
-                            Laporan Analisis AI - {exam.config.subject}
-                          </h1>
-                          <p className="text-[13px] text-slate-600 m-0">
-                            {currentSubTabMeta.title} • {currentSubTabMeta.studentCount} Siswa • Kode Ujian: {exam.code} • Sekolah: {exam.authorSchool || "-"}
-                          </p>
-                        </div>
-                        <div className="bg-white rounded-2xl p-4 border border-slate-200">
-                          {renderAIAnalysisBody(true)}
-                        </div>
-                      </div>,
-                      document.body,
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          })()}
+            </div>
+          </div>
         </div>
       )}
 

@@ -1595,6 +1595,39 @@ const App: React.FC = () => {
                         }
                         await refreshExams(true); 
                     }}
+                    onLocalExamFinished={(finishedExam) => {
+                        setExams((prev) => {
+                            const existing = prev[finishedExam.code];
+                            const existingHasQuestions = Boolean(
+                                existing &&
+                                !existing.questionsDeferred &&
+                                Array.isArray(existing.questions) &&
+                                existing.questions.length > 0
+                            );
+                            const incomingHasQuestions = Boolean(
+                                !finishedExam.questionsDeferred &&
+                                Array.isArray(finishedExam.questions) &&
+                                finishedExam.questions.length > 0
+                            );
+                            const merged: Exam = {
+                                ...(existing || {}),
+                                ...finishedExam,
+                                questions: incomingHasQuestions
+                                    ? finishedExam.questions
+                                    : existingHasQuestions
+                                      ? existing.questions
+                                      : [],
+                                questionsDeferred: incomingHasQuestions
+                                    ? false
+                                    : existingHasQuestions
+                                      ? false
+                                      : true,
+                            };
+                            const updated = { ...prev, [finishedExam.code]: merged };
+                            examsRef.current = updated;
+                            return updated;
+                        });
+                    }}
                     deleteExam={async (c) => { 
                         const prevExam = examsRef.current[c];
                         setExams((prev) => {

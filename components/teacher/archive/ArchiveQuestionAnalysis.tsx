@@ -11,6 +11,11 @@ import {
   TableCellsIcon,
 } from "../../Icons";
 import { formatDuration } from "./archiveUtils";
+import { hasScorableExamQuestions } from "../../../utils/questionValidation";
+import {
+  ArchiveMissingQuestionsCard,
+  type OtherCloudArchiveOption,
+} from "./ArchiveMissingQuestionsCard";
 
 interface ArchiveQuestionAnalysisProps {
   exam: Exam;
@@ -25,6 +30,11 @@ interface ArchiveQuestionAnalysisProps {
   questionTypeStats: { type: string; typeName: string; percentage: number }[];
   questionStats: { id: string; correctRate: number }[];
   onUpdateKey?: (qId: string, newKey: string) => Promise<void>;
+  isRecoveringQuestions?: boolean;
+  otherCloudArchives?: OtherCloudArchiveOption[];
+  onAutoRetryRecover?: () => void;
+  onRecoverFromFile?: (file: File) => void;
+  onRecoverFromCloudArchive?: (filename: string) => void;
 }
 
 export const ArchiveQuestionAnalysis: React.FC<
@@ -42,6 +52,11 @@ export const ArchiveQuestionAnalysis: React.FC<
   questionTypeStats,
   questionStats,
   onUpdateKey,
+  isRecoveringQuestions = false,
+  otherCloudArchives = [],
+  onAutoRetryRecover,
+  onRecoverFromFile,
+  onRecoverFromCloudArchive,
 }) => {
   return (
     <div className="space-y-6">
@@ -206,25 +221,37 @@ export const ArchiveQuestionAnalysis: React.FC<
           <TableCellsIcon className="w-5 h-5 text-slate-400 dark:text-slate-500" />{" "}
           Analisis Butir Soal
         </h3>
-        <div className="grid grid-cols-1 gap-4">
-          {exam.questions
-            .filter((q) => q.questionType !== "INFO")
-            .map((q, idx) => {
-              const stats = questionStats.find((s) => s.id === q.id) || {
-                correctRate: 0,
-              };
-              return (
-                <QuestionAnalysisItem
-                  key={q.id}
-                  q={q}
-                  index={idx}
-                  stats={stats}
-                  examResults={filteredResults}
-                  onUpdateKey={onUpdateKey}
-                />
-              );
-            })}
-        </div>
+        {!hasScorableExamQuestions(exam?.questions) ? (
+          <ArchiveMissingQuestionsCard
+            examCode={exam?.code || "-"}
+            participantCount={totalStudents}
+            isRecovering={isRecoveringQuestions}
+            otherCloudArchives={otherCloudArchives}
+            onAutoRetryRecover={onAutoRetryRecover}
+            onRecoverFromFile={onRecoverFromFile}
+            onRecoverFromCloudArchive={onRecoverFromCloudArchive}
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-4">
+            {(exam.questions || [])
+              .filter((q) => q.questionType !== "INFO")
+              .map((q, idx) => {
+                const stats = questionStats.find((s) => s.id === q.id) || {
+                  correctRate: 0,
+                };
+                return (
+                  <QuestionAnalysisItem
+                    key={q.id}
+                    q={q}
+                    index={idx}
+                    stats={stats}
+                    examResults={filteredResults}
+                    onUpdateKey={onUpdateKey}
+                  />
+                );
+              })}
+          </div>
+        )}
       </div>
     </div>
   );

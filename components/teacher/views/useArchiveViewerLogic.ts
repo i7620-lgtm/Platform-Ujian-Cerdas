@@ -1,13 +1,26 @@
 import React from "react";
-import type { ArchiveData, TeacherProfile, Result, Exam, Question } from "../../../types";
-import { getCalculatedStats, formatDuration, checkAnswerStatus, fixArchiveDataSorting } from "../archive/archiveUtils";
+import type { ArchiveData, TeacherProfile, Result, Exam } from "../../../types";
+import {
+  getCalculatedStats,
+  checkAnswerStatus,
+  fixArchiveDataSorting,
+  formatArchiveDisplayDate,
+} from "../archive/archiveUtils";
 import { calculateAggregateStats, analyzeQuestionTypePerformance } from "../examUtils";
-import { archiveService } from "../../../services/archive";
+import { extractExamCodeFromArchiveFilename } from "../../../services/archive";
 import { storageService } from "../../../services/storage";
-import { useArchiveViewer } from "../useArchiveViewer";
 import type { AnalysisTargetItem } from "../archive/AiAnalysisTargetModal";
 import { deduplicateStudentResults } from "../archive/archivePromptBuilder";
-import { showAlertModal, showConfirmModal, showToast } from "../../../stores/feedbackStore";
+import { showAlertModal, showToast } from "../../../stores/feedbackStore";
+import {
+  hasScorableExamQuestions,
+  hasValidExamQuestions,
+} from "../../../utils/questionValidation";
+import {
+  recoverArchiveQuestionsFromSource,
+  tryAutoRecoverArchiveData,
+} from "../archive/archiveRecoveryUtils";
+import type { OtherCloudArchiveOption } from "../archive/ArchiveMissingQuestionsCard";
 import {
   compareAbsentByDigits,
   compareClassNames,
@@ -24,10 +37,11 @@ interface UseArchiveViewerLogicProps {
 }
 
 export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArchiveViewerLogicProps) => {
-  const [aiAnalysisResult, setAiAnalysisResult] = React.useState<string | null>(null);
-  const [activeAiSubTab, setActiveAiSubTab] = React.useState<string>("OVERALL");
+  const [selectedAiSubTab, setActiveAiSubTab] = React.useState<string>("OVERALL");
   const [isTargetModalOpen, setIsTargetModalOpen] = React.useState(false);
   const [analysisTargets, setAnalysisTargets] = React.useState<AnalysisTargetItem[]>([]);
+  const [isRecoveringQuestions, setIsRecoveringQuestions] = React.useState(false);
+  const [recoveredIdentity, setRecoveredIdentity] = React.useState<string | null>(null);
 
   const {
     archiveData,
@@ -78,11 +92,88 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
   }, []);
 
   const hasRepairedArchiveRef = React.useRef<string | null>(null);
+  const hasAutoAttemptedRecoveryRef = React.useRef<string | null>(null);
+  const lastLoadedIdentityRef = React.useRef<string | null>(null);
 
-  // Auto fix mismatches on load (enrich and repair) with guard against repeat cycles
+  const currentArchiveIdentity = archiveData
+    ? `${archiveData.exam?.code || ""}__${sourceType || ""}__${currentCloudFilename || "LOCAL"}`
+    : null;
+  const isRecoveredUnsaved = Boolean(
+    archiveData &&
+      sourceType === "CLOUD" &&
+      currentArchiveIdentity &&
+      recoveredIdentity === currentArchiveIdentity,
+  );
+
+  // Reset recovery/repair refs when switching to another archive or closing preview
+  React.useEffect(() => {
+    if (!currentArchiveIdentity) {
+      hasRepairedArchiveRef.current = null;
+      hasAutoAttemptedRecoveryRef.current = null;
+      lastLoadedIdentityRef.current = null;
+      return;
+    }
+    if (lastLoadedIdentityRef.current !== currentArchiveIdentity) {
+      lastLoadedIdentityRef.current = currentArchiveIdentity;
+      hasRepairedArchiveRef.current = null;
+      hasAutoAttemptedRecoveryRef.current = null;
+    }
+  }, [currentArchiveIdentity]);
+
+  // Auto fix mismatches or auto-recover missing questions safely without zeroing student scores
   React.useEffect(() => {
     if (!archiveData) return;
-    const archiveKey = `${archiveData.exam.code}_${archiveData.results.length}`;
+    const archiveKey = `${archiveData.exam?.code || ""}_${archiveData.results.length}`;
+    const questions = Array.isArray(archiveData.exam?.questions)
+      ? archiveData.exam.questions
+      : [];
+
+    if (!hasValidExamQuestions(questions)) {
+      if (hasAutoAttemptedRecoveryRef.current === archiveKey) return;
+      hasAutoAttemptedRecoveryRef.current = archiveKey;
+
+      let cancelled = false;
+      Promise.resolve().then(() => {
+        if (!cancelled) setIsRecoveringQuestions(true);
+      });
+      tryAutoRecoverArchiveData(archiveData)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.recovered) {
+            const normalizedRecovered = fixArchiveDataSorting(
+              res.archiveData,
+              teacherProfile,
+            );
+            hasRepairedArchiveRef.current = `${normalizedRecovered.exam.code}_${normalizedRecovered.results.length}`;
+            setArchiveData(normalizedRecovered);
+            if (sourceType === "CLOUD") {
+              setRecoveredIdentity(
+                `${normalizedRecovered.exam.code}__${sourceType}__${currentCloudFilename || "LOCAL"}`,
+              );
+            }
+            setFixMessage(
+              `Berhasil memulihkan ${res.restoredCount || normalizedRecovered.exam.questions.length} butir soal secara otomatis dari ${res.sourceLabel}.`,
+            );
+          }
+        })
+        .catch(() => {
+          /* ignore background recovery failure */
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setIsRecoveringQuestions(false);
+          }
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!hasScorableExamQuestions(questions)) {
+      return;
+    }
+
     if (hasRepairedArchiveRef.current === archiveKey) return;
 
     let mismatchCount = 0;
@@ -142,7 +233,7 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
     }
-  }, [archiveData, teacherProfile, setFixMessage, setArchiveData]);
+  }, [archiveData, sourceType, currentCloudFilename, teacherProfile, setFixMessage, setArchiveData]);
 
   // Single-pass memoized scoring for all students (O(1) fast lookup across tabs)
   const studentStatsMap = React.useMemo(() => {
@@ -402,14 +493,42 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
   const averageScore =
     realStudentCount > 0
       ? Math.round(
-          filteredResults.reduce((acc, r) => acc + (Math.round(Number(r.score ?? 0)) || 0), 0) /
-            realStudentCount,
+          filteredResults.reduce(
+            (acc, r) =>
+              acc +
+              (Math.round(
+                Number(studentStatsMap.get(r.student.studentId)?.score ?? r.score ?? 0),
+              ) || 0),
+            0,
+          ) / realStudentCount,
         ) || 0
       : 0;
   const highestScore =
-    realStudentCount > 0 ? Math.round(Math.max(...filteredResults.map((r) => Math.round(Number(r.score ?? 0)) || 0))) || 0 : 0;
+    realStudentCount > 0
+      ? Math.round(
+          Math.max(
+            ...filteredResults.map(
+              (r) =>
+                Math.round(
+                  Number(studentStatsMap.get(r.student.studentId)?.score ?? r.score ?? 0),
+                ) || 0,
+            ),
+          ),
+        ) || 0
+      : 0;
   const lowestScore =
-    realStudentCount > 0 ? Math.round(Math.min(...filteredResults.map((r) => Math.round(Number(r.score ?? 0)) || 0))) || 0 : 0;
+    realStudentCount > 0
+      ? Math.round(
+          Math.min(
+            ...filteredResults.map(
+              (r) =>
+                Math.round(
+                  Number(studentStatsMap.get(r.student.studentId)?.score ?? r.score ?? 0),
+                ) || 0,
+            ),
+          ),
+        ) || 0
+      : 0;
   const validCompletionTimes = filteredResults
     .filter((r) => r.completionTime !== undefined && r.completionTime !== null)
     .map((r) => r.completionTime as number);
@@ -421,33 +540,27 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
         )
       : 0;
 
-  const getCurrentAnalysisKey = React.useCallback(() => {
-    if (selectedSchool === "ALL" && selectedClass === "ALL") {
-      return "OVERALL";
+  // Keep activeAiSubTab valid and derive aiAnalysisResult without effect cascading renders
+  const { activeAiSubTab, aiAnalysisResult } = React.useMemo(() => {
+    const analyses = archiveData?.ai_analyses;
+    if (!analyses) {
+      return { activeAiSubTab: selectedAiSubTab, aiAnalysisResult: null as string | null };
     }
-    return `school_${selectedSchool}_class_${selectedClass}`;
-  }, [selectedSchool, selectedClass]);
-
-  // Keep activeAiSubTab valid and sync aiAnalysisResult
-  React.useEffect(() => {
-    if (!archiveData?.ai_analyses) {
-      setAiAnalysisResult(null);
-      return;
-    }
-    const availableKeys = Object.keys(archiveData.ai_analyses);
+    const availableKeys = Object.keys(analyses);
     if (availableKeys.length === 0) {
-      setAiAnalysisResult(null);
-      return;
+      return { activeAiSubTab: selectedAiSubTab, aiAnalysisResult: null as string | null };
     }
-
-    if (!activeAiSubTab || !archiveData.ai_analyses[activeAiSubTab]) {
-      const defaultKey = availableKeys.includes("OVERALL") ? "OVERALL" : availableKeys[0];
-      setActiveAiSubTab(defaultKey);
-      setAiAnalysisResult(archiveData.ai_analyses[defaultKey] || null);
-    } else {
-      setAiAnalysisResult(archiveData.ai_analyses[activeAiSubTab] || null);
-    }
-  }, [archiveData, activeAiSubTab]);
+    const resolvedKey =
+      selectedAiSubTab && analyses[selectedAiSubTab]
+        ? selectedAiSubTab
+        : availableKeys.includes("OVERALL")
+          ? "OVERALL"
+          : availableKeys[0];
+    return {
+      activeAiSubTab: resolvedKey,
+      aiAnalysisResult: analyses[resolvedKey] || null,
+    };
+  }, [archiveData, selectedAiSubTab]);
 
   const saveArchiveToCloudSilently = React.useCallback(async (updatedData: ArchiveData) => {
     if (sourceType !== "CLOUD" || !currentCloudFilename) return;
@@ -555,50 +668,6 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
     handleOpenAiTargetModal();
   }, [handleOpenAiTargetModal]);
 
-  const handleDeleteAIAnalysis = async (targetKey?: string) => {
-    if (!archiveData || !archiveData.ai_analyses) return;
-    const keyToDelete = targetKey || activeAiSubTab || getCurrentAnalysisKey();
-    if (!archiveData.ai_analyses[keyToDelete]) return;
-
-    let targetLabel = "Analisis Umum";
-    if (keyToDelete !== "OVERALL") {
-      const match = keyToDelete.match(/school_.*_class_(.*)/);
-      targetLabel = match ? `Analisis Kelas ${match[1]}` : `Analisis ${keyToDelete}`;
-    }
-
-    const confirmed = await showConfirmModal({
-      title: "Hapus Analisis AI?",
-      message: `Apakah Anda yakin ingin menghapus ${targetLabel} ini dari arsip?`,
-      tone: "danger",
-      confirmLabel: "Hapus Analisis",
-    });
-    if (!confirmed) return;
-
-    const updatedAnalyses = { ...archiveData.ai_analyses };
-    delete updatedAnalyses[keyToDelete];
-
-    const updatedData: ArchiveData = {
-      ...archiveData,
-      ai_analyses: updatedAnalyses
-    };
-
-    setArchiveData(updatedData);
-
-    const remainingKeys = Object.keys(updatedAnalyses);
-    if (remainingKeys.length > 0) {
-      setActiveAiSubTab(remainingKeys[0]);
-    } else {
-      setActiveAiSubTab("");
-      setAiAnalysisResult(null);
-      if (archiveViewer.activeTab === "AI_ANALYSIS") {
-        archiveViewer.setActiveTab("CLASS_ANALYSIS");
-      }
-    }
-
-    saveArchiveToCloudSilently(updatedData);
-    showToast(`${targetLabel} berhasil dihapus dari arsip.`, "success");
-  };
-
   const handleSaveImportedAnalysisBatch = React.useCallback(
     async (analysesMap: Record<string, string>, primaryTargetKey: string) => {
       if (!archiveData) return;
@@ -630,6 +699,175 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
     [handleSaveImportedAnalysisBatch]
   );
 
+  const hasMissingQuestions = Boolean(
+    archiveData && !hasValidExamQuestions(archiveData.exam?.questions),
+  );
+
+  const otherCloudArchives = React.useMemo<OtherCloudArchiveOption[]>(() => {
+    if (!archiveData || !Array.isArray(cloudArchives)) return [];
+    const currentCode = String(archiveData.exam?.code || "").trim().toUpperCase();
+    const currentSubject = String(archiveData.exam?.config?.subject || "")
+      .trim()
+      .toLowerCase();
+
+    const filtered = cloudArchives.filter((item: any) => {
+      if (!item?.name) return false;
+      if (currentCloudFilename && item.name === currentCloudFilename) return false;
+      const code = extractExamCodeFromArchiveFilename(item.name);
+      return !currentCode || code !== currentCode;
+    });
+
+    const sorted = [...filtered].sort((a: any, b: any) => {
+      const aSameSubj =
+        String(a.metadata?.subject || "").trim().toLowerCase() === currentSubject
+          ? 0
+          : 1;
+      const bSameSubj =
+        String(b.metadata?.subject || "").trim().toLowerCase() === currentSubject
+          ? 0
+          : 1;
+      return aSameSubj - bSameSubj;
+    });
+
+    return sorted.map((item: any) => {
+      const code = extractExamCodeFromArchiveFilename(item.name);
+      const subject = item.metadata?.subject || "Ujian";
+      const dateStr = formatArchiveDisplayDate(item);
+      const school = item.metadata?.school ? ` • ${item.metadata.school}` : "";
+      return {
+        name: item.name,
+        label: `${subject} (${code}) — ${dateStr}${school}`,
+      };
+    });
+  }, [archiveData, cloudArchives, currentCloudFilename]);
+
+  const applyRecoveredArchive = React.useCallback(
+    (recoveredArchive: ArchiveData, message: string) => {
+      const normalized = fixArchiveDataSorting(recoveredArchive, teacherProfile);
+      hasRepairedArchiveRef.current = `${normalized.exam.code}_${normalized.results.length}`;
+      setArchiveData(normalized);
+      setRecoveredIdentity(
+        sourceType === "CLOUD"
+          ? `${normalized.exam.code}__${sourceType}__${currentCloudFilename || "LOCAL"}`
+          : null,
+      );
+      setFixMessage(message);
+      showToast(message, "success");
+    },
+    [teacherProfile, setArchiveData, sourceType, currentCloudFilename, setFixMessage],
+  );
+
+  const handleAutoRetryRecoverQuestions = React.useCallback(async () => {
+    if (!archiveData || isRecoveringQuestions) return;
+    setIsRecoveringQuestions(true);
+    try {
+      const res = await tryAutoRecoverArchiveData(archiveData);
+      if (res.recovered) {
+        applyRecoveredArchive(
+          res.archiveData,
+          `Berhasil memulihkan ${res.restoredCount || res.archiveData.exam.questions.length} butir soal dari ${res.sourceLabel}.`,
+        );
+      } else {
+        showToast(
+          "Naskah soal belum ditemukan di cache lokal atau server. Gunakan file JSON atau arsip Cloud sumber.",
+          "info",
+        );
+      }
+    } finally {
+      setIsRecoveringQuestions(false);
+    }
+  }, [archiveData, isRecoveringQuestions, applyRecoveredArchive]);
+
+  const handleRecoverQuestionsFromFile = React.useCallback(
+    async (file: File) => {
+      if (!archiveData || isRecoveringQuestions) return;
+      setIsRecoveringQuestions(true);
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const res = recoverArchiveQuestionsFromSource(archiveData, parsed);
+        if (!res.ok || !res.archiveData) {
+          await showAlertModal({
+            title: "Pemulihan Soal Gagal",
+            message:
+              res.reason ||
+              "File JSON tidak memiliki naskah soal yang valid untuk dipulihkan.",
+            tone: "danger",
+          });
+          return;
+        }
+        const remapNote =
+          res.matchMode === "DUPLICATE_INDEX_ID"
+            ? " (ID soal duplikasi berhasil disambungkan ulang)"
+            : "";
+        applyRecoveredArchive(
+          res.archiveData,
+          `Berhasil memulihkan ${res.restoredCount} butir soal dari berkas "${file.name}"${remapNote}.`,
+        );
+      } catch {
+        await showAlertModal({
+          title: "Berkas Tidak Valid",
+          message:
+            "Gagal membaca file JSON sumber. Pastikan berkas tersebut berformat JSON yang benar.",
+          tone: "danger",
+        });
+      } finally {
+        setIsRecoveringQuestions(false);
+      }
+    },
+    [archiveData, isRecoveringQuestions, applyRecoveredArchive],
+  );
+
+  const handleRecoverQuestionsFromCloudArchive = React.useCallback(
+    async (filename: string) => {
+      if (!archiveData || !filename || isRecoveringQuestions) return;
+      setIsRecoveringQuestions(true);
+      try {
+        const sourcePayload = await storageService.downloadArchive(filename);
+        const res = recoverArchiveQuestionsFromSource(archiveData, sourcePayload);
+        if (!res.ok || !res.archiveData) {
+          await showAlertModal({
+            title: "Arsip Sumber Tidak Memiliki Soal",
+            message:
+              res.reason ||
+              "Arsip Cloud yang dipilih juga tidak memiliki data soal.",
+            tone: "warning",
+          });
+          return;
+        }
+        const sourceCode = extractExamCodeFromArchiveFilename(filename);
+        const remapNote =
+          res.matchMode === "DUPLICATE_INDEX_ID"
+            ? " (ID soal duplikasi berhasil disambungkan ulang)"
+            : "";
+        applyRecoveredArchive(
+          res.archiveData,
+          `Berhasil memulihkan ${res.restoredCount} butir soal dari arsip Cloud ${sourceCode}${remapNote}.`,
+        );
+      } catch {
+        await showAlertModal({
+          title: "Gagal Mengunduh Arsip Sumber",
+          message: "Gagal mengunduh arsip Cloud sumber untuk pemulihan soal.",
+          tone: "danger",
+        });
+      } finally {
+        setIsRecoveringQuestions(false);
+      }
+    },
+    [archiveData, isRecoveringQuestions, applyRecoveredArchive],
+  );
+
+  const handleSaveRecoveredArchiveToCloud = React.useCallback(async () => {
+    if (!archiveData || !archiveViewer.syncArchiveToCloud) return;
+    const saved = await archiveViewer.syncArchiveToCloud(archiveData, {
+      registerStats: true,
+    });
+    if (saved) {
+      setRecoveredIdentity(null);
+      setFixMessage("");
+    }
+  }, [archiveData, archiveViewer, setFixMessage]);
+
   return {
     handleSaveImportedAnalysis,
     handleSaveImportedAnalysisBatch,
@@ -659,7 +897,14 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
     lowestScore,
     averageCompletionTime,
     handleGenerateAI,
-    handleDeleteAIAnalysis,
     studentStatsMap,
+    hasMissingQuestions,
+    isRecoveringQuestions,
+    isRecoveredUnsaved,
+    otherCloudArchives,
+    handleAutoRetryRecoverQuestions,
+    handleRecoverQuestionsFromFile,
+    handleRecoverQuestionsFromCloudArchive,
+    handleSaveRecoveredArchiveToCloud,
   };
 };

@@ -10,14 +10,47 @@ import {
 } from "../../Icons";
 import { QuestionResultDetailPopover } from "../../QuestionResultDetailPopover";
 import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
+import {
+  ArchiveMissingQuestionsCard,
+  type OtherCloudArchiveOption,
+} from "./ArchiveMissingQuestionsCard";
+import {
+  hasScorableExamQuestions,
+  hasValidExamQuestions,
+} from "../../../utils/questionValidation";
 
 interface ArchiveDetailUjianViewProps {
   exam: Exam;
+  participantCount?: number;
+  isRecoveringQuestions?: boolean;
+  otherCloudArchives?: OtherCloudArchiveOption[];
+  onAutoRetryRecover?: () => void;
+  onRecoverFromFile?: (file: File) => void;
+  onRecoverFromCloudArchive?: (filename: string) => void;
 }
 
 export const ArchiveDetailUjianView: React.FC<ArchiveDetailUjianViewProps> = ({
   exam,
+  participantCount = 0,
+  isRecoveringQuestions = false,
+  otherCloudArchives = [],
+  onAutoRetryRecover,
+  onRecoverFromFile,
+  onRecoverFromCloudArchive,
 }) => {
+  if (!hasValidExamQuestions(exam?.questions)) {
+    return (
+      <ArchiveMissingQuestionsCard
+        examCode={exam?.code || "-"}
+        participantCount={participantCount}
+        isRecovering={isRecoveringQuestions}
+        otherCloudArchives={otherCloudArchives}
+        onAutoRetryRecover={onAutoRetryRecover}
+        onRecoverFromFile={onRecoverFromFile}
+        onRecoverFromCloudArchive={onRecoverFromCloudArchive}
+      />
+    );
+  }
   const isCorrectMCOption = (q: Question, opt: string, index: number): boolean => {
     const ans = String(q.correctAnswer || "").trim();
     if (!ans) return false;
@@ -544,50 +577,58 @@ export const ArchiveStudentsRecapView: React.FC<
                         {expandedStudent === r.student.studentId && (
                           <tr className="animate-fade-in bg-slate-50/50 dark:bg-slate-900/50 shadow-inner">
                             <td colSpan={6} className="p-6">
-                              <div className="flex items-center gap-4 mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
-                                <span className="flex items-center gap-1">
-                                  <div className="w-3 h-3 bg-emerald-300 dark:bg-emerald-600 rounded"></div>{" "}
-                                  Benar
-                                </span>
-                                <span className="flex items-center gap-1">
-                                  <div className="w-3 h-3 bg-rose-300 dark:bg-rose-600 rounded"></div>{" "}
-                                  Salah
-                                </span>
-                                <span className="flex items-center gap-1">
-                                  <div className="w-3 h-3 bg-slate-200 dark:bg-slate-700 rounded"></div>{" "}
-                                  Kosong
-                                </span>
-                              </div>
-                              <div className="flex flex-wrap gap-1.5 mt-2">
-                                {exam.questions
-                                  .filter((qi) => qi.questionType !== "INFO")
-                                  .map((qi, qIdx) => {
-                                    const status = checkAnswerStatus(
-                                      qi,
-                                      r.answers,
-                                    );
-                                    const isManual =
-                                      qi.questionType === "ESSAY" ||
-                                      qi.questionType === "FILL_IN_THE_BLANK";
-                                    const isGraded = r.answers[`_grade_${qi.id}`];
-                                    return (
-                                      <QuestionResultDetailPopover
-                                        key={qi.id}
-                                        question={qi}
-                                        questionIndex={qIdx}
-                                        answers={r.answers}
-                                        status={status}
-                                        isManual={isManual}
-                                        isGraded={isGraded}
-                                        showCorrectAnswer={true}
-                                        showSolutionSteps={true}
-                                      />
-                                    );
-                                  })}
-                              </div>
-                              <p className="text-[10px] text-slate-400 dark:text-slate-500 italic mt-2">
-                                * Klik nomor soal untuk melihat soal, opsi, kunci jawaban, jawaban siswa, dan pembahasan.
-                              </p>
+                              {hasScorableExamQuestions(exam?.questions) ? (
+                                <>
+                                  <div className="flex items-center gap-4 mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+                                    <span className="flex items-center gap-1">
+                                      <div className="w-3 h-3 bg-emerald-300 dark:bg-emerald-600 rounded"></div>{" "}
+                                      Benar
+                                    </span>
+                                    <span className="flex items-center gap-1">
+                                      <div className="w-3 h-3 bg-rose-300 dark:bg-rose-600 rounded"></div>{" "}
+                                      Salah
+                                    </span>
+                                    <span className="flex items-center gap-1">
+                                      <div className="w-3 h-3 bg-slate-200 dark:bg-slate-700 rounded"></div>{" "}
+                                      Kosong
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5 mt-2">
+                                    {(exam.questions || [])
+                                      .filter((qi) => qi.questionType !== "INFO")
+                                      .map((qi, qIdx) => {
+                                        const status = checkAnswerStatus(
+                                          qi,
+                                          r.answers,
+                                        );
+                                        const isManual =
+                                          qi.questionType === "ESSAY" ||
+                                          qi.questionType === "FILL_IN_THE_BLANK";
+                                        const isGraded = r.answers[`_grade_${qi.id}`];
+                                        return (
+                                          <QuestionResultDetailPopover
+                                            key={qi.id}
+                                            question={qi}
+                                            questionIndex={qIdx}
+                                            answers={r.answers}
+                                            status={status}
+                                            isManual={isManual}
+                                            isGraded={isGraded}
+                                            showCorrectAnswer={true}
+                                            showSolutionSteps={true}
+                                          />
+                                        );
+                                      })}
+                                  </div>
+                                  <p className="text-[10px] text-slate-400 dark:text-slate-500 italic mt-2">
+                                    * Klik nomor soal untuk melihat soal, opsi, kunci jawaban, jawaban siswa, dan pembahasan.
+                                  </p>
+                                </>
+                              ) : (
+                                <div className="p-3.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
+                                  Detail per nomor soal belum tersedia karena naskah soal pada arsip ini kosong. Nilai akhir dan jumlah benar siswa tetap tersimpan aman.
+                                </div>
+                              )}
 
                               {r.activityLog && r.activityLog.length > 0 && (
                                 <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-700">
