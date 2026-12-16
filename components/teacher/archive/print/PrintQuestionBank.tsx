@@ -78,9 +78,20 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
               </p>
             </div>
             <div>
-              <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">KKM / Durasi</p>
+              <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">
+                {exam.config.kkm !== undefined &&
+                exam.config.kkm !== null &&
+                String(exam.config.kkm).trim() !== ""
+                  ? "KKM / Durasi"
+                  : "Durasi Ujian"}
+              </p>
               <p className="font-bold text-slate-900 tabular-nums">
-                KKM {exam.config.kkm ?? "-"} • {exam.config.timeLimit || "-"} Menit
+                {exam.config.kkm !== undefined &&
+                exam.config.kkm !== null &&
+                String(exam.config.kkm).trim() !== ""
+                  ? `KKM ${exam.config.kkm} • `
+                  : ""}
+                {exam.config.timeLimit || "-"} Menit
               </p>
             </div>
             <div>
@@ -132,29 +143,41 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
                 : "border-slate-200 bg-white"
             }`}
           >
-            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+            <div data-question-meta="single-row" className="flex items-center gap-2 mb-1.5">
               {isInfo ? (
                 <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded text-[9px] font-black uppercase border border-blue-200">
                   INFO / STIMULUS
                 </span>
               ) : (
                 <>
-                  <span className="w-5 h-5 flex items-center justify-center bg-slate-100 rounded text-[10px] font-bold text-slate-700 border border-slate-200 tabular-nums">
+                  <span className="w-5 h-5 shrink-0 flex items-center justify-center bg-slate-100 rounded text-[10px] font-bold text-slate-700 border border-slate-200 tabular-nums">
                     {questionNumber}
                   </span>
-                  {q.category && (
-                    <span className="text-[8.5pt] font-bold text-slate-600">
-                      Kategori: {q.category}
+                  <div className="min-w-0 flex-1 text-[8pt] leading-tight text-slate-600">
+                    {q.category && (
+                      <span className="font-semibold text-slate-700">
+                        Kategori: {q.category}
+                      </span>
+                    )}
+                    {q.category && q.level && (
+                      <span className="mx-1.5 text-slate-400" aria-hidden="true">
+                        &bull;
+                      </span>
+                    )}
+                    {q.level && (
+                      <span className="font-semibold text-indigo-700">
+                        Level: {q.level}
+                      </span>
+                    )}
+                    {(q.category || q.level) && (
+                      <span className="mx-1.5 text-slate-400" aria-hidden="true">
+                        &bull;
+                      </span>
+                    )}
+                    <span className="font-semibold text-purple-700 tabular-nums">
+                      Bobot: {q.scoreWeight || 1}
                     </span>
-                  )}
-                  {q.level && (
-                    <span className="text-[8.5pt] font-bold text-indigo-700">
-                      • Level: {q.level}
-                    </span>
-                  )}
-                  <span className="text-[8pt] font-bold bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded border border-purple-200 uppercase tabular-nums">
-                    Bobot: {q.scoreWeight || 1}
-                  </span>
+                  </div>
                 </>
               )}
             </div>
@@ -173,7 +196,7 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
                 <img
                   src={safeImageUrl}
                   alt={`Stimulus Soal ${isInfo ? rawIdx + 1 : questionNumber}`}
-                  className="mx-auto max-h-40 max-w-full object-contain rounded border border-slate-200"
+                  className="mx-auto max-h-56 max-w-full object-contain rounded border border-slate-200"
                   referrerPolicy="no-referrer"
                 />
               </div>

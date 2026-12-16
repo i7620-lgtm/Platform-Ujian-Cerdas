@@ -706,6 +706,48 @@ describe("Archive Print Tab Scoping & Readiness", () => {
     expect(distEl?.closest(".print-question-text")).toBeNull();
     expect(distEl?.className).not.toContain("avoid-break-inside");
 
+    // 6. Detail Soal metadata uses clean single-row typography without purple pill box
+    const metaRows = Array.from(
+      layoutView.container.querySelectorAll('[data-question-meta="single-row"]'),
+    );
+    const metaRow = metaRows[1];
+    expect(metaRow).toBeDefined();
+    expect(metaRow?.innerHTML).not.toContain("bg-purple-50");
+    expect(metaRow?.innerHTML).not.toContain("border-purple-200");
+    expect(metaRow?.textContent).toContain("Kategori:");
+    expect(metaRow?.textContent).toContain("Bobot:");
+
     layoutView.unmount();
+
+    // 7. Unset KKM omits awkward "KKM -" in Detail Konfigurasi Ujian
+    const examWithoutKkm: Exam = {
+      ...mockExam,
+      config: { ...mockExam.config, kkm: undefined },
+    };
+    const noKkmView = await renderIntoContainer(
+      <ArchivePrintLayout
+        activeTab="DETAIL"
+        exam={examWithoutKkm}
+        allResults={mockResults}
+        filteredResults={mockResults}
+        selectedSchool="ALL"
+        selectedClass="ALL"
+        averageScore={76}
+        highestScore={85}
+        lowestScore={65}
+        totalStudents={mockResults.length}
+        averageCompletionTime={685}
+        categoryStats={[]}
+        levelStats={[]}
+        questionTypeStats={[]}
+        uniqueSchools={["SD Negeri 2 Padangsambian"]}
+        questionAnalysisData={[]}
+        classAnalysisData={[]}
+        ai_analyses={{}}
+      />,
+    );
+    expect(noKkmView.container.textContent).not.toContain("KKM -");
+    expect(noKkmView.container.textContent).toContain("90 Menit");
+    noKkmView.unmount();
   });
 });

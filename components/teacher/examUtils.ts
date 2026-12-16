@@ -2888,6 +2888,15 @@ const DOMPURIFY_CONFIG = {
     /^(?:(?:https?|mailto|tel|blob):|data:(?:image\/(?:png|jpe?g|gif|webp|bmp|avif)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+)[;,]|#[a-zA-Z_][\w-]*|[^a-z]|[a-z0-9+.-]+(?:[^a-z0-9+.-:]|$))/i,
 };
 
+const hashSvgScopeSeed = (input: string): string => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+};
+
 export interface SanitizeHtmlOptions {
   forPrint?: boolean;
 }
@@ -3077,9 +3086,13 @@ export const sanitizeHtml = (
     });
   }
 
-  // Sanitize SVG elements (enforce internal #id href only, pad clipped viewBox, strip SMIL on print)
-  doc.body.querySelectorAll("svg").forEach((svgNode) => {
-    sanitizeSvgElementInDom(svgNode as unknown as SVGSVGElement, { forPrint });
+  // Sanitize SVG elements (enforce internal #id href only, pad clipped viewBox, strip SMIL & scope IDs on print)
+  const printScopeSeed = forPrint ? hashSvgScopeSeed(html) : "";
+  doc.body.querySelectorAll("svg").forEach((svgNode, svgIdx) => {
+    sanitizeSvgElementInDom(svgNode as unknown as SVGSVGElement, {
+      forPrint,
+      scopeIdPrefix: forPrint ? `svgp-${printScopeSeed}-${svgIdx}-` : undefined,
+    });
   });
 
   const repaired = repairGeometrySvgInHtml(

@@ -762,9 +762,64 @@ const SMIL_HEAVY_FILTER_TAGS = new Set([
  * - Strips heavy raster filters inside SMIL-animated SVGs to avoid CPU raster lag
  * - Ensures xmlns, padded viewBox, permanent light isolation, white backdrop, and readable text contrast
  */
+export const scopeSvgIdsInDom = (svgEl: SVGSVGElement, prefix: string): void => {
+  if (!prefix) return;
+
+  const idMap = new Map<string, string>();
+  const registerScopedId = (el: Element) => {
+    const rawId = el.getAttribute("id");
+    if (!rawId) return;
+    const trimmed = rawId.trim();
+    if (!trimmed || trimmed.startsWith(prefix)) return;
+    const nextId = `${prefix}${trimmed}`;
+    idMap.set(trimmed, nextId);
+    el.setAttribute("id", nextId);
+  };
+
+  registerScopedId(svgEl);
+  svgEl.querySelectorAll("[id]").forEach(registerScopedId);
+  if (idMap.size === 0) return;
+
+  const rewriteUrlRefs = (value: string): string =>
+    value.replace(
+      /url\(\s*(['"]?)#([a-zA-Z_][\w.:-]*)\1\s*\)/g,
+      (fullMatch, _quote, refId: string) => {
+        const nextId = idMap.get(refId);
+        return nextId ? `url(#${nextId})` : fullMatch;
+      },
+    );
+
+  const elements: Element[] = [svgEl, ...Array.from(svgEl.querySelectorAll("*"))];
+  for (const el of elements) {
+    for (const attr of Array.from(el.attributes)) {
+      const nameLower = attr.name.toLowerCase();
+      const val = attr.value;
+      if (!val) continue;
+
+      if (nameLower === "href" || nameLower === "xlink:href") {
+        const trimmed = val.trim();
+        if (trimmed.startsWith("#")) {
+          const nextId = idMap.get(trimmed.slice(1).trim());
+          if (nextId) {
+            el.setAttribute(attr.name, `#${nextId}`);
+          }
+        }
+        continue;
+      }
+
+      if (/url\s*\(/i.test(val)) {
+        const updated = rewriteUrlRefs(val);
+        if (updated !== val) {
+          el.setAttribute(attr.name, updated);
+        }
+      }
+    }
+  }
+};
+
 export const sanitizeSvgElementInDom = (
   svgEl: SVGSVGElement,
-  options?: { forPrint?: boolean },
+  options?: { forPrint?: boolean; scopeIdPrefix?: string },
 ): void => {
   if (!svgEl.getAttribute("xmlns")) {
     svgEl.setAttribute("xmlns", "http://www.w3.org/2000/svg");
@@ -900,6 +955,10 @@ export const sanitizeSvgElementInDom = (
     applySvgLightIsolationStyle(svgEl, isGeometryShape);
     ensureSvgWhiteBackdrop(svgEl);
     normalizeSvgContrastInDom(svgEl);
+  }
+
+  if (options?.scopeIdPrefix && !isIconOrMath) {
+    scopeSvgIdsInDom(svgEl, options.scopeIdPrefix);
   }
 };
 

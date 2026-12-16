@@ -756,17 +756,37 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
           .formal-id-row {
             margin-bottom: 1pt !important;
           }
-          .print-kunci-content img:not(.school-letterhead-root *),
-          .print-kunci-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *) {
-            max-width: 280px !important;
+          .print-kunci-content img:not(.school-letterhead-root *) {
+            max-width: min(100%, 340px) !important;
             width: auto !important;
-            max-height: 220px !important;
+            max-height: 230px !important;
             height: auto !important;
             object-fit: contain !important;
             display: block !important;
             margin: 6px auto !important;
             break-inside: avoid !important;
             page-break-inside: avoid !important;
+          }
+          .print-kunci-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+            max-width: min(100%, 460px) !important;
+            width: auto !important;
+            max-height: 310px !important;
+            height: auto !important;
+            object-fit: contain !important;
+            display: block !important;
+            margin: 6px auto !important;
+            padding: 3px !important;
+            background-color: #ffffff !important;
+            border: 1px solid #e2e8f0 !important;
+            border-radius: 6px !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
+          }
+          .print-kunci-content .option-content img:not(.school-letterhead-root *),
+          .print-kunci-content .option-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+            max-width: min(100%, 220px) !important;
+            max-height: 150px !important;
+            margin: 3px 0 !important;
           }
           .print-chart-container {
             width: 100% !important;
@@ -923,15 +943,33 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
           width: auto !important;
           height: auto !important;
         }
-        .print-kunci-content img:not(.school-letterhead-root *),
-        .print-kunci-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *) {
-          max-width: 280px !important;
+        .print-kunci-content img:not(.school-letterhead-root *) {
+          max-width: min(100%, 340px) !important;
           width: auto !important;
-          max-height: 220px !important;
+          max-height: 230px !important;
           height: auto !important;
           object-fit: contain !important;
           display: block !important;
           margin: 6px auto !important;
+        }
+        .print-kunci-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+          max-width: min(100%, 460px) !important;
+          width: auto !important;
+          max-height: 310px !important;
+          height: auto !important;
+          object-fit: contain !important;
+          display: block !important;
+          margin: 6px auto !important;
+          padding: 3px !important;
+          background-color: #ffffff !important;
+          border: 1px solid #e2e8f0 !important;
+          border-radius: 6px !important;
+        }
+        .print-kunci-content .option-content img:not(.school-letterhead-root *),
+        .print-kunci-content .option-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+          max-width: min(100%, 220px) !important;
+          max-height: 150px !important;
+          margin: 3px 0 !important;
         }
 
         /* Smartphone Screen Preview Only (never affects @media print / A4 output) */
@@ -1046,9 +1084,13 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
             width: auto !important;
             height: auto !important;
           }
-          .print-kunci-content img:not(.school-letterhead-root *),
-          .print-kunci-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *) {
-            max-width: min(280px, 100%) !important;
+          .print-kunci-content img:not(.school-letterhead-root *) {
+            max-width: min(320px, 100%) !important;
+            height: auto !important;
+          }
+          .print-kunci-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+            max-width: min(460px, 100%) !important;
+            max-height: 310px !important;
             height: auto !important;
           }
           .print-kunci-content .katex-display {
@@ -1415,7 +1457,7 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
                       <img 
                         src={getSafeImageUrl(q.imageUrl)!} 
                         alt="Gambar Soal" 
-                        className="max-w-full sm:max-w-[280px] print:max-w-[280px] max-h-[220px] object-contain rounded border border-slate-200 mx-auto" 
+                        className="max-w-full sm:max-w-[340px] print:max-w-[340px] max-h-[230px] object-contain rounded border border-slate-200 mx-auto" 
                         onError={(e) => {
                           (e.currentTarget as HTMLElement).style.display = "none";
                         }}

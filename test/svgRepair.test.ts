@@ -121,6 +121,67 @@ describe("SVG Intrinsic Sizing & Repair", () => {
     expect(svg.querySelector("line")?.getAttribute("stroke")).toBe("#0f172a");
   });
 
+  it("scopes SVG gradient, filter, clipPath, and href IDs in print mode to avoid hidden screen DOM collisions", () => {
+    const dualSvgHtml = `
+      <svg viewBox="0 0 460 280" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="hdrGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#f97316" />
+            <stop offset="100%" stop-color="#db2777" />
+          </linearGradient>
+          <filter id="cardShadow"><feDropShadow dx="0" dy="2" stdDeviation="2" /></filter>
+          <clipPath id="panelClip"><rect x="20" y="20" width="420" height="240" rx="12" /></clipPath>
+          <path id="curvePath" d="M 40 48 L 400 48" />
+        </defs>
+        <g clip-path="url(#panelClip)" filter="url(#cardShadow)">
+          <rect x="20" y="20" width="420" height="56" fill="url(#hdrGrad)" />
+          <text x="230" y="54" text-anchor="middle" fill="#ffffff"><textPath href="#curvePath">PAMERAN BUKU NUSANTARA</textPath></text>
+        </g>
+      </svg>
+      <svg viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="hdrGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#2563eb" />
+            <stop offset="100%" stop-color="#0ea5e9" />
+          </linearGradient>
+        </defs>
+        <rect x="10" y="10" width="380" height="44" style="fill: url(#hdrGrad);" />
+      </svg>
+    `;
+
+    const screenHtml = sanitizeHtml(dualSvgHtml);
+    const printHtml = sanitizeHtml(dualSvgHtml, { forPrint: true });
+
+    const screenDoc = new DOMParser().parseFromString(screenHtml, "text/html");
+    const printDoc = new DOMParser().parseFromString(printHtml, "text/html");
+
+    const screenGradId = screenDoc.querySelector("linearGradient")?.getAttribute("id");
+    const printGrads = Array.from(printDoc.querySelectorAll("linearGradient"));
+
+    expect(screenGradId).toBe("hdrGrad");
+    expect(printGrads).toHaveLength(2);
+    const firstPrintGradId = printGrads[0].getAttribute("id") || "";
+    const secondPrintGradId = printGrads[1].getAttribute("id") || "";
+
+    expect(firstPrintGradId).toMatch(/^svgp-[a-z0-9]+-0-hdrGrad$/);
+    expect(secondPrintGradId).toMatch(/^svgp-[a-z0-9]+-1-hdrGrad$/);
+    expect(firstPrintGradId).not.toBe(screenGradId);
+    expect(firstPrintGradId).not.toBe(secondPrintGradId);
+
+    // References inside each SVG updated cleanly to match its scoped ID
+    const firstRectFill = printDoc.querySelectorAll("svg")[0].querySelectorAll("rect")[2]?.getAttribute("fill");
+    const secondRectStyle = printDoc.querySelectorAll("svg")[1].querySelectorAll("rect")[1]?.getAttribute("style") || "";
+    expect(firstRectFill).toBe(`url(#${firstPrintGradId})`);
+    expect(secondRectStyle).toContain(`url(#${secondPrintGradId})`);
+
+    const scopedGroup = printDoc.querySelectorAll("svg")[0].querySelector("g");
+    expect(scopedGroup?.getAttribute("clip-path")).toMatch(/^url\(#svgp-[a-z0-9]+-0-panelClip\)$/);
+    expect(scopedGroup?.getAttribute("filter")).toMatch(/^url\(#svgp-[a-z0-9]+-0-cardShadow\)$/);
+
+    const scopedTextPathHref = printDoc.querySelectorAll("svg")[0].querySelector("textPath")?.getAttribute("href");
+    expect(scopedTextPathHref).toMatch(/^#svgp-[a-z0-9]+-0-curvePath$/);
+  });
+
   it("renders ChartRenderer, CartesianChart, VennChart, RelationChart, and VisualLightboxModal on permanent solid white surfaces without dark mode classes", () => {
     const chartRendererHtml = renderToStaticMarkup(
       React.createElement(ChartRenderer, {
