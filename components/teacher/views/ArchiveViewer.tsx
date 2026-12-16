@@ -444,8 +444,29 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
                     background-color: #ffffff;
                     color: #0f172a;
                 }
+                #archive-print-portal-root .katex {
+                    font-size: 1.05em !important;
+                    line-height: 1.25 !important;
+                }
+                #archive-print-portal-root .katex .katex {
+                    font-size: 1em !important;
+                }
+                #archive-print-portal-root .katex .frac-line {
+                    border-bottom-style: solid !important;
+                    border-bottom-width: 1.25px !important;
+                    border-color: #0f172a !important;
+                    min-height: 1px !important;
+                }
+                #archive-print-portal-root .option-content {
+                    line-height: 1.45 !important;
+                }
+                #archive-print-portal-root .option-content:has(.katex),
+                #archive-print-portal-root .print-soal-content p:has(.katex),
+                #archive-print-portal-root .print-soal-content p:has(.math-visual) {
+                    line-height: 1.72 !important;
+                }
                 @media print {
-                    @page { margin: 1cm; size: portrait; }
+                    @page { margin: 0.9cm 1cm; size: portrait; }
                     :root, html, body { color-scheme: light !important; background-color: #ffffff !important; color: #0f172a !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
                     .dark { color-scheme: light !important; }
                     body.archive-printing-mode > *:not(#archive-print-portal-root) { display: none !important; }
@@ -474,11 +495,22 @@ export const ArchiveViewer: React.FC<ArchiveViewerProps> = ({
                     #archive-print-portal-root .print-bar-green { background-color: #10b981 !important; }
                     #archive-print-portal-root .print-bar-orange { background-color: #f97316 !important; }
                     #archive-print-portal-root .print-bar-red { background-color: #ef4444 !important; }
-                    #archive-print-portal-root table { width: 100% !important; border-collapse: collapse !important; font-size: 9pt !important; }
+                    #archive-print-portal-root table { width: 100% !important; border-collapse: collapse !important; font-size: 8.5pt !important; }
+                    #archive-print-portal-root thead { display: table-header-group !important; }
+                    #archive-print-portal-root tr { break-inside: avoid !important; page-break-inside: avoid !important; }
                     #archive-print-portal-root th, #archive-print-portal-root td { border: 1px solid #94a3b8 !important; padding: 3px 5px !important; color: #0f172a !important; }
                     #archive-print-portal-root thead th { background-color: #f8fafc !important; font-weight: bold !important; }
-                    #archive-print-portal-root .print-question-text, #archive-print-portal-root .print-question-text * { font-size: 9pt !important; line-height: 1.4 !important; color: #0f172a !important; }
+                    #archive-print-portal-root .print-students-table th,
+                    #archive-print-portal-root .print-students-table td { padding: 2.5px 5px !important; font-size: 8.5pt !important; line-height: 1.25 !important; }
+                    #archive-print-portal-root .print-question-text { font-size: 9pt !important; line-height: 1.48 !important; color: #0f172a !important; }
+                    #archive-print-portal-root .print-question-text :is(p, li, td, th, blockquote) { font-size: 9pt !important; line-height: 1.48 !important; color: #0f172a !important; }
                     #archive-print-portal-root .print-question-text img { max-width: 100% !important; height: auto !important; }
+                    #archive-print-portal-root .print-soal-content img { max-height: 165px !important; width: auto !important; margin: 0.25rem auto !important; }
+                    #archive-print-portal-root .print-soal-content .geometry-shape { max-width: 220px !important; padding: 0.25rem !important; margin: 0.2rem auto !important; }
+                    #archive-print-portal-root .print-soal-content .geometry-shape svg { max-height: 145px !important; max-width: 210px !important; }
+                    #archive-print-portal-root .print-soal-content svg:not(.katex *):not(.lucide):not([data-scene3d-viewer] *):not([data-chart-renderer] *) { max-height: 165px !important; }
+                    #archive-print-portal-root .print-soal-card .chart-renderer-container { min-height: 155px !important; height: 175px !important; padding: 0.45rem 0.65rem !important; margin: 0.2rem auto !important; }
+                    #archive-print-portal-root .katex .frac-line { border-bottom-width: 1.25px !important; border-color: #0f172a !important; }
                     .no-print, .print\\:hidden { display: none !important; }
                     .page-break { break-before: page; }
                     .break-before-page { break-before: page; }

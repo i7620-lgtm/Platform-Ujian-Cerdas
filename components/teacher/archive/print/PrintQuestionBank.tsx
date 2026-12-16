@@ -15,6 +15,35 @@ interface PrintQuestionBankProps {
 const renderPrintHtml = (raw?: string): string =>
   renderMathInHtml(sanitizeHtml(raw || "", { forPrint: true }));
 
+const stripHtmlForLengthCheck = (raw: string): string =>
+  raw
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\\[a-zA-Z]+/g, "")
+    .replace(/[${}\s]+/g, " ")
+    .trim();
+
+const shouldUseTwoColumnOptions = (
+  options: string[],
+  optionImages?: string[],
+): boolean => {
+  if (!Array.isArray(options) || options.length < 2 || options.length > 6) {
+    return false;
+  }
+  if (
+    Array.isArray(optionImages) &&
+    optionImages.some((img) => Boolean(getSafeImageUrl(img)))
+  ) {
+    return false;
+  }
+  return options.every((opt) => {
+    const raw = String(opt || "");
+    if (/<(table|img|svg|pre|ul|ol|blockquote)\b/i.test(raw)) return false;
+    if (/<br\s*\/?>/i.test(raw)) return false;
+    if ((raw.match(/<\/p>/gi) || []).length > 1) return false;
+    return stripHtmlForLengthCheck(raw).length <= 32;
+  });
+};
+
 export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
   exam,
   pageBreakBefore = false,
@@ -31,13 +60,13 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
       : "Semua Kelas";
 
   return (
-    <div className={`mb-4 ${pageBreakBefore ? "break-before-page pt-4" : ""}`}>
+    <div className={`mb-3 ${pageBreakBefore ? "break-before-page pt-3" : ""}`}>
       {showConfigSummary && (
-        <div className="mb-5 p-3.5 rounded-lg border border-slate-300 bg-slate-50/70 avoid-break-inside">
-          <h3 className="font-bold text-xs uppercase tracking-wider mb-2.5 text-slate-800 border-b border-slate-200 pb-1.5">
+        <div className="mb-4 p-3 rounded-lg border border-slate-300 bg-slate-50/70 avoid-break-inside">
+          <h3 className="font-bold text-xs uppercase tracking-wider mb-2 text-slate-800 border-b border-slate-200 pb-1">
             Detail Konfigurasi Ujian
           </h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[8.5pt]">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[8.5pt]">
             <div>
               <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">Mata Pelajaran</p>
               <p className="font-bold text-slate-900">{exam.config.subject}</p>
@@ -50,25 +79,25 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
             </div>
             <div>
               <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">KKM / Durasi</p>
-              <p className="font-bold text-slate-900">
+              <p className="font-bold text-slate-900 tabular-nums">
                 KKM {exam.config.kkm ?? "-"} • {exam.config.timeLimit || "-"} Menit
               </p>
             </div>
             <div>
               <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">Komposisi Soal</p>
-              <p className="font-bold text-slate-900">
+              <p className="font-bold text-slate-900 tabular-nums">
                 {activeQuestionCount} Butir Soal
                 {infoStimulusCount > 0 ? ` + ${infoStimulusCount} Stimulus` : ""}
               </p>
             </div>
           </div>
-          <div className="mt-2 pt-2 border-t border-slate-200 text-[8pt] text-slate-700">
+          <div className="mt-1.5 pt-1.5 border-t border-slate-200 text-[8pt] text-slate-700">
             <span className="font-bold text-slate-800">Target Kelas:</span> {targetClassesText}
           </div>
         </div>
       )}
 
-      <h3 className="font-bold text-sm uppercase tracking-wider mb-3 border-l-4 border-slate-800 pl-2 break-after-avoid">
+      <h3 className="font-bold text-xs uppercase tracking-wider mb-2.5 border-l-4 border-slate-800 pl-2 break-after-avoid">
         Naskah Soal, Kunci Jawaban &amp; Pembahasan
       </h3>
       {questions.length === 0 ? (
@@ -76,7 +105,7 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
           Naskah soal tidak tersedia pada arsip ini. Gunakan fitur pemulihan soal pada Pratinjau Arsip sebelum mencetak bank soal.
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-2.5">
         {questions.map((q, rawIdx) => {
           const isInfo = q.questionType === "INFO" || (q as { type?: string }).type === "INFO";
           const questionNumber =
@@ -88,62 +117,83 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
                   (item as { type?: string }).type !== "INFO",
               ).length + 1;
           const safeImageUrl = getSafeImageUrl(q.imageUrl);
+          const useTwoColOptions =
+            (q.questionType === "MULTIPLE_CHOICE" ||
+              q.questionType === "COMPLEX_MULTIPLE_CHOICE") &&
+            Array.isArray(q.options) &&
+            shouldUseTwoColumnOptions(q.options, q.optionImages);
+
           return (
           <div
             key={q.id}
-            className={`avoid-break-inside mb-4 p-4 border rounded-lg ${
+            className={`print-soal-card avoid-break-inside mb-2.5 p-2.5 border rounded-lg ${
               isInfo
                 ? "border-blue-300 border-l-4 border-l-blue-600 bg-blue-50/40"
                 : "border-slate-200 bg-white"
             }`}
           >
-            <div className="flex flex-wrap items-center gap-2 mb-3">
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
               {isInfo ? (
-                <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded text-[10px] font-black uppercase border border-blue-200">
+                <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded text-[9px] font-black uppercase border border-blue-200">
                   INFO / STIMULUS
                 </span>
               ) : (
                 <>
-                  <span className="w-6 h-6 flex items-center justify-center bg-slate-100 rounded text-xs font-bold text-slate-700 border border-slate-200">
+                  <span className="w-5 h-5 flex items-center justify-center bg-slate-100 rounded text-[10px] font-bold text-slate-700 border border-slate-200 tabular-nums">
                     {questionNumber}
                   </span>
                   {q.category && (
-                    <span className="text-[9px] font-bold text-slate-600">
+                    <span className="text-[8.5pt] font-bold text-slate-600">
                       Kategori: {q.category}
                     </span>
                   )}
                   {q.level && (
-                    <span className="text-[9px] font-bold text-indigo-700">
+                    <span className="text-[8.5pt] font-bold text-indigo-700">
                       • Level: {q.level}
                     </span>
                   )}
-                  <span className="text-[9px] font-bold bg-purple-50 text-purple-700 px-2 py-0.5 rounded border border-purple-200 uppercase">
+                  <span className="text-[8pt] font-bold bg-purple-50 text-purple-700 px-1.5 py-0.5 rounded border border-purple-200 uppercase tabular-nums">
                     Bobot: {q.scoreWeight || 1}
                   </span>
                 </>
               )}
             </div>
-            
-            <div dangerouslySetInnerHTML={{ __html: renderPrintHtml(q.questionText).replace(/(?:<p>)?\s*\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]\s*(?:<\/p>)?/gi, "") }} className="print-soal-content prose prose-sm max-w-none text-slate-800 mb-3" />
+
+            <div
+              dangerouslySetInnerHTML={{
+                __html: renderPrintHtml(q.questionText).replace(
+                  /(?:<p>)?\s*\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]\s*(?:<\/p>)?/gi,
+                  "",
+                ),
+              }}
+              className="print-soal-content max-w-none text-[9pt] leading-[1.45] text-slate-800 mb-2 [&_p]:mb-1.5 [&_p:last-child]:mb-0"
+            />
             {safeImageUrl && (
-              <div className="my-2 text-center">
+              <div className="my-1.5 text-center">
                 <img
                   src={safeImageUrl}
                   alt={`Stimulus Soal ${isInfo ? rawIdx + 1 : questionNumber}`}
-                  className="mx-auto max-h-56 max-w-full object-contain rounded border border-slate-200"
+                  className="mx-auto max-h-40 max-w-full object-contain rounded border border-slate-200"
                   referrerPolicy="no-referrer"
                 />
               </div>
             )}
             {q.chartData && (
-              <div className="my-3 w-full max-w-md mx-auto">
+              <div className="my-1.5 w-full max-w-sm mx-auto">
                 <ChartRenderer data={q.chartData} />
               </div>
             )}
             {q.scene3d && <Scene3DViewer scene={q.scene3d} forPrint={true} />}
-            
+
             {(q.questionType === "MULTIPLE_CHOICE" || q.questionType === "COMPLEX_MULTIPLE_CHOICE") && q.options && (
-              <div className="space-y-2">
+              <div
+                data-option-layout={useTwoColOptions ? "2-col" : "1-col"}
+                className={
+                  useTwoColOptions
+                    ? "grid grid-cols-2 gap-1.5"
+                    : "space-y-1.5"
+                }
+              >
                 {q.options.map((opt, i) => {
                   const letter = String.fromCharCode(65 + i);
                   const safeOptImg = getSafeImageUrl(q.optionImages?.[i]);
@@ -163,32 +213,32 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
                     });
                   }
                   return (
-                    <div 
-                      key={i} 
-                      className={`p-3 rounded-lg border text-sm flex items-baseline justify-between gap-2 ${
-                        isCorrect 
-                          ? "border-emerald-300 bg-emerald-50 text-emerald-900 font-bold" 
+                    <div
+                      key={i}
+                      className={`px-2.5 py-1.5 rounded-md border text-[8.5pt] flex items-center justify-between gap-2 ${
+                        isCorrect
+                          ? "print-bg-green border-emerald-300 bg-emerald-50 text-emerald-900 font-bold"
                           : "border-slate-200 bg-white text-slate-700"
                       }`}
                     >
-                      <div className="flex items-baseline gap-3 flex-1 min-w-0">
-                        <span className={`font-bold shrink-0 ${isCorrect ? "text-emerald-700" : "text-slate-500"}`}>
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <span className={`font-bold shrink-0 leading-none ${isCorrect ? "text-emerald-700" : "text-slate-500"}`}>
                           {letter}.
                         </span>
                         <div className="flex-1 min-w-0 space-y-1">
-                          <div className="option-content" dangerouslySetInnerHTML={{ __html: renderPrintHtml(opt) }} />
+                          <div className="option-content leading-snug" dangerouslySetInnerHTML={{ __html: renderPrintHtml(opt) }} />
                           {safeOptImg && (
                             <img
                               src={safeOptImg}
                               alt={`Opsi ${letter}`}
-                              className="max-h-28 max-w-full object-contain rounded border border-slate-200 bg-white p-0.5"
+                              className="max-h-24 max-w-full object-contain rounded border border-slate-200 bg-white p-0.5"
                               referrerPolicy="no-referrer"
                             />
                           )}
                         </div>
                       </div>
                       {isCorrect && (
-                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200">
+                        <span className="shrink-0 text-[7.5pt] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded border border-emerald-200 whitespace-nowrap">
                           Kunci Benar
                         </span>
                       )}
@@ -197,13 +247,13 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
                 })}
               </div>
             )}
-            
+
             {q.questionType === "TRUE_FALSE" && (q.trueFalseRows || (q as any).true_false_rows) && (
-              <table className="w-full text-xs mt-2 border-collapse border border-slate-200">
+              <table className="w-full text-[8.5pt] mt-1.5 border-collapse border border-slate-200">
                 <thead>
                   <tr className="bg-slate-50">
-                    <th className="border border-slate-200 p-2 text-left font-bold">Pernyataan</th>
-                    <th className="border border-slate-200 p-2 text-center font-bold w-24">Jawaban</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left font-bold">Pernyataan</th>
+                    <th className="border border-slate-200 px-2 py-1 text-center font-bold w-24">Jawaban</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -211,8 +261,8 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
                     const isTrue = row.answer === true || String(row.answer).toLowerCase() === "true" || String(row.answer).toLowerCase() === "benar" || String(row.answer) === "1";
                     return (
                       <tr key={i}>
-                        <td className="border border-slate-200 p-2 option-content" dangerouslySetInnerHTML={{ __html: renderPrintHtml(row.text) }} />
-                        <td className={`border border-slate-200 p-2 text-center font-bold ${isTrue ? "text-emerald-600 bg-emerald-50" : "text-red-500 bg-red-50"}`}>
+                        <td className="border border-slate-200 px-2 py-1 option-content" dangerouslySetInnerHTML={{ __html: renderPrintHtml(row.text) }} />
+                        <td className={`border border-slate-200 px-2 py-1 text-center font-bold ${isTrue ? "print-bg-green text-emerald-700 bg-emerald-50" : "print-bg-red text-rose-700 bg-rose-50"}`}>
                           {isTrue
                             ? (q.categoryLabels && q.categoryLabels[0]) || "Benar"
                             : (q.categoryLabels && q.categoryLabels[1]) || "Salah"}
@@ -223,45 +273,45 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
                 </tbody>
               </table>
             )}
-            
+
             {q.questionType === "MATCHING" && (q.matchingPairs || (q as any).matching_pairs) && (
-              <table className="w-full text-xs mt-2 border-collapse border border-slate-200">
+              <table className="w-full text-[8.5pt] mt-1.5 border-collapse border border-slate-200">
                 <thead>
                   <tr className="bg-slate-50">
-                    <th className="border border-slate-200 p-2 text-left font-bold w-1/2">Kiri</th>
-                    <th className="border border-slate-200 p-2 text-left font-bold w-1/2">Kanan (Pasangan)</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left font-bold w-1/2">Kiri</th>
+                    <th className="border border-slate-200 px-2 py-1 text-left font-bold w-1/2">Kanan (Pasangan)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(q.matchingPairs || (q as any).matching_pairs || []).map((pair: any, i: number) => (
                     <tr key={i}>
-                      <td className="border border-slate-200 p-2 option-content" dangerouslySetInnerHTML={{ __html: renderPrintHtml(pair.left) }} />
-                      <td className="border border-slate-200 p-2 font-bold text-emerald-600 bg-emerald-50 option-content" dangerouslySetInnerHTML={{ __html: renderPrintHtml(pair.right) }} />
+                      <td className="border border-slate-200 px-2 py-1 option-content" dangerouslySetInnerHTML={{ __html: renderPrintHtml(pair.left) }} />
+                      <td className="border border-slate-200 px-2 py-1 font-bold print-bg-green text-emerald-700 bg-emerald-50 option-content" dangerouslySetInnerHTML={{ __html: renderPrintHtml(pair.right) }} />
                     </tr>
                   ))}
                 </tbody>
               </table>
             )}
-            
+
             {(q.questionType === "FILL_IN_THE_BLANK" || q.questionType === "ESSAY") && (
-              <div className="mt-4 p-3 bg-emerald-50 border border-emerald-100 rounded-lg">
-                <p className="text-[10px] font-bold text-emerald-600 uppercase mb-1">Kunci Jawaban</p>
+              <div className="mt-2 p-2.5 bg-emerald-50 border border-emerald-100 rounded-md">
+                <p className="text-[8pt] font-bold text-emerald-700 uppercase mb-1">Kunci Jawaban</p>
                 {q.questionType === "FILL_IN_THE_BLANK" ? (
-                   <div className="flex flex-wrap gap-2 mt-1">
+                   <div className="flex flex-wrap gap-1.5 mt-1">
                      {parseList(q.correctAnswer || (q as any).correct_answer || "Tidak ada").map((ans, i) => (
-                       <span key={i} className="px-2 py-1 bg-emerald-100 text-emerald-800 rounded border border-emerald-200 text-sm font-bold option-content" dangerouslySetInnerHTML={{ __html: renderPrintHtml(ans) }} />
+                       <span key={i} className="px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded border border-emerald-200 text-[8.5pt] font-bold option-content" dangerouslySetInnerHTML={{ __html: renderPrintHtml(ans) }} />
                      ))}
                    </div>
                 ) : (
-                  <div className="text-emerald-900 text-sm font-medium prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: renderPrintHtml(q.correctAnswer || (q as any).correct_answer || "Tidak ada") }} />
+                  <div className="text-emerald-900 text-[8.5pt] font-medium max-w-none" dangerouslySetInnerHTML={{ __html: renderPrintHtml(q.correctAnswer || (q as any).correct_answer || "Tidak ada") }} />
                 )}
               </div>
             )}
 
             {(q.explanation || (q as any).solution || (q as any).pembahasan) && (
-              <div className="mt-3 p-3 bg-blue-50/50 border border-blue-100 rounded-lg">
-                <p className="text-[10px] font-bold text-blue-700 uppercase mb-1">Pembahasan Soal:</p>
-                <div className="text-slate-700 text-xs prose prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: renderPrintHtml(q.explanation || (q as any).solution || (q as any).pembahasan) }} />
+              <div className="mt-2 px-2.5 py-1.5 bg-blue-50/50 border border-blue-100 rounded-md">
+                <p className="text-[7.5pt] font-bold text-blue-700 uppercase mb-0.5">Pembahasan Soal:</p>
+                <div className="print-soal-content text-slate-700 text-[8pt] leading-[1.4] max-w-none [&_p]:mb-1 [&_p:last-child]:mb-0" dangerouslySetInnerHTML={{ __html: renderPrintHtml(q.explanation || (q as any).solution || (q as any).pembahasan) }} />
               </div>
             )}
           </div>

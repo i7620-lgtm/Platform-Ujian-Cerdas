@@ -60,21 +60,21 @@ export const PrintStudentsRecap: React.FC<PrintStudentsRecapProps> = ({
   }
 
   return (
-    <div className="space-y-4">
-      <h3 className="font-bold text-sm uppercase tracking-wider mb-3 border-l-4 border-slate-800 pl-2 break-after-avoid">
+    <div className="space-y-3">
+      <h3 className="font-bold text-xs uppercase tracking-wider mb-2 border-l-4 border-slate-800 pl-2 break-after-avoid">
         Rekap Nilai &amp; Hasil Pengerjaan Siswa ({results.length} Siswa)
       </h3>
 
-      <table className="w-full text-[9.5pt] border-collapse border border-slate-400">
+      <table className="print-students-table w-full text-[8.5pt] border-collapse border border-slate-400">
         <thead className="bg-slate-100">
           <tr>
-            <th className="border border-slate-400 px-2 py-1.5 text-center w-9">No</th>
-            <th className="border border-slate-400 px-2 py-1.5 text-left">Nama Siswa</th>
-            <th className="border border-slate-400 px-2 py-1.5 text-left">Sekolah / Kelas</th>
-            <th className="border border-slate-400 px-2 py-1.5 text-center w-14">Nilai</th>
-            <th className="border border-slate-400 px-2 py-1.5 text-center w-20">B / S / K</th>
-            <th className="border border-slate-400 px-2 py-1.5 text-center w-16">Waktu</th>
-            <th className="border border-slate-400 px-2 py-1.5 text-center w-20">Aktivitas</th>
+            <th className="border border-slate-400 px-1.5 py-1 text-center w-8 whitespace-nowrap">No</th>
+            <th className="border border-slate-400 px-2 py-1 text-left">Nama Siswa</th>
+            <th className="border border-slate-400 px-2 py-1 text-left w-36">Sekolah / Kelas</th>
+            <th className="border border-slate-400 px-1.5 py-1 text-center w-11 whitespace-nowrap">Nilai</th>
+            <th className="border border-slate-400 px-1.5 py-1 text-center w-24 whitespace-nowrap">B / S / K</th>
+            <th className="border border-slate-400 px-1.5 py-1 text-center w-16 whitespace-nowrap">Waktu</th>
+            <th className="border border-slate-400 px-1.5 py-1 text-center w-16 whitespace-nowrap">Aktivitas</th>
           </tr>
         </thead>
         <tbody>
@@ -84,7 +84,7 @@ export const PrintStudentsRecap: React.FC<PrintStudentsRecapProps> = ({
                 <tr className="bg-slate-100 avoid-break">
                   <td
                     colSpan={7}
-                    className="border border-slate-400 px-2 py-1 text-[9pt] font-bold uppercase text-slate-800"
+                    className="border border-slate-400 px-2 py-1 text-[8.5pt] font-bold uppercase text-slate-800"
                   >
                     Sekolah: {school} ({rows.length} Siswa)
                   </td>
@@ -105,45 +105,50 @@ export const PrintStudentsRecap: React.FC<PrintStudentsRecapProps> = ({
                       ? "print-bg-orange"
                       : "print-bg-red";
                 const logCount = r.activityLog?.length || 0;
+                const rawClass = String(r.student.class || "-").trim();
+                const classLabel =
+                  rawClass === "-" || /^kelas\b/i.test(rawClass)
+                    ? rawClass
+                    : `Kelas ${rawClass}`;
 
                 return (
                   <tr
                     key={`${r.student.studentId}-${idx}`}
                     className="avoid-break"
                   >
-                    <td className="border border-slate-400 px-2 py-1 text-center font-mono">
+                    <td className="border border-slate-400 px-1.5 py-0.5 text-center font-mono tabular-nums whitespace-nowrap">
                       {rowNo}
                     </td>
-                    <td className="border border-slate-400 px-2 py-1 font-semibold text-slate-900">
-                      <div>{r.student.fullName}</div>
+                    <td className="border border-slate-400 px-2 py-0.5 font-semibold text-slate-900">
+                      <div className="leading-tight">{r.student.fullName}</div>
                       {r.student.absentNumber && (
-                        <div className="text-[8pt] text-slate-500">
+                        <div className="text-[7.5pt] font-normal text-slate-500 leading-tight tabular-nums">
                           No. Absen: {r.student.absentNumber}
                         </div>
                       )}
                     </td>
-                    <td className="border border-slate-400 px-2 py-1 text-slate-700">
-                      <div className="font-medium">
+                    <td className="border border-slate-400 px-2 py-0.5 text-slate-700">
+                      <div className="font-medium leading-tight">
                         {r.student.schoolName || "Tanpa Sekolah"}
                       </div>
-                      <div className="text-[8pt] text-slate-500">
-                        Kelas {r.student.class || "-"}
+                      <div className="text-[7.5pt] text-slate-500 leading-tight">
+                        {classLabel}
                       </div>
                     </td>
                     <td
-                      className={`border border-slate-400 px-2 py-1 text-center font-black ${scoreClass}`}
+                      className={`border border-slate-400 px-1.5 py-0.5 text-center font-black tabular-nums whitespace-nowrap ${scoreClass}`}
                     >
                       {score}
                     </td>
-                    <td className="border border-slate-400 px-2 py-1 text-center font-mono">
+                    <td className="border border-slate-400 px-1.5 py-0.5 text-center font-mono tabular-nums whitespace-nowrap">
                       {correct} / {wrong} / {empty}
                     </td>
-                    <td className="border border-slate-400 px-2 py-1 text-center font-mono">
+                    <td className="border border-slate-400 px-1.5 py-0.5 text-center font-mono tabular-nums whitespace-nowrap">
                       {r.completionTime ? formatDuration(r.completionTime) : "-"}
                     </td>
-                    <td className="border border-slate-400 px-2 py-1 text-center">
+                    <td className="border border-slate-400 px-1.5 py-0.5 text-center whitespace-nowrap">
                       {logCount > 0 ? (
-                        <span className="font-bold text-amber-800">
+                        <span className="font-bold text-amber-800 tabular-nums">
                           {logCount} Log
                         </span>
                       ) : (

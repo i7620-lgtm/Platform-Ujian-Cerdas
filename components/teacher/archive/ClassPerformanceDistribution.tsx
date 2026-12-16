@@ -371,7 +371,7 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
 
   // Calculate coordinates for SVG Box Plot on a 0-100 scale
   const boxPlotSvgWidth = 720;
-  const boxPlotSvgHeight = 132;
+  const boxPlotSvgHeight = printMode ? 116 : 132;
   const paddingLeft = 52;
   const paddingRight = 52;
   const usableWidth = boxPlotSvgWidth - paddingLeft - paddingRight;
@@ -381,8 +381,8 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
     return paddingLeft + (clamped / 100) * usableWidth;
   };
 
-  const boxY = 32;
-  const boxHeight = 44;
+  const boxY = printMode ? 24 : 32;
+  const boxHeight = printMode ? 38 : 44;
   const boxCenterY = boxY + boxHeight / 2;
 
   const whiskerMinX = scoreToX(stats.whiskerMin);
@@ -395,11 +395,11 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
 
   const renderStaticHistogramSvg = () => {
     const svgW = 680;
-    const svgH = 264;
+    const svgH = printMode ? 215 : 264;
     const padL = 50;
     const padR = 18;
-    const padT = 26;
-    const padB = 44;
+    const padT = printMode ? 20 : 26;
+    const padB = printMode ? 38 : 44;
     const plotW = svgW - padL - padR;
     const plotH = svgH - padT - padB;
 
@@ -525,20 +525,26 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
     <div
       className={
         printMode
-          ? "bg-white rounded-2xl p-4 border border-slate-200 space-y-5 text-slate-900"
+          ? "bg-white rounded-xl p-3 border border-slate-200 space-y-3 text-slate-900"
           : "bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 shadow-sm space-y-6"
       }
     >
       {/* Header and View Mode Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+      <div
+        className={
+          printMode
+            ? "flex items-center justify-between gap-3 pb-2.5 border-b border-slate-100"
+            : "flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800"
+        }
+      >
         <div>
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center justify-center p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" className="lucide h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
               </svg>
             </span>
-            <h4 className="font-bold text-slate-800 dark:text-slate-100 text-base">
+            <h4 className={`font-bold text-slate-800 dark:text-slate-100 ${printMode ? "text-sm" : "text-base"}`}>
               Distribusi Sebaran Skor Siswa
             </h4>
           </div>
@@ -588,93 +594,135 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
       </div>
 
       {/* KPI Quick Badges - Guaranteed identical 3-row layout and uniform heights */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div
+        className={
+          printMode
+            ? "grid grid-cols-6 gap-2"
+            : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"
+        }
+      >
         {/* 1. Rata-rata */}
-        <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]">
-          <div className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" title="Rata-rata Kelas (Mean)">
+        <div
+          className={
+            printMode
+              ? "p-2 bg-slate-50 rounded-lg border border-slate-200 flex flex-col justify-between h-[74px]"
+              : "p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]"
+          }
+        >
+          <div className={`${printMode ? "h-4 text-[9px]" : "h-6 text-[11px]"} flex items-center font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate`} title="Rata-rata Kelas (Mean)">
             Rata-rata Kelas
           </div>
-          <div className="h-8 flex items-baseline my-0.5">
-            <span className="text-xl font-black text-indigo-600 dark:text-indigo-400 leading-none">
+          <div className={`${printMode ? "h-6" : "h-8"} flex items-baseline my-0.5`}>
+            <span className={`${printMode ? "text-lg" : "text-xl"} font-black text-indigo-600 dark:text-indigo-400 leading-none tabular-nums`}>
               {stats.mean}
             </span>
           </div>
-          <div className="h-4 flex items-center text-[10px] text-slate-400 dark:text-slate-400 truncate" title={`Std Dev: ±${stats.stdDev}`}>
+          <div className={`h-4 flex items-center ${printMode ? "text-[9px]" : "text-[10px]"} text-slate-500 dark:text-slate-400 truncate tabular-nums`} title={`Std Dev: ±${stats.stdDev}`}>
             Std Dev: ±{stats.stdDev}
           </div>
         </div>
 
         {/* 2. Median */}
-        <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]">
-          <div className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" title="Nilai Median (Kuartil 2)">
+        <div
+          className={
+            printMode
+              ? "p-2 bg-slate-50 rounded-lg border border-slate-200 flex flex-col justify-between h-[74px]"
+              : "p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]"
+          }
+        >
+          <div className={`${printMode ? "h-4 text-[9px]" : "h-6 text-[11px]"} flex items-center font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate`} title="Nilai Median (Kuartil 2)">
             Nilai Median
           </div>
-          <div className="h-8 flex items-baseline my-0.5">
-            <span className="text-xl font-black text-amber-600 dark:text-amber-400 leading-none">
+          <div className={`${printMode ? "h-6" : "h-8"} flex items-baseline my-0.5`}>
+            <span className={`${printMode ? "text-lg" : "text-xl"} font-black text-amber-600 dark:text-amber-400 leading-none tabular-nums`}>
               {stats.median}
             </span>
           </div>
-          <div className="h-4 flex items-center text-[10px] text-slate-400 dark:text-slate-400 truncate" title="Nilai Tengah (50%)">
+          <div className={`h-4 flex items-center ${printMode ? "text-[9px]" : "text-[10px]"} text-slate-500 dark:text-slate-400 truncate`} title="Nilai Tengah (50%)">
             Nilai Tengah (Q2)
           </div>
         </div>
 
         {/* 3. Rentang IQR */}
-        <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]">
-          <div className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" title="Rentang Interkuartil (Q1 - Q3)">
+        <div
+          className={
+            printMode
+              ? "p-2 bg-slate-50 rounded-lg border border-slate-200 flex flex-col justify-between h-[74px]"
+              : "p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]"
+          }
+        >
+          <div className={`${printMode ? "h-4 text-[9px]" : "h-6 text-[11px]"} flex items-center font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate`} title="Rentang Interkuartil (Q1 - Q3)">
             Rentang IQR
           </div>
-          <div className="h-8 flex items-baseline my-0.5">
-            <span className="text-xl font-black text-slate-800 dark:text-slate-100 leading-none">
+          <div className={`${printMode ? "h-6" : "h-8"} flex items-baseline my-0.5`}>
+            <span className={`${printMode ? "text-lg" : "text-xl"} font-black text-slate-800 dark:text-slate-100 leading-none tabular-nums`}>
               {stats.iqr}
             </span>
           </div>
-          <div className="h-4 flex items-center text-[10px] text-slate-400 dark:text-slate-400 truncate" title={`Q1: ${stats.q1} • Q3: ${stats.q3}`}>
+          <div className={`h-4 flex items-center ${printMode ? "text-[9px]" : "text-[10px]"} text-slate-500 dark:text-slate-400 truncate tabular-nums`} title={`Q1: ${stats.q1} • Q3: ${stats.q3}`}>
             Q1: {stats.q1} • Q3: {stats.q3}
           </div>
         </div>
 
         {/* 4. Min & Max */}
-        <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]">
-          <div className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" title="Rentang Skor Minimum - Maksimum">
+        <div
+          className={
+            printMode
+              ? "p-2 bg-slate-50 rounded-lg border border-slate-200 flex flex-col justify-between h-[74px]"
+              : "p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]"
+          }
+        >
+          <div className={`${printMode ? "h-4 text-[9px]" : "h-6 text-[11px]"} flex items-center font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate`} title="Rentang Skor Minimum - Maksimum">
             Skor Min - Max
           </div>
-          <div className="h-8 flex items-baseline my-0.5">
-            <span className="text-xl font-black text-slate-800 dark:text-slate-100 leading-none">
+          <div className={`${printMode ? "h-6" : "h-8"} flex items-baseline my-0.5`}>
+            <span className={`${printMode ? "text-lg" : "text-xl"} font-black text-slate-800 dark:text-slate-100 leading-none tabular-nums`}>
               {stats.min} - {stats.max}
             </span>
           </div>
-          <div className="h-4 flex items-center text-[10px] text-slate-400 dark:text-slate-400 truncate" title={`Rentang Skor Total: ${stats.max - stats.min} Poin`}>
+          <div className={`h-4 flex items-center ${printMode ? "text-[9px]" : "text-[10px]"} text-slate-500 dark:text-slate-400 truncate tabular-nums`} title={`Rentang Skor Total: ${stats.max - stats.min} Poin`}>
             Rentang: {stats.max - stats.min} Poin
           </div>
         </div>
 
         {/* 5. Ketuntasan */}
-        <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]">
-          <div className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" title={`Ketuntasan Siswa (KKM ${stats.kkmVal})`}>
+        <div
+          className={
+            printMode
+              ? "p-2 bg-slate-50 rounded-lg border border-slate-200 flex flex-col justify-between h-[74px]"
+              : "p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]"
+          }
+        >
+          <div className={`${printMode ? "h-4 text-[9px]" : "h-6 text-[11px]"} flex items-center font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate`} title={`Ketuntasan Siswa (KKM ${stats.kkmVal})`}>
             Ketuntasan
           </div>
-          <div className="h-8 flex items-baseline my-0.5">
-            <span className={`text-xl font-black leading-none ${stats.passRate >= 75 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+          <div className={`${printMode ? "h-6" : "h-8"} flex items-baseline my-0.5`}>
+            <span className={`${printMode ? "text-lg" : "text-xl"} font-black leading-none tabular-nums ${stats.passRate >= 75 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
               {stats.passRate}%
             </span>
           </div>
-          <div className="h-4 flex items-center text-[10px] text-slate-400 dark:text-slate-400 truncate" title={`${stats.passedCount} dari ${stats.count} Siswa Tuntas (KKM ${stats.kkmVal})`}>
+          <div className={`h-4 flex items-center ${printMode ? "text-[9px]" : "text-[10px]"} text-slate-500 dark:text-slate-400 truncate tabular-nums`} title={`${stats.passedCount} dari ${stats.count} Siswa Tuntas (KKM ${stats.kkmVal})`}>
             {stats.passedCount}/{stats.count} Tuntas (KKM {stats.kkmVal})
           </div>
         </div>
 
         {/* 6. Pencilan (Outlier) */}
-        <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]">
-          <div className="h-6 flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate" title="Siswa Pencilan di Luar Batas 1.5 × IQR">
+        <div
+          className={
+            printMode
+              ? "p-2 bg-slate-50 rounded-lg border border-slate-200 flex flex-col justify-between h-[74px]"
+              : "p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]"
+          }
+        >
+          <div className={`${printMode ? "h-4 text-[9px]" : "h-6 text-[11px]"} flex items-center font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate`} title="Siswa Pencilan di Luar Batas 1.5 × IQR">
             Siswa Pencilan
           </div>
-          <div className="h-8 flex items-baseline my-0.5">
-            <span className="text-xl font-black text-purple-600 dark:text-purple-400 leading-none">
+          <div className={`${printMode ? "h-6" : "h-8"} flex items-baseline my-0.5`}>
+            <span className={`${printMode ? "text-lg" : "text-xl"} font-black text-purple-600 dark:text-purple-400 leading-none tabular-nums`}>
               {stats.allOutliers.length}
             </span>
           </div>
-          <div className="h-4 flex items-center text-[10px] text-slate-400 dark:text-slate-400 truncate" title={stats.allOutliers.length > 0 ? `${stats.allOutliers.length} Siswa Perlu Pembinaan` : "Sebaran Skor Merata"}>
+          <div className={`h-4 flex items-center ${printMode ? "text-[9px]" : "text-[10px]"} text-slate-500 dark:text-slate-400 truncate`} title={stats.allOutliers.length > 0 ? `${stats.allOutliers.length} Siswa Perlu Pembinaan` : "Sebaran Skor Merata"}>
             {stats.allOutliers.length > 0 ? "Perlu Pembinaan" : "Sebaran Merata"}
           </div>
         </div>
@@ -1049,10 +1097,16 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
           </div>
 
           {/* Outlier Explanation Card */}
-          <div className="p-3.5 bg-slate-50/80 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-800 text-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div
+            className={
+              printMode
+                ? "p-2.5 bg-slate-50/80 rounded-xl border border-slate-200 text-xs flex items-center justify-between gap-3 break-inside-avoid"
+                : "p-3.5 bg-slate-50/80 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-800 text-xs flex flex-col md:flex-row md:items-center justify-between gap-3"
+            }
+          >
             <div className="space-y-1">
               <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-purple-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" className="lucide h-4 w-4 text-purple-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
                 {stats.allOutliers.length > 0 ? (

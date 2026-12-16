@@ -213,12 +213,17 @@ describe("Archive Print Tab Scoping & Readiness", () => {
     expect(studentsView.container.textContent).not.toContain("Naskah Soal, Kunci Jawaban");
     studentsView.unmount();
 
-    // 3. CLASS_ANALYSIS tab: prints class comparison table only
+    // 3. CLASS_ANALYSIS tab: prints class comparison table with Indonesian labels & SVG chart
     const classView = await renderIntoContainer(
       <ArchivePrintLayout {...baseProps} activeTab="CLASS_ANALYSIS" />,
     );
     expect(classView.container.textContent).toContain("Analisis Perbandingan Performa Kelas");
     expect(classView.container.textContent).toContain("6A");
+    expect(classView.container.textContent).toContain("Pilihan Ganda");
+    expect(classView.container.textContent).not.toContain("MUL:");
+    expect(
+      classView.container.querySelector('[data-print-chart="class-comparison"] svg'),
+    ).not.toBeNull();
     expect(classView.container.textContent).not.toContain("Siswa 18");
     classView.unmount();
 
@@ -538,5 +543,169 @@ describe("Archive Print Tab Scoping & Readiness", () => {
     expect(submittedConfig.contentMode).toBe("FULL_ARCHIVE");
     expect(submittedConfig.sections).toEqual(ALL_ARCHIVE_PRINT_SECTIONS);
     modalView.unmount();
+  });
+
+  it("applies responsive print layout refinements across QuestionBank, StudentsRecap, ItemDifficulty, ClassAnalysis, and AIAnalysis", async () => {
+    const richExam: Exam = {
+      ...mockExam,
+      questions: [
+        ...mockExam.questions,
+        {
+          id: "q-long",
+          questionType: "MULTIPLE_CHOICE",
+          questionText: "<p>Pilihlah pernyataan yang benar berdasarkan bacaan.</p>",
+          options: [
+            "Pernyataan panjang pertama yang menjelaskan secara rinci tentang proses daur ulang sampah organik dan anorganik di sekolah.",
+            "Pernyataan panjang kedua yang membahas dampak pencemaran air sungai terhadap ekosistem sekitar.",
+          ],
+          correctAnswer: "0",
+        },
+        {
+          id: "q-complex",
+          questionType: "COMPLEX_MULTIPLE_CHOICE",
+          questionText: "<p>Pilih lebih dari satu pernyataan yang tepat.</p>",
+          options: [
+            "Siswa mengumpulkan sampah plastik setiap hari Jumat untuk didaur ulang",
+            "Kegiatan kerja bakti dilaksanakan bersama seluruh warga sekolah",
+          ],
+          correctAnswer: JSON.stringify([
+            "Siswa mengumpulkan sampah plastik setiap hari Jumat untuk didaur ulang",
+            "Kegiatan kerja bakti dilaksanakan bersama seluruh warga sekolah",
+          ]),
+        },
+        {
+          id: "q-tf",
+          questionType: "TRUE_FALSE",
+          questionText: "<p>Tentukan benar atau salah pernyataan berikut.</p>",
+          trueFalseRows: [
+            { text: "Air mendidih pada suhu 100 derajat Celcius.", answer: true },
+          ],
+          correctAnswer: JSON.stringify({ 0: true }),
+        },
+      ],
+    };
+
+    const classPrefixedResults: Result[] = mockResults.map((r, i) => ({
+      ...r,
+      answers: {
+        ...r.answers,
+        "q-tf": JSON.stringify({ 0: true }),
+      },
+      student: {
+        ...r.student,
+        class: i === 0 ? "Kelas 6 Sesi 1" : r.student.class,
+      },
+    }));
+
+    const layoutView = await renderIntoContainer(
+      <ArchivePrintLayout
+        activeTab="DETAIL"
+        exam={richExam}
+        allResults={classPrefixedResults}
+        filteredResults={classPrefixedResults}
+        selectedSchool="ALL"
+        selectedClass="ALL"
+        averageScore={76}
+        highestScore={85}
+        lowestScore={65}
+        totalStudents={classPrefixedResults.length}
+        averageCompletionTime={685}
+        categoryStats={[{ name: "Bilangan", percentage: 67 }]}
+        levelStats={[{ name: "L2", percentage: 67 }]}
+        questionTypeStats={[
+          { type: "MULTIPLE_CHOICE", typeName: "Pilihan Ganda", percentage: 67 },
+          { type: "COMPLEX_MULTIPLE_CHOICE", typeName: "PG Kompleks", percentage: 50 },
+          { type: "TRUE_FALSE", typeName: "Benar / Salah", percentage: 80 },
+        ]}
+        uniqueSchools={["SD Negeri 2 Padangsambian"]}
+        questionAnalysisData={[
+          {
+            id: "q-1",
+            correctRate: 85,
+            options: ["1", "2", "3", "4"],
+            distribution: { "0": 15, "1": 3 },
+          },
+          {
+            id: "q-complex",
+            correctRate: 45,
+            distribution: {
+              [JSON.stringify([
+                "Siswa mengumpulkan sampah plastik setiap hari Jumat untuk didaur ulang",
+                "Kegiatan kerja bakti dilaksanakan bersama seluruh warga sekolah",
+              ])]: 8,
+            },
+          },
+        ]}
+        classAnalysisData={[
+          {
+            schoolName: "SD Negeri 2 Padangsambian",
+            className: "Kelas 6 Sesi 1",
+            studentCount: 10,
+            averageScore: 85,
+            averageTime: 645,
+            lowestScore: 70,
+            highestScore: 95,
+            passRate: 90,
+            passCount: 9,
+            questionTypeStats: [
+              { type: "MULTIPLE_CHOICE", typeName: "Pilihan Ganda", percentage: 80 },
+              { type: "COMPLEX_MULTIPLE_CHOICE", typeName: "PG Kompleks", percentage: 60 },
+              { type: "TRUE_FALSE", typeName: "Benar / Salah", percentage: 75 },
+            ],
+          },
+        ]}
+        ai_analyses={{
+          OVERALL: "# LAPORAN ANALISIS ANALISIS UMUM (SEMUA KELAS)\n\nRingkasan performa.",
+        }}
+        printConfig={{
+          dataScope: "ALL_OVERALL",
+          schoolTarget: "ALL_SPLIT",
+          classTarget: "ALL_SPLIT",
+          contentMode: "FULL_ARCHIVE",
+          sections: { ...ALL_ARCHIVE_PRINT_SECTIONS },
+        }}
+      />,
+    );
+
+    // 1. Detail Soal: short options use 2-col, long options use 1-col
+    const optionLayouts = Array.from(
+      layoutView.container.querySelectorAll("[data-option-layout]"),
+    ).map((el) => el.getAttribute("data-option-layout"));
+    expect(optionLayouts).toContain("2-col");
+    expect(optionLayouts).toContain("1-col");
+
+    // 2. Rekap Siswa: avoids duplicate "Kelas Kelas ..." and marks compact table
+    expect(layoutView.container.querySelector(".print-students-table")).not.toBeNull();
+    expect(layoutView.container.textContent).toContain("Kelas 6 Sesi 1");
+    expect(layoutView.container.textContent).not.toContain("Kelas Kelas 6 Sesi 1");
+
+    // 3. Analisis Butir Soal: short options stay compact, long complex items expand to col-span-2
+    const wideItem = layoutView.container.querySelector('[data-item-layout="wide"]');
+    const compactItem = layoutView.container.querySelector('[data-item-layout="compact"]');
+    expect(compactItem).not.toBeNull();
+    expect(wideItem).not.toBeNull();
+    expect(wideItem?.className).toContain("col-span-2");
+
+    // 4. Analisis Perbandingan Kelas: full Indonesian type names and SVG bar chart
+    expect(layoutView.container.textContent).toContain("Pilihan Ganda");
+    expect(layoutView.container.textContent).toContain("PG Kompleks");
+    expect(layoutView.container.textContent).toContain("Benar / Salah");
+    expect(layoutView.container.textContent).not.toContain("MUL:");
+    expect(layoutView.container.textContent).not.toContain("TRU:");
+    expect(layoutView.container.textContent).not.toContain("COM:");
+    expect(
+      layoutView.container.querySelector('[data-print-chart="class-comparison"] svg'),
+    ).not.toBeNull();
+
+    // 5. Laporan AI: title deduplicated, distribution outside .prose and without avoid-break-inside
+    expect(layoutView.container.textContent).toContain("LAPORAN ANALISIS UMUM (SEMUA KELAS)");
+    expect(layoutView.container.textContent).not.toContain("LAPORAN ANALISIS ANALISIS");
+    const distEl = layoutView.container.querySelector('[data-print-distribution="true"]');
+    expect(distEl).not.toBeNull();
+    expect(distEl?.closest(".prose")).toBeNull();
+    expect(distEl?.closest(".print-question-text")).toBeNull();
+    expect(distEl?.className).not.toContain("avoid-break-inside");
+
+    layoutView.unmount();
   });
 });
