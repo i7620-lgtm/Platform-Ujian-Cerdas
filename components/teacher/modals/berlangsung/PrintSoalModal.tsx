@@ -784,11 +784,10 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
             font-weight: 700 !important;
           }
 
-          .print-soal-content img:not(.school-letterhead-root *),
-          .print-soal-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *) {
-            max-width: 280px !important;
+          .print-soal-content img:not(.school-letterhead-root *) {
+            max-width: min(100%, 360px) !important;
             width: auto !important;
-            max-height: 220px !important;
+            max-height: 230px !important;
             height: auto !important;
             object-fit: contain !important;
             display: block !important;
@@ -796,6 +795,34 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
             border-radius: 4px !important;
             break-inside: avoid !important;
             page-break-inside: avoid !important;
+          }
+
+          .print-soal-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+            max-width: min(100%, 460px) !important;
+            width: auto !important;
+            max-height: 310px !important;
+            height: auto !important;
+            object-fit: contain !important;
+            display: block !important;
+            margin: 6px auto !important;
+            padding: 3px !important;
+            background-color: #ffffff !important;
+            border: 1px solid #e2e8f0 !important;
+            border-radius: 6px !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
+          }
+
+          .print-soal-content.print-hemat-kertas svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+            max-width: min(100%, 400px) !important;
+            max-height: 265px !important;
+          }
+
+          .print-soal-content .print-question-options img:not(.school-letterhead-root *),
+          .print-soal-content .print-question-options svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+            max-width: min(100%, 220px) !important;
+            max-height: 150px !important;
+            margin: 3px 0 !important;
           }
 
           .print-soal-content p:has(> img),
@@ -927,16 +954,41 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
           height: auto !important;
         }
 
-        .print-soal-content img:not(.school-letterhead-root *),
-        .print-soal-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *) {
-          max-width: 280px !important;
+        .print-soal-content img:not(.school-letterhead-root *) {
+          max-width: min(100%, 360px) !important;
           width: auto !important;
-          max-height: 220px !important;
+          max-height: 230px !important;
           height: auto !important;
           object-fit: contain !important;
           display: block !important;
           margin: 6px auto !important;
           border-radius: 4px !important;
+        }
+
+        .print-soal-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+          max-width: min(100%, 460px) !important;
+          width: auto !important;
+          max-height: 310px !important;
+          height: auto !important;
+          object-fit: contain !important;
+          display: block !important;
+          margin: 6px auto !important;
+          padding: 3px !important;
+          background-color: #ffffff !important;
+          border: 1px solid #e2e8f0 !important;
+          border-radius: 6px !important;
+        }
+
+        .print-soal-content.print-hemat-kertas svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+          max-width: min(100%, 400px) !important;
+          max-height: 265px !important;
+        }
+
+        .print-soal-content .print-question-options img:not(.school-letterhead-root *),
+        .print-soal-content .print-question-options svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+          max-width: min(100%, 220px) !important;
+          max-height: 150px !important;
+          margin: 3px 0 !important;
         }
 
         .print-soal-content p:has(> img),
@@ -1066,9 +1118,13 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
             width: auto !important;
             height: auto !important;
           }
-          .print-soal-content img:not(.school-letterhead-root *),
-          .print-soal-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *) {
-            max-width: min(280px, 100%) !important;
+          .print-soal-content img:not(.school-letterhead-root *) {
+            max-width: min(320px, 100%) !important;
+            height: auto !important;
+          }
+          .print-soal-content svg:not(.katex *):not(.lucide):not(.geometry-shape *):not(.geometry-shape):not(.school-letterhead-root *):not(.recharts-wrapper *):not([data-scene3d-viewer] *):not([data-chart-renderer] *) {
+            max-width: min(460px, 100%) !important;
+            max-height: 310px !important;
             height: auto !important;
           }
           .print-soal-content .katex-display {

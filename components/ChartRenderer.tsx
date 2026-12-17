@@ -104,8 +104,12 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox =
       return datasets.map((dataset, index) => ({
         value: dataset.label,
         color:
-          dataset.backgroundColor?.[0] ||
-          dataset.borderColor?.[0] ||
+          (Array.isArray(dataset.backgroundColor)
+            ? dataset.backgroundColor[0]
+            : dataset.backgroundColor) ||
+          (Array.isArray(dataset.borderColor)
+            ? dataset.borderColor[0]
+            : dataset.borderColor) ||
           COLORS[index % COLORS.length],
       }));
     }
@@ -254,7 +258,9 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox =
                   key={`bar-${dataset.label || "ds"}-${index}`}
                   dataKey={dataset.label}
                   fill={
-                    dataset.backgroundColor?.[0] ||
+                    (Array.isArray(dataset.backgroundColor)
+                      ? dataset.backgroundColor[0]
+                      : dataset.backgroundColor) ||
                     COLORS[index % COLORS.length]
                   }
                   maxBarSize={80}
@@ -323,7 +329,9 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox =
                   type="monotone"
                   dataKey={dataset.label}
                   stroke={
-                    dataset.borderColor?.[0] || COLORS[index % COLORS.length]
+                    (Array.isArray(dataset.borderColor)
+                      ? dataset.borderColor[0]
+                      : dataset.borderColor) || COLORS[index % COLORS.length]
                   }
                   strokeWidth={4}
                   dot={{ r: 6, strokeWidth: 2, fill: "#fff" }}

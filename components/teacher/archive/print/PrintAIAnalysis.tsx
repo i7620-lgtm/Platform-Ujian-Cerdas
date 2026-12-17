@@ -32,7 +32,11 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({
 
   const sanitizedContent = useMemo(() => {
     if (!content) return "";
-    return filterEvaluationSection(content, isTKA);
+    const filtered = filterEvaluationSection(content, isTKA);
+    return filtered.replace(
+      /^(#{1,6}\s+LAPORAN\s+ANALISIS)\s+ANALISIS\b/gim,
+      "$1",
+    );
   }, [content, isTKA]);
 
   let splitAnalysis = { before: "", after: "", splitFound: false };
@@ -153,8 +157,11 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({
   const renderDistribution = () => {
     if (results.length === 0) return null;
     return (
-      <div className="my-4 p-3 rounded-xl border border-slate-300 bg-slate-50/50 avoid-break-inside">
-        <div className="mb-3">
+      <div
+        data-print-distribution="true"
+        className="my-3 p-2.5 rounded-xl border border-slate-300 bg-slate-50/50"
+      >
+        <div className="mb-2">
           <h4 className="font-bold text-xs text-slate-900 uppercase tracking-wide">
             Visualisasi Sebaran Performa ({title})
           </h4>
@@ -172,7 +179,7 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({
   return (
     <div ref={containerRef} className="mb-6">
       {/* Header Badge matching ArchiveClassAnalysis */}
-      <div className="mb-5 p-3.5 rounded-xl bg-slate-50 border border-slate-300 flex items-center justify-between gap-3 avoid-break-inside">
+      <div className="mb-3 p-3 rounded-xl bg-slate-50 border border-slate-300 flex items-center justify-between gap-3 avoid-break-inside">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-sm">
             {isOverall ? "🌐" : "🏫"}
@@ -191,34 +198,47 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({
         )}
       </div>
 
-      <div key={sanitizedContent} className="prose prose-sm max-w-none text-slate-800 print-question-text">
-        {splitAnalysis.splitFound ? (
-          <>
+      {splitAnalysis.splitFound ? (
+        <>
+          <div
+            key={`${sanitizedContent}-before`}
+            className="prose prose-sm max-w-none text-slate-800 print-question-text"
+          >
             <div className="markdown-body">
               <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                 {splitAnalysis.before}
               </Markdown>
             </div>
-            {renderDistribution()}
-            {splitAnalysis.after && (
-              <div className="markdown-body mt-4">
+          </div>
+          {renderDistribution()}
+          {splitAnalysis.after && (
+            <div
+              key={`${sanitizedContent}-after`}
+              className="prose prose-sm max-w-none text-slate-800 print-question-text mt-3"
+            >
+              <div className="markdown-body">
                 <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                   {splitAnalysis.after}
                 </Markdown>
               </div>
-            )}
-          </>
-        ) : (
-          <>
-            {renderDistribution()}
-            <div className="markdown-body mt-4">
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {renderDistribution()}
+          <div
+            key={sanitizedContent}
+            className="prose prose-sm max-w-none text-slate-800 print-question-text mt-3"
+          >
+            <div className="markdown-body">
               <Markdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                 {sanitizedContent}
               </Markdown>
             </div>
-          </>
-        )}
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 };
