@@ -378,7 +378,7 @@ export const StudentExamIntroModal: React.FC<StudentExamIntroModalProps> = ({
                 className="w-full mt-2.5 py-2.5 px-4 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <ArrowLeftIcon className="w-4 h-4 shrink-0" />
-                <span>{isPreview ? "Kembali ke Dashboard Guru" : "Batal &amp; Kembali"}</span>
+                <span>{isPreview ? "Kembali ke Dashboard Guru" : "Batal & Kembali"}</span>
               </button>
             )}
           </div>
