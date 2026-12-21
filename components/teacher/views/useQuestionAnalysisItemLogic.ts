@@ -40,13 +40,16 @@ export const useQuestionAnalysisItemLogic = ({
     return q.correctAnswer || "";
   }, [q]);
 
-  const [tempKey, setTempKey] = useState(getInitialKey());
+  const initialKey = getInitialKey();
+  const [prevInitialKey, setPrevInitialKey] = useState(initialKey);
+  const [tempKey, setTempKey] = useState(initialKey);
   const [isSaving, setIsSaving] = useState(false);
 
   // Update tempKey when q changes (e.g. after save)
-  useEffect(() => {
-    setTempKey(getInitialKey());
-  }, [getInitialKey]);
+  if (initialKey !== prevInitialKey) {
+    setPrevInitialKey(initialKey);
+    setTempKey(initialKey);
+  }
 
   const handleSaveKey = async () => {
     if (onUpdateKey) {

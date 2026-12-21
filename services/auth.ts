@@ -114,8 +114,18 @@ export class AuthService {
         // Local cache fallback for instant offline/speed retrieval
         let cachedData: Record<string, any> = {};
         try {
-            const raw = localStorage.getItem(`${PROFILE_EXTENDED_PREFIX}${session.user.id}`);
-            if (raw) cachedData = JSON.parse(raw);
+            const cacheKey = `${PROFILE_EXTENDED_PREFIX}${session.user.id}`;
+            const raw = localStorage.getItem(cacheKey);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') {
+                    if ('password' in parsed) {
+                        delete parsed.password;
+                        localStorage.setItem(cacheKey, JSON.stringify(parsed));
+                    }
+                    cachedData = parsed;
+                }
+            }
         } catch {
             /* ignore malformed cache */
         }
@@ -211,42 +221,66 @@ export class AuthService {
         if (updates.aksaraBaliAlamat !== undefined) dbUpdates.aksara_bali_alamat = updates.aksaraBaliAlamat;
         if (updates.kopDividerStyle !== undefined) dbUpdates.kop_divider_style = updates.kopDividerStyle;
 
-        // Save immediately to local persistent cache for zero-latency retrieval
-        try {
-            const cacheKey = `${PROFILE_EXTENDED_PREFIX}${id}`;
-            const existingRaw = localStorage.getItem(cacheKey);
-            const currentCache = existingRaw ? JSON.parse(existingRaw) : {};
-            localStorage.setItem(cacheKey, JSON.stringify({ ...currentCache, ...updates }));
-        } catch (e) {
-            console.warn("Local storage cache warning:", e);
-        }
-
+        let dbUpdateSucceeded = Object.keys(dbUpdates).length === 0;
+        let dbErrorMessage = '';
         try {
             const { error } = await supabase
                 .from('profiles')
                 .update(dbUpdates)
                 .eq('id', id);
-            if (error) {
+            if (!error) {
+                dbUpdateSucceeded = true;
+            } else {
+                dbErrorMessage = error.message || '';
                 // If custom columns don't exist in SQL profiles table, fallback to core fields
                 const baseUpdates: Record<string, any> = {};
                 if (dbUpdates.full_name !== undefined) baseUpdates.full_name = dbUpdates.full_name;
                 if (dbUpdates.school !== undefined) baseUpdates.school = dbUpdates.school;
                 if (dbUpdates.regency !== undefined) baseUpdates.regency = dbUpdates.regency;
                 if (Object.keys(baseUpdates).length > 0) {
-                    await supabase.from('profiles').update(baseUpdates).eq('id', id);
+                    const { error: baseErr } = await supabase.from('profiles').update(baseUpdates).eq('id', id);
+                    if (!baseErr) {
+                        dbUpdateSucceeded = true;
+                        dbErrorMessage = '';
+                    } else if (baseErr.message) {
+                        dbErrorMessage = baseErr.message;
+                    }
                 }
             }
-        } catch {
+        } catch (err: unknown) {
+            dbErrorMessage = err instanceof Error ? err.message : String(err || '');
             try {
                 const baseUpdates: Record<string, any> = {};
                 if (updates.fullName !== undefined) baseUpdates.full_name = updates.fullName;
                 if (updates.school !== undefined) baseUpdates.school = updates.school;
                 if (updates.regency !== undefined) baseUpdates.regency = updates.regency;
                 if (Object.keys(baseUpdates).length > 0) {
-                    await supabase.from('profiles').update(baseUpdates).eq('id', id);
+                    const { error: baseErr } = await supabase.from('profiles').update(baseUpdates).eq('id', id);
+                    if (!baseErr) {
+                        dbUpdateSucceeded = true;
+                        dbErrorMessage = '';
+                    } else if (baseErr.message) {
+                        dbErrorMessage = baseErr.message;
+                    }
                 }
-            } catch {
-                /* ignore fallback failure */
+            } catch (fallbackErr: unknown) {
+                if (!dbErrorMessage) {
+                    dbErrorMessage = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr || '');
+                }
+            }
+        }
+
+        // Persist non-sensitive extended fields to local cache only after DB update succeeds
+        if (dbUpdateSucceeded) {
+            try {
+                const cacheKey = `${PROFILE_EXTENDED_PREFIX}${id}`;
+                const existingRaw = localStorage.getItem(cacheKey);
+                const currentCache = existingRaw ? JSON.parse(existingRaw) : {};
+                const safeCacheUpdates: Record<string, any> = { ...currentCache, ...updates };
+                delete safeCacheUpdates.password;
+                localStorage.setItem(cacheKey, JSON.stringify(safeCacheUpdates));
+            } catch (e) {
+                console.warn("Local storage cache warning:", e);
             }
         }
 
@@ -283,20 +317,34 @@ export class AuthService {
             }
         };
 
+        let isUpdatingEmail = false;
         if (updates.email && updates.email.trim()) {
             const { data: userData } = await supabase.auth.getUser();
             if (userData?.user && userData.user.email !== updates.email.trim()) {
                 authUserUpdates.email = updates.email.trim();
+                isUpdatingEmail = true;
             }
         }
 
-        if (updates.password && updates.password.trim().length > 0) {
-            authUserUpdates.password = updates.password.trim();
+        const isUpdatingPassword = Boolean(updates.password && updates.password.trim().length > 0);
+        if (isUpdatingPassword) {
+            authUserUpdates.password = updates.password!.trim();
         }
 
         const { error: authError } = await supabase.auth.updateUser(authUserUpdates);
         if (authError) {
             console.warn("Auth user metadata sync warning:", authError.message);
+            if (isUpdatingPassword || isUpdatingEmail) {
+                throw new Error(
+                    `Gagal memperbarui ${isUpdatingPassword && isUpdatingEmail ? "email dan password" : isUpdatingPassword ? "password" : "email"}: ${authError.message || "Permintaan ditolak oleh server."}`,
+                );
+            }
+        }
+
+        if (!dbUpdateSucceeded) {
+            throw new Error(
+                `Gagal menyimpan profil ke database: ${dbErrorMessage || "Perubahan tidak dapat disimpan."}`,
+            );
         }
     }
 

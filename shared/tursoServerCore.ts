@@ -279,14 +279,21 @@ async function fetchAuthoritativeExamRow(code: string, bearerToken?: string) {
   return { data: null, error: metaRes.error || anonFull.error, primaryDb: dbForAuth, metadataOnly: false };
 }
 
-async function verifyTeacherWriteAccess(params: {
+type VerifyTeacherWriteAccessResult =
+  | { ok: true; examRow: Record<string, any>; metadataOnly: boolean }
+  | { ok: false; status: number; error: string };
+
+function isTeacherWriteFailure(
+  res: VerifyTeacherWriteAccessResult,
+): res is { ok: false; status: number; error: string } {
+  return res.ok === false;
+}
+
+export async function verifyTeacherWriteAccess(params: {
   code: string;
   bearerToken?: string;
   proctorToken?: string;
-}): Promise<
-  | { ok: true; examRow: Record<string, any>; metadataOnly: boolean }
-  | { ok: false; status: number; error: string }
-> {
+}): Promise<VerifyTeacherWriteAccessResult> {
   const { data: examRow, error, primaryDb, metadataOnly } = await fetchAuthoritativeExamRow(
     params.code,
     params.bearerToken
@@ -369,34 +376,64 @@ async function reconcileRegisteredStudentsOnServer(
         String(sAbsent ?? '').trim().replace(/^0+/, '').toLowerCase(),
       ].join('|');
 
-    const { data: existingRows, error: fetchErr } = await primaryDb
-      .from('registered_students')
-      .select('school_name, class_name, student_name, absent_number')
-      .eq('exam_code', examCode)
-      .limit(2500);
+    const PAGE_SIZE = 1000;
+    const currentRows: Array<Record<string, any>> = [];
+    let from = 0;
+    while (true) {
+      const { data: pageRows, error: fetchErr } = await primaryDb
+        .from('registered_students')
+        .select('exam_code, school_name, class_name, student_name, absent_number, is_active')
+        .eq('exam_code', examCode)
+        .range(from, from + PAGE_SIZE - 1);
 
-    if (fetchErr) return;
+      if (fetchErr) {
+        console.warn('Fetch existing registered_students failed in reconcile:', fetchErr.message || fetchErr);
+        return;
+      }
+      if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+      currentRows.push(...pageRows);
+      if (pageRows.length < PAGE_SIZE) break;
+      from += pageRows.length;
+    }
 
-    const currentRows = Array.isArray(existingRows) ? existingRows : [];
-    const expectedRecords = authStudents.map((s) => ({
-      exam_code: examCode,
-      school_name: String(s?.school_name || s?.schoolName || authorSchool || '').trim(),
-      class_name: String(s?.class_name || s?.className || '').trim(),
-      student_name: String(s?.student_name || s?.fullName || '').trim(),
-      absent_number: s?.absent_number || s?.absentNumber || null,
-      is_active: false,
-    }));
+    const existingActiveMap = new Map<string, boolean>();
+    const existingKeys = new Set<string>();
+    const backupRecords: Array<Record<string, any>> = [];
+    for (const r of currentRows) {
+      const key = makeKey(r.school_name, r.class_name, r.student_name, r.absent_number);
+      existingKeys.add(key);
+      if (r.is_active === true) {
+        existingActiveMap.set(key, true);
+      }
+      backupRecords.push({
+        exam_code: r.exam_code || examCode,
+        school_name: r.school_name ?? '',
+        class_name: r.class_name ?? '',
+        student_name: r.student_name ?? '',
+        absent_number: r.absent_number ?? null,
+        is_active: Boolean(r.is_active),
+      });
+    }
 
-    const expectedKeys = new Set(
-      expectedRecords.map((r) =>
-        makeKey(r.school_name, r.class_name, r.student_name, r.absent_number)
-      )
-    );
-    const existingKeys = new Set(
-      currentRows.map((r: any) =>
-        makeKey(r.school_name, r.class_name, r.student_name, r.absent_number)
-      )
-    );
+    const expectedMap = new Map<string, Record<string, any>>();
+    for (const s of authStudents) {
+      const rec = {
+        exam_code: examCode,
+        school_name: String(s?.school_name || s?.schoolName || authorSchool || '').trim(),
+        class_name: String(s?.class_name || s?.className || '').trim(),
+        student_name: String(s?.student_name || s?.fullName || '').trim(),
+        absent_number: s?.absent_number || s?.absentNumber || null,
+        is_active: false,
+      };
+      const key = makeKey(rec.school_name, rec.class_name, rec.student_name, rec.absent_number);
+      rec.is_active = existingActiveMap.get(key) === true;
+      if (!expectedMap.has(key)) {
+        expectedMap.set(key, rec);
+      }
+    }
+
+    const expectedRecords = Array.from(expectedMap.values());
+    const expectedKeys = new Set(expectedMap.keys());
 
     const hasMismatch =
       expectedKeys.size !== existingKeys.size ||
@@ -409,16 +446,38 @@ async function reconcileRegisteredStudentsOnServer(
       .from('registered_students')
       .delete()
       .eq('exam_code', examCode);
-    if (delErr) return;
+    if (delErr) {
+      console.warn('Delete existing registered_students failed in reconcile:', delErr.message || delErr);
+      return;
+    }
 
     const BATCH = 200;
+    let insertError: any = null;
     for (let i = 0; i < expectedRecords.length; i += BATCH) {
-      await primaryDb
+      const { error: insErr } = await primaryDb
         .from('registered_students')
         .insert(expectedRecords.slice(i, i + BATCH));
+      if (insErr) {
+        insertError = insErr;
+        break;
+      }
     }
-  } catch {
-    /* non-fatal server backup sync */
+
+    if (insertError) {
+      console.warn('Batch insert failed during reconcileRegisteredStudentsOnServer, attempting rollback:', insertError.message || insertError);
+      await primaryDb.from('registered_students').delete().eq('exam_code', examCode);
+      for (let i = 0; i < backupRecords.length; i += BATCH) {
+        const { error: rbErr } = await primaryDb
+          .from('registered_students')
+          .insert(backupRecords.slice(i, i + BATCH));
+        if (rbErr) {
+          console.error('Rollback insert failed during reconcileRegisteredStudentsOnServer:', rbErr.message || rbErr);
+          break;
+        }
+      }
+    }
+  } catch (err: any) {
+    console.warn('Non-fatal error in reconcileRegisteredStudentsOnServer:', err?.message || err);
   }
 }
 
@@ -445,7 +504,7 @@ export async function handleExamTursoSyncRequest(params: {
     proctorToken: params.proctorToken,
   });
 
-  if (!auth.ok) {
+  if (isTeacherWriteFailure(auth)) {
     return { status: auth.status, headers, body: { success: false, error: auth.error } };
   }
 
@@ -681,7 +740,7 @@ export async function handleExamTursoDeleteRequest(params: {
     proctorToken: params.proctorToken,
   });
 
-  if (!auth.ok) {
+  if (isTeacherWriteFailure(auth)) {
     return { status: auth.status, headers, body: { success: false, error: auth.error } };
   }
 
@@ -748,18 +807,27 @@ export async function handleExamDeleteRequest(params: {
     return { status: 401, headers, body: { success: false, error: 'AUTH_VERIFICATION_FAILED' } };
   }
 
-  const { data: examRow } = await fetchAuthoritativeExamRow(code, bearer);
+  const authDb = isServiceRole ? primaryDb : getUserScopedSupabase(bearer) || primaryDb;
+  const { data: examRow, error: examFetchError } = await fetchAuthoritativeExamRow(code, bearer);
+
+  let isSuperAdmin = false;
+  const checkIsSuperAdmin = async () => {
+    const { data: profile } = await authDb
+      .from('profiles')
+      .select('role, school')
+      .eq('id', userId)
+      .maybeSingle();
+    if (profile?.role === 'super_admin') {
+      isSuperAdmin = true;
+    }
+    return profile;
+  };
 
   if (examRow) {
     let isAuthorized = Boolean(examRow.author_id && examRow.author_id === userId);
     if (!isAuthorized) {
-      const { data: profile } = await primaryDb
-        .from('profiles')
-        .select('role, school')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (profile?.role === 'super_admin') {
+      const profile = await checkIsSuperAdmin();
+      if (isSuperAdmin) {
         isAuthorized = true;
       } else if (
         profile?.role === 'admin_sekolah' &&
@@ -773,6 +841,27 @@ export async function handleExamDeleteRequest(params: {
 
     if (!isAuthorized) {
       return { status: 403, headers, body: { success: false, error: 'FORBIDDEN_NOT_EXAM_OWNER' } };
+    }
+  } else {
+    await checkIsSuperAdmin();
+    if (!isSuperAdmin) {
+      if (examFetchError) {
+        return {
+          status: 503,
+          headers,
+          body: { success: false, sqlDeleted: false, tursoDeleted: false, error: 'EXAM_LOOKUP_FAILED' },
+        };
+      }
+      return {
+        status: 404,
+        headers,
+        body: {
+          success: false,
+          sqlDeleted: false,
+          tursoDeleted: false,
+          error: isServiceRole ? 'EXAM_NOT_FOUND' : 'EXAM_NOT_FOUND_OR_FORBIDDEN',
+        },
+      };
     }
   }
 
@@ -793,10 +882,17 @@ export async function handleExamDeleteRequest(params: {
   invalidateExamCache(code);
 
   if (!examRow) {
+    const confirmedAbsent = Boolean(isServiceRole && !examFetchError);
     return {
       status: 200,
       headers,
-      body: { success: true, sqlDeleted: true, alreadyDeleted: true, tursoDeleted },
+      body: {
+        success: true,
+        sqlDeleted: confirmedAbsent,
+        alreadyDeleted: confirmedAbsent,
+        tursoDeleted,
+        ...(!confirmedAbsent ? { reason: examFetchError ? 'EXAM_LOOKUP_FAILED' : 'NO_SERVICE_ROLE' } : {}),
+      },
     };
   }
 
@@ -827,9 +923,30 @@ export async function handleExamDeleteRequest(params: {
     if (leftover) throw new Error('EXAM_STILL_EXISTS_AFTER_DELETE');
 
     try {
-      const { data: files } = await primaryDb.storage.from('soal').list(code);
-      if (files && files.length > 0) {
-        await primaryDb.storage.from('soal').remove(files.map((f) => `${code}/${f.name}`));
+      const PAGE_SIZE = 100;
+      const bucket = primaryDb.storage.from('soal');
+      const allPaths: string[] = [];
+      const seenPaths = new Set<string>();
+      let offset = 0;
+      while (true) {
+        const { data: files, error: listErr } = await bucket.list(code, {
+          limit: PAGE_SIZE,
+          offset,
+        });
+        if (listErr || !files || files.length === 0) break;
+        for (const f of files) {
+          if (!f || typeof f.name !== 'string' || !f.name.trim()) continue;
+          const fullPath = `${code}/${f.name}`;
+          if (!seenPaths.has(fullPath)) {
+            seenPaths.add(fullPath);
+            allPaths.push(fullPath);
+          }
+        }
+        if (files.length < PAGE_SIZE) break;
+        offset += files.length;
+      }
+      for (let i = 0; i < allPaths.length; i += PAGE_SIZE) {
+        await bucket.remove(allPaths.slice(i, i + PAGE_SIZE));
       }
     } catch {
       /* ignore non-fatal storage asset cleanup errors */
@@ -868,8 +985,9 @@ export async function verifyTeacherOrProctorBypass(params: {
       : [];
     const hasCollab = collaborators.some(
       (c: any) =>
-        c?.token === proctorToken &&
-        (c?.role === 'editor' || c?.role === 'viewer' || c?.role === 'public')
+        Boolean(c?.token) &&
+        String(c.token).trim() === proctorToken &&
+        (c?.role === 'editor' || c?.role === 'viewer')
     );
     if (hasCollab) return true;
   }
@@ -929,7 +1047,7 @@ export async function handleExamKeyRequest(params: {
   const meta = await getExamMetaBundle(code, Boolean(params.isPreview && hasStaffAuth));
   if (!meta.success) {
     return {
-      status: meta.status || 404,
+      status: typeof meta.status === 'number' ? meta.status : 404,
       headers,
       body: { success: false, error: meta.error },
     };

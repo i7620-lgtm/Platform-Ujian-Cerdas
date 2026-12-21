@@ -24,14 +24,6 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   );
   const [copied, setCopied] = useState(false);
 
-  React.useEffect(() => {
-    if (hasProctor && !hasPublic) {
-      setActiveTab("proctor");
-    } else if (!hasProctor && hasPublic) {
-      setActiveTab("public");
-    }
-  }, [hasProctor, hasPublic]);
-
   if (!isOpen || (!hasProctor && !hasPublic)) return null;
 
   const effectiveTab = activeTab === "proctor" && hasProctor ? "proctor" : hasPublic ? "public" : "proctor";

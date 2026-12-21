@@ -6,8 +6,7 @@ import {
   ChevronUpIcon,
   ChevronDownIcon,
 } from "../../Icons";
-import { QuestionAnalysisItem } from "./QuestionAnalysisItem";
-export * from "./QuestionAnalysisItem";
+export { QuestionAnalysisItem } from "./QuestionAnalysisItem";
 import { parseList, normalize, isAnswerMatch } from "../examUtils";
 import { calculateTimeLeft } from "../timeUtils";
 

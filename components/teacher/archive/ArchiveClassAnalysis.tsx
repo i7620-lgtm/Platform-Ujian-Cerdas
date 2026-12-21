@@ -2,6 +2,8 @@ import React, { useMemo, useEffect } from "react";
 import type { Exam, Result } from "../../../types";
 import { ChartBarIcon, SparklesIcon } from "../../Icons";
 import { formatDuration, filterEvaluationSection } from "./archiveUtils";
+import { parseValidKkmValue } from "../examUtils";
+import { resolveStudentClassRaw } from "./archivePrintUtils";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ClassPerformanceDistribution } from "./ClassPerformanceDistribution";
@@ -17,12 +19,14 @@ interface ClassAnalysisItem {
   schoolName: string;
   className: string;
   studentCount: number;
+  activeCount?: number;
+  unattemptedCount?: number;
   averageScore: number;
   averageTime: number;
   lowestScore: number;
   highestScore: number;
-  passRate: number;
-  passCount: number;
+  passRate?: number;
+  passCount?: number;
   questionTypeStats: QuestionTypeStat[];
 }
 
@@ -74,6 +78,8 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
   const analysisSchools = Array.from(
     new Set(classAnalysisData.map((c) => c.schoolName))
   );
+
+  const kkmVal = parseValidKkmValue(exam.config?.kkm);
 
   const isTKA = useMemo(() => {
     const typeStr = (exam.config.examType || "").toLowerCase().trim();
@@ -147,7 +153,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
       const className = match[2];
       return results.filter((r) => {
         const rSchool = r.student.schoolName || exam.authorSchool || "ALL";
-        const rClass = String(r.student.class || r.student.className || "").trim();
+        const rClass = resolveStudentClassRaw(r.student);
         const matchSchool = schoolName === "ALL" || rSchool === schoolName;
         return matchSchool && rClass === className;
       });
@@ -284,9 +290,9 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
               <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase text-center">
                 Min / Max
               </th>
-              {exam.config.kkm && (
+              {kkmVal !== undefined && (
                 <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase text-center">
-                  Ketuntasan (KKM {exam.config.kkm})
+                  Ketuntasan (KKM {kkmVal})
                 </th>
               )}
               <th className="px-6 py-4 text-xs font-black text-slate-400 uppercase">
@@ -306,7 +312,7 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                   {selectedSchool === "ALL" && (
                     <tr className="bg-slate-50/80 dark:bg-slate-700/50">
                       <td
-                        colSpan={8}
+                        colSpan={kkmVal !== undefined ? 8 : 7}
                         className="px-6 py-2 text-[10px] font-black text-indigo-500 dark:text-indigo-400 uppercase tracking-widest border-y border-slate-100 dark:border-slate-700"
                       >
                         Sekolah: {school}
@@ -325,11 +331,22 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                         {c.className}
                       </td>
                       <td className="px-6 py-4 text-center text-sm text-slate-600 dark:text-slate-300">
-                        {c.studentCount} Siswa
+                        <div>{c.studentCount} Siswa</div>
+                        {typeof c.unattemptedCount === "number" && c.unattemptedCount > 0 && (
+                          <div className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                            {c.activeCount} Mengerjakan • {c.unattemptedCount} Tdk Mengerjakan
+                          </div>
+                        )}
                       </td>
                       <td className="px-6 py-4 text-center">
                         <span
-                          className={`px-2 py-1 rounded font-bold text-xs ${c.averageScore >= 75 ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" : "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400"}`}
+                          className={`px-2 py-1 rounded font-bold text-xs ${
+                            kkmVal !== undefined
+                              ? c.averageScore >= kkmVal
+                                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400"
+                                : "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400"
+                              : "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                          }`}
                         >
                           {c.averageScore}
                         </span>
@@ -340,16 +357,16 @@ export const ArchiveClassAnalysis: React.FC<ArchiveClassAnalysisProps> = ({
                       <td className="px-6 py-4 text-center text-xs font-mono text-slate-500 dark:text-slate-400">
                         {c.lowestScore ?? 0} - {c.highestScore ?? 0}
                       </td>
-                      {exam.config.kkm && (
+                      {kkmVal !== undefined && (
                         <td className="px-6 py-4 text-center">
                           <div className="flex flex-col items-center gap-1">
                             <span
-                              className={`font-bold text-sm ${c.passRate >= 75 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}
+                              className={`font-bold text-sm ${(c.passRate ?? 0) >= 75 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}
                             >
-                              {c.passRate}%
+                              {c.passRate ?? 0}%
                             </span>
                             <span className="text-[10px] text-slate-400">
-                              ({c.passCount} Tuntas)
+                              ({c.passCount ?? 0} Tuntas)
                             </span>
                           </div>
                         </td>

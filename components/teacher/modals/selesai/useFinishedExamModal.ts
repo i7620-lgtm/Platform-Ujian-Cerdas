@@ -49,7 +49,9 @@ export const useFinishedExamModal = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const resultsRef = useRef<Result[]>(results);
-  resultsRef.current = results;
+  useEffect(() => {
+    resultsRef.current = results;
+  }, [results]);
   const gradingStatesRef = useRef<Record<string, "CORRECT" | "WRONG">>({});
   const studentSaveQueueRef = useRef<Map<string, Promise<void>>>(new Map());
   const hasGradedChangesRef = useRef(false);
@@ -67,20 +69,34 @@ export const useFinishedExamModal = ({
     hasGradedChangesRef.current = false;
   }, []);
 
-  useEffect(() => {
+  const [prevExamCode, setPrevExamCode] = useState(exam?.code);
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+
+  if (isOpen !== prevIsOpen || exam?.code !== prevExamCode) {
+    setPrevIsOpen(isOpen);
+    setPrevExamCode(exam?.code);
     if (isOpen) {
       setDisplayExam(exam);
       setActiveTab("ANALYSIS");
       setSelectedClass("ALL");
       setExpandedStudent(null);
       setGradingStates({});
-      gradingStatesRef.current = {};
-      studentSaveQueueRef.current.clear();
-      hasGradedChangesRef.current = false;
     } else {
-      resetStore();
+      setDisplayExam(null);
+      setResults([]);
+      setIsLoading(true);
+      setActiveTab("ANALYSIS");
+      setSelectedClass("ALL");
+      setExpandedStudent(null);
+      setGradingStates({});
     }
-  }, [exam, isOpen, resetStore]);
+  }
+
+  useEffect(() => {
+    gradingStatesRef.current = {};
+    studentSaveQueueRef.current.clear();
+    hasGradedChangesRef.current = false;
+  }, [isOpen, exam?.code]);
 
   const activeDisplayExam = displayExam || exam;
 
@@ -97,9 +113,11 @@ export const useFinishedExamModal = ({
   }, [results, activeDisplayExam]);
 
   const activeDisplayExamRef = useRef<Exam | null>(activeDisplayExam);
-  activeDisplayExamRef.current = activeDisplayExam;
   const activeDisplayExamCodeRef = useRef<string>(exam?.code || "");
-  activeDisplayExamCodeRef.current = activeDisplayExam?.code || "";
+  useEffect(() => {
+    activeDisplayExamRef.current = activeDisplayExam;
+    activeDisplayExamCodeRef.current = activeDisplayExam?.code || "";
+  }, [activeDisplayExam]);
 
   const fetchData = useCallback(async (examCodeOverride?: string, options?: { silent?: boolean }) => {
     const targetCode = examCodeOverride || activeDisplayExamCodeRef.current;
@@ -184,9 +202,17 @@ export const useFinishedExamModal = ({
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     if (isOpen && exam?.code) {
-      fetchData(exam.code);
+      void Promise.resolve().then(() => {
+        if (!cancelled) {
+          fetchData(exam.code);
+        }
+      });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [fetchData, isOpen, exam?.code]);
 
   const drainState: ExamSubmissionDrainState = useMemo(
@@ -297,7 +323,7 @@ export const useFinishedExamModal = ({
         activeDisplayExam.code,
         studentId,
       );
-      setResults(results.filter((r) => r.student.studentId !== studentId));
+      setResults((prev) => prev.filter((r) => r.student.studentId !== studentId));
       showToast(`Hasil ujian "${studentName}" berhasil dihapus.`, "success");
     } catch (e) {
       console.error("Gagal menghapus data:", e);

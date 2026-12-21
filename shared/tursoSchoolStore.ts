@@ -167,7 +167,7 @@ export async function upsertTursoSchoolRegistration(
   const cfg = getServerTursoConfig();
   if (!cfg.url || !cfg.authToken) return false;
   const code = String(examCode || '').trim().toUpperCase();
-  const schoolKey = String(record.schoolName || '').trim().toLowerCase();
+  const schoolKey = String(record.schoolName || '').trim().replace(/\s+/g, ' ').toLowerCase();
   if (!code || !schoolKey) return false;
 
   try {
@@ -558,13 +558,23 @@ export async function fetchRegisteredStudentsForExamServer(
   const code = String(examCode || '').trim().toUpperCase();
   if (!code) return [];
   try {
-    const { data, error } = await dbClient
-      .from('registered_students')
-      .select('school_name, class_name, student_name, absent_number')
-      .eq('exam_code', code)
-      .limit(2500);
-    if (error || !Array.isArray(data)) return [];
-    return data;
+    const PAGE_SIZE = 1000;
+    const allRows: any[] = [];
+    let from = 0;
+    while (true) {
+      const { data, error } = await dbClient
+        .from('registered_students')
+        .select('school_name, class_name, student_name, absent_number')
+        .eq('exam_code', code)
+        .range(from, from + PAGE_SIZE - 1);
+      if (error || !Array.isArray(data) || data.length === 0) {
+        break;
+      }
+      allRows.push(...data);
+      if (data.length < PAGE_SIZE) break;
+      from += PAGE_SIZE;
+    }
+    return allRows;
   } catch {
     return [];
   }

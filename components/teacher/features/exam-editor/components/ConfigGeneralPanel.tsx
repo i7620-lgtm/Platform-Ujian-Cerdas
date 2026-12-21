@@ -17,6 +17,7 @@ import { InfoIconButton } from "./ConfigSharedControls";
 
 interface ConfigGeneralPanelProps {
   config: ExamConfig;
+  hostSchool?: string;
   store: any;
   handleConfigChange: (
     e: React.ChangeEvent<
@@ -29,6 +30,7 @@ interface ConfigGeneralPanelProps {
 
 export const ConfigGeneralPanel: React.FC<ConfigGeneralPanelProps> = ({
   config,
+  hostSchool,
   store,
   handleConfigChange,
   handleAddClassTag,
@@ -306,7 +308,7 @@ export const ConfigGeneralPanel: React.FC<ConfigGeneralPanelProps> = ({
               {tag}
               <button
                 type="button"
-                onClick={() => store.removeClassTag(tag)}
+                onClick={() => store.removeClassTag(tag, hostSchool)}
                 className="p-0.5 hover:bg-indigo-200/70 dark:hover:bg-indigo-800 rounded transition-colors cursor-pointer"
                 aria-label={`Hapus target kelas ${tag}`}
               >

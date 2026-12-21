@@ -1,33 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { X, ZoomIn, ZoomOut, RotateCcw, Maximize2 } from "lucide-react";
-import { LightboxData, openVisualLightbox } from "../utils/lightboxUtils";
-import { sanitizeSvgElementInDom } from "../utils/svgRepair";
+import { LightboxData, openVisualLightbox, processSvgStringsInHtml } from "../utils/lightboxUtils";
 import { ChartRenderer } from "./ChartRenderer";
-
-function processSvgStringsInHtml(html: string): string {
-  if (!html || typeof window === "undefined") return html;
-  try {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, "text/html");
-    const svgs = doc.querySelectorAll("svg");
-    svgs.forEach((svg) => {
-      sanitizeSvgElementInDom(svg as unknown as SVGSVGElement);
-      if (!svg.getAttribute("viewBox")) {
-        const bbox = svg.getBoundingClientRect();
-        const w = bbox.width || parseFloat(svg.getAttribute("width") || "500") || 500;
-        const h = bbox.height || parseFloat(svg.getAttribute("height") || "350") || 350;
-        svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-      }
-      if (!svg.getAttribute("width")) {
-        svg.setAttribute("width", "100%");
-      }
-    });
-    return doc.body.innerHTML;
-  } catch (err) {
-    console.warn("Failed to process SVG in lightbox HTML:", err);
-    return html;
-  }
-}
 
 export const VisualLightboxModal: React.FC<{ initialData?: LightboxData | null }> = ({
   initialData = null,

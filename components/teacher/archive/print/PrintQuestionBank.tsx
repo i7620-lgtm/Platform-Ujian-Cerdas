@@ -1,13 +1,14 @@
-import React from "react";
-import type { Exam } from "../../../../types";
+import type { Exam, Result } from "../../../../types";
 import { parseList, isAnswerMatch, sanitizeHtml } from "../../examUtils";
 import { Scene3DViewer } from "../../../Scene3DViewer";
 import { ChartRenderer } from "../../../ChartRenderer";
 import { renderMathInHtml } from "../../../../utils/mathRenderer";
 import { getSafeImageUrl } from "../../../../utils/mediaWhitelist";
+import { resolveClassSessionBreakdown } from "../archivePrintUtils";
 
 interface PrintQuestionBankProps {
   exam: Exam;
+  results?: Result[];
   pageBreakBefore?: boolean;
   showConfigSummary?: boolean;
 }
@@ -46,6 +47,7 @@ const shouldUseTwoColumnOptions = (
 
 export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
   exam,
+  results,
   pageBreakBefore = false,
   showConfigSummary = false,
 }) => {
@@ -79,18 +81,10 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
             </div>
             <div>
               <p className="text-slate-500 font-semibold uppercase text-[7.5pt]">
-                {exam.config.kkm !== undefined &&
-                exam.config.kkm !== null &&
-                String(exam.config.kkm).trim() !== ""
-                  ? "KKM / Durasi"
-                  : "Durasi Ujian"}
+                {Number(exam.config.kkm) > 0 ? "KKM / Durasi" : "Durasi Ujian"}
               </p>
               <p className="font-bold text-slate-900 tabular-nums">
-                {exam.config.kkm !== undefined &&
-                exam.config.kkm !== null &&
-                String(exam.config.kkm).trim() !== ""
-                  ? `KKM ${exam.config.kkm} • `
-                  : ""}
+                {Number(exam.config.kkm) > 0 ? `KKM ${exam.config.kkm} • ` : ""}
                 {exam.config.timeLimit || "-"} Menit
               </p>
             </div>
@@ -105,6 +99,22 @@ export const PrintQuestionBank: React.FC<PrintQuestionBankProps> = ({
           <div className="mt-1.5 pt-1.5 border-t border-slate-200 text-[8pt] text-slate-700">
             <span className="font-bold text-slate-800">Target Kelas:</span> {targetClassesText}
           </div>
+          {results && results.length > 0 && (() => {
+            const breakdown = resolveClassSessionBreakdown(results);
+            const multiSchool = new Set(breakdown.map((b) => b.schoolName)).size > 1;
+            return (
+              <div className="mt-1 pt-1 border-t border-slate-200 text-[8pt] text-slate-700">
+                <span className="font-bold text-slate-800">Peserta per Kelas/Sesi:</span>{" "}
+                {breakdown
+                  .map(
+                    (b) =>
+                      `${multiSchool ? `${b.schoolName} - ` : ""}${b.className} (${b.studentCount} Siswa)`,
+                  )
+                  .join(", ")}{" "}
+                • <span className="font-semibold text-slate-900">Total {results.length} Siswa</span>
+              </div>
+            );
+          })()}
         </div>
       )}
 

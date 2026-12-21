@@ -3,8 +3,13 @@ import { authService } from './auth';
 import { examService } from './exam';
 import { resultService } from './result';
 import type { Exam, Result, Question, ExamSummary, TeacherProfile, AccountType, ExamConfig } from '../types';
-import { evaluateQuestionAnswerStatus, formatStudentAnswerSummary } from '../components/teacher/examUtils';
+import {
+  evaluateQuestionAnswerStatus,
+  formatStudentAnswerSummary,
+  getOlympiadMedalTier,
+} from '../components/teacher/examUtils';
 import { hasValidExamQuestions } from '../utils/questionValidation';
+import { formatDateInIndonesianTimezone } from '../utils/timezoneUtils';
 
 export function extractExamCodeFromArchiveFilename(fileName: string): string {
   const safeName = typeof fileName === 'string' ? fileName.trim() : '';
@@ -62,58 +67,7 @@ export class ArchiveService {
           }
       }
 
-      // PRESERVE MANUAL EDITS: Fetch existing summaries first
-      let existingList: any[] = [];
-      try {
-          const result = await supabase
-              .from('exam_summaries')
-              .select('region, exam_type, class_level, school_name')
-              .eq('exam_code', exam.code);
-          existingList = result.data || [];
-      } catch (e) {
-          console.warn("Failed to fetch existing summary:", e);
-      }
-
-      summaries.forEach(summary => {
-          if (authorRegion) summary.region = authorRegion;
-          const existing = existingList.find(e => e.school_name === summary.school_name) || existingList[0];
-          if (existing) {
-              if (existing.region) summary.region = existing.region;
-              if (existing.exam_type) summary.exam_type = existing.exam_type;
-          }
-      });
-
-      // Delete old summaries for this exam to avoid duplicates
-      await supabase.from('exam_summaries').delete().eq('exam_code', exam.code);
-
-      // 5. Insert Summaries into SQL (Transaction Step 2)
-      // If this fails, we abort.
-      let summaryError = null;
-      const cleanSummaries = this.prepareSummariesForDatabase(summaries);
-      const { error: initialError } = await supabase.from('exam_summaries').insert(cleanSummaries);
-      
-      if (initialError) {
-          const status = (initialError as { status?: number }).status;
-          if (initialError.code === 'PGRST204' || initialError.message?.includes('Could not find') || initialError.message?.includes('column') || status === 400) {
-              console.warn("Schema cache error or missing columns, retrying without new columns...");
-              const fallbackSummaries = cleanSummaries.map(s => {
-                  const fallback = { ...s };
-                  delete fallback.region;
-                  delete fallback.exam_type;
-                  delete fallback.class_level;
-                  return fallback;
-              });
-              const { error: fallbackError } = await supabase.from('exam_summaries').insert(fallbackSummaries);
-              summaryError = fallbackError;
-          } else {
-              summaryError = initialError;
-          }
-      }
-
-      if (summaryError) {
-          console.error("Summary Insert Failed:", summaryError);
-          throw new Error("Gagal menyimpan ringkasan statistik. Arsip dibatalkan. Detail: " + JSON.stringify(summaryError));
-      }
+      await this.replaceExamSummariesSafely(exam.code, summaries, authorRegion, 'archive');
 
       let backupUrl: string | undefined;
       let uploadSucceeded = false;
@@ -169,40 +123,70 @@ export class ArchiveService {
           }
       }
 
-      // PRESERVE MANUAL EDITS: Fetch existing summaries first
-      let existingList: any[] = [];
+      await this.replaceExamSummariesSafely(exam.code, summaries, authorRegion, 'legacy');
+  }
+
+  private async replaceExamSummariesSafely(
+      examCode: string,
+      summaries: Partial<ExamSummary>[],
+      authorRegion: string,
+      mode: 'archive' | 'legacy'
+  ): Promise<void> {
+      // PRESERVE MANUAL EDITS: Fetch existing summaries (with IDs for safe post-insert cleanup)
+      let existingList: Array<{
+          id?: string | number;
+          region?: string;
+          exam_type?: string;
+          class_level?: string;
+          school_name?: string;
+      }> = [];
       try {
           const result = await supabase
               .from('exam_summaries')
-              .select('region, exam_type, class_level, school_name')
-              .eq('exam_code', exam.code);
-          existingList = result.data || [];
+              .select('id, region, exam_type, class_level, school_name')
+              .eq('exam_code', examCode);
+          existingList = (result.data || []) as typeof existingList;
       } catch (e) {
-          console.warn("Failed to fetch existing summary in legacy archive:", e);
+          console.warn(
+              mode === 'legacy'
+                  ? "Failed to fetch existing summary in legacy archive:"
+                  : "Failed to fetch existing summary:",
+              e
+          );
       }
 
-      // Restore manual edits if available
+      const normSchool = (val?: string) => String(val || '').trim().replace(/\s+/g, ' ').toLowerCase();
       summaries.forEach(summary => {
           if (authorRegion) summary.region = authorRegion;
-          const existing = existingList.find(e => e.school_name === summary.school_name) || existingList[0];
+          const targetSchoolKey = normSchool(summary.school_name);
+          const existing = targetSchoolKey
+              ? existingList.find(e => normSchool(e.school_name) === targetSchoolKey)
+              : undefined;
           if (existing) {
               if (existing.region) summary.region = existing.region;
               if (existing.exam_type) summary.exam_type = existing.exam_type;
           }
       });
 
-      // Clear old data
-      await supabase.from('exam_summaries').delete().eq('exam_code', exam.code);
+      const oldIds = existingList
+          .map(row => row.id)
+          .filter((id): id is string | number => id !== undefined && id !== null);
 
-      // Insert summaries
+      // Insert NEW summaries FIRST so existing statistics are never lost if insert fails
       let summaryError = null;
       const cleanSummaries = this.prepareSummariesForDatabase(summaries);
-      const { error: initialError } = await supabase.from('exam_summaries').insert(cleanSummaries);
-      
+      const { error: initialError } = await supabase
+          .from('exam_summaries')
+          .insert(cleanSummaries);
+
       if (initialError) {
           const status = (initialError as { status?: number }).status;
           if (initialError.code === 'PGRST204' || initialError.message?.includes('Could not find') || initialError.message?.includes('column') || status === 400) {
-              console.warn("Schema cache error in legacy archive, retrying without new columns...");
+              console.warn(
+                  mode === 'legacy'
+                      ? "Schema cache error in legacy archive, retrying without new columns..."
+                      : "Schema cache error or missing columns, retrying without new columns..."
+              );
               const fallbackSummaries = cleanSummaries.map(s => {
                   const fallback = { ...s };
                   delete fallback.region;
@@ -218,8 +202,23 @@ export class ArchiveService {
       }
 
       if (summaryError) {
-          console.error("Legacy Stats Insert Failed:", summaryError);
-          throw new Error("Gagal menyimpan statistik ke database: " + JSON.stringify(summaryError));
+          console.error(mode === 'legacy' ? "Legacy Stats Insert Failed:" : "Summary Insert Failed:", summaryError);
+          throw new Error(
+              mode === 'legacy'
+                  ? "Gagal menyimpan statistik ke database: " + JSON.stringify(summaryError)
+                  : "Gagal menyimpan ringkasan statistik. Arsip dibatalkan. Detail: " + JSON.stringify(summaryError)
+          );
+      }
+
+      // Delete old summary rows ONLY after the new insert has succeeded
+      if (oldIds.length > 0) {
+          const { error: deleteOldErr } = await supabase
+              .from('exam_summaries')
+              .delete()
+              .in('id', oldIds);
+          if (deleteOldErr) {
+              console.warn("Failed to remove superseded exam_summaries rows:", deleteOldErr);
+          }
       }
   }
 
@@ -266,7 +265,14 @@ export class ArchiveService {
       for (const [schoolName, schoolResults] of Object.entries(schoolGroups)) {
           const scores = schoolResults.map(r => Number(r.score));
           const total = scores.length;
-          const kkmThreshold = Number(exam.config.kkm) || 75;
+          const rawKkm = exam.config.kkm;
+          const kkmThreshold =
+              rawKkm !== undefined &&
+              rawKkm !== null &&
+              String(rawKkm).trim() !== '' &&
+              Number.isFinite(Number(rawKkm))
+                  ? Number(rawKkm)
+                  : 75;
           
           const avg = total > 0 ? scores.reduce((a, b) => a + b, 0) / total : 0;
           const max = total > 0 ? Math.max(...scores) : 0;
@@ -274,43 +280,102 @@ export class ArchiveService {
           const passing = scores.filter(s => s >= kkmThreshold).length;
           const passingRate = total > 0 ? (passing / total) * 100 : 0;
 
-          // Segmentasi 4 Jenjang Kompetensi Standar Asesmen Nasional / Kurikulum Merdeka
-          const perluBimbinganStudents = schoolResults.filter(r => Number(r.score) < 55).map(r => r.student.fullName || (r.student as any).name || 'Siswa');
-          const dasarStudents = schoolResults.filter(r => Number(r.score) >= 55 && Number(r.score) < 70).map(r => r.student.fullName || (r.student as any).name || 'Siswa');
-          const cakapStudents = schoolResults.filter(r => Number(r.score) >= 70 && Number(r.score) < 85).map(r => r.student.fullName || (r.student as any).name || 'Siswa');
-          const mahirStudents = schoolResults.filter(r => Number(r.score) >= 85).map(r => r.student.fullName || (r.student as any).name || 'Siswa');
+          const isOlympiad = Boolean(exam.config?.isOlympiadMode);
+          const getStudentDisplayName = (r: Result) =>
+              r.student.fullName || (r.student as any).name || 'Siswa';
 
-          const tierStats = {
-              kkm: kkmThreshold,
-              perlu_bimbingan: {
-                  tier: "Perlu Bimbingan",
-                  range: "0 - 54",
-                  count: perluBimbinganStudents.length,
-                  percentage: total > 0 ? Math.round((perluBimbinganStudents.length / total) * 100) : 0,
-                  students: perluBimbinganStudents
-              },
-              dasar: {
-                  tier: "Dasar",
-                  range: "55 - 69",
-                  count: dasarStudents.length,
-                  percentage: total > 0 ? Math.round((dasarStudents.length / total) * 100) : 0,
-                  students: dasarStudents
-              },
-              cakap: {
-                  tier: "Cakap",
-                  range: "70 - 84",
-                  count: cakapStudents.length,
-                  percentage: total > 0 ? Math.round((cakapStudents.length / total) * 100) : 0,
-                  students: cakapStudents
-              },
-              mahir: {
-                  tier: "Mahir",
-                  range: "85 - 100",
-                  count: mahirStudents.length,
-                  percentage: total > 0 ? Math.round((mahirStudents.length / total) * 100) : 0,
-                  students: mahirStudents
-              }
-          };
+          let tierStats;
+          if (isOlympiad) {
+              const correctMult = Number(exam.config?.olympiadScoring?.correctMultiplier ?? 4);
+              const maxScore = exam.questions
+                  .filter(q => q.questionType !== 'INFO' && q.questionType !== 'QUESTIONNAIRE')
+                  .reduce((sum, q) => sum + (q.scoreWeight || 1) * correctMult, 0) || 100;
+
+              const participantStudents: string[] = [];
+              const bronzeStudents: string[] = [];
+              const silverStudents: string[] = [];
+              const goldStudents: string[] = [];
+
+              schoolResults.forEach(r => {
+                  const tier = getOlympiadMedalTier(Number(r.score), maxScore).tier;
+                  const name = getStudentDisplayName(r);
+                  if (tier === 'GOLD') goldStudents.push(name);
+                  else if (tier === 'SILVER') silverStudents.push(name);
+                  else if (tier === 'BRONZE') bronzeStudents.push(name);
+                  else participantStudents.push(name);
+              });
+
+              tierStats = {
+                  kkm: kkmThreshold,
+                  is_olympiad: true,
+                  perlu_bimbingan: {
+                      tier: "Peserta",
+                      range: "< 50% Skor Maks",
+                      count: participantStudents.length,
+                      percentage: total > 0 ? Math.round((participantStudents.length / total) * 100) : 0,
+                      students: participantStudents
+                  },
+                  dasar: {
+                      tier: "Medali Perunggu",
+                      range: "50% - 69%",
+                      count: bronzeStudents.length,
+                      percentage: total > 0 ? Math.round((bronzeStudents.length / total) * 100) : 0,
+                      students: bronzeStudents
+                  },
+                  cakap: {
+                      tier: "Medali Perak",
+                      range: "70% - 84%",
+                      count: silverStudents.length,
+                      percentage: total > 0 ? Math.round((silverStudents.length / total) * 100) : 0,
+                      students: silverStudents
+                  },
+                  mahir: {
+                      tier: "Medali Emas",
+                      range: "85% - 100%",
+                      count: goldStudents.length,
+                      percentage: total > 0 ? Math.round((goldStudents.length / total) * 100) : 0,
+                      students: goldStudents
+                  }
+              };
+          } else {
+              // Segmentasi 4 Jenjang Kompetensi Standar Asesmen Nasional / Kurikulum Merdeka
+              const perluBimbinganStudents = schoolResults.filter(r => Number(r.score) < 55).map(getStudentDisplayName);
+              const dasarStudents = schoolResults.filter(r => Number(r.score) >= 55 && Number(r.score) < 70).map(getStudentDisplayName);
+              const cakapStudents = schoolResults.filter(r => Number(r.score) >= 70 && Number(r.score) < 85).map(getStudentDisplayName);
+              const mahirStudents = schoolResults.filter(r => Number(r.score) >= 85).map(getStudentDisplayName);
+
+              tierStats = {
+                  kkm: kkmThreshold,
+                  perlu_bimbingan: {
+                      tier: "Perlu Bimbingan",
+                      range: "0 - 54",
+                      count: perluBimbinganStudents.length,
+                      percentage: total > 0 ? Math.round((perluBimbinganStudents.length / total) * 100) : 0,
+                      students: perluBimbinganStudents
+                  },
+                  dasar: {
+                      tier: "Dasar",
+                      range: "55 - 69",
+                      count: dasarStudents.length,
+                      percentage: total > 0 ? Math.round((dasarStudents.length / total) * 100) : 0,
+                      students: dasarStudents
+                  },
+                  cakap: {
+                      tier: "Cakap",
+                      range: "70 - 84",
+                      count: cakapStudents.length,
+                      percentage: total > 0 ? Math.round((cakapStudents.length / total) * 100) : 0,
+                      students: cakapStudents
+                  },
+                  mahir: {
+                      tier: "Mahir",
+                      range: "85 - 100",
+                      count: mahirStudents.length,
+                      percentage: total > 0 ? Math.round((mahirStudents.length / total) * 100) : 0,
+                      students: mahirStudents
+                  }
+              };
+          }
 
           const questionStats: Record<string, unknown>[] = exam.questions
               .filter(q => q.questionType !== 'INFO')
@@ -370,7 +435,7 @@ export class ArchiveService {
               exam_code: String(exam.code || '').substring(0, 50),
               exam_type: String(exam.config.examType || '').substring(0, 50), 
               class_level: String(classLevelStr || '').substring(0, 255), 
-              exam_date: exam.config.date || exam.config.startDate || new Date().toISOString().split('T')[0],
+              exam_date: exam.config.date || exam.config.startDate || formatDateInIndonesianTimezone(Date.now(), exam.config.timezone || 'WIB'),
               total_participants: total,
               average_score: Math.round(avg) || 0,
               highest_score: Math.round(max) || 0,
@@ -405,19 +470,55 @@ export class ArchiveService {
   }
 
   async getAnalyticsData(filters?: { region?: string, subject?: string, school?: string, classLevel?: string, examType?: string, date?: string }): Promise<ExamSummary[]> {
-      await authService._verifyRole(['super_admin', 'admin_sekolah']);
+      const currentProfile = await authService._verifyRole(['super_admin', 'admin_sekolah']);
+      if (currentProfile?.accountType === 'admin_sekolah') {
+          const ownSchool = String(currentProfile.school || '').trim();
+          if (!ownSchool || ownSchool === '-') {
+              return [];
+          }
+      }
+
+      const sanitizedSchoolFilter = (() => {
+          const requestedSchool = filters?.school ? String(filters.school) : '';
+          const effectiveSchool =
+              currentProfile?.accountType === 'admin_sekolah'
+                  ? String(currentProfile.school)
+                  : requestedSchool;
+          return effectiveSchool
+              .replace(/\\/g, '\\\\')
+              .replace(/[%_,()"]/g, ' ')
+              .trim();
+      })();
 
       let query = supabase.from('exam_summaries').select('*');
       if (filters?.region) query = query.ilike('region', `%${filters.region}%`);
-      if (filters?.school) query = query.or(`school_name.ilike.%${filters.school}%,class_level.ilike.%${filters.school}%`);
+      if (sanitizedSchoolFilter) {
+          query = query.or(`school_name.ilike.%${sanitizedSchoolFilter}%,class_level.ilike.%${sanitizedSchoolFilter}%`);
+      }
       if (filters?.subject) query = query.ilike('exam_subject', `%${filters.subject}%`);
       if (filters?.classLevel) query = query.ilike('class_level', `%${filters.classLevel}%`);
       if (filters?.examType) query = query.ilike('exam_type', `%${filters.examType}%`);
       if (filters?.date) query = query.ilike('exam_date', `%${filters.date}%`);
-      
-      const { data, error } = await query.order('created_at', { ascending: false });
-      if (error) return [];
-      return data as ExamSummary[];
+
+      const PAGE_SIZE = 1000;
+      const MAX_PAGES = 50;
+      const allRows: ExamSummary[] = [];
+      let from = 0;
+
+      for (let page = 0; page < MAX_PAGES; page++) {
+          const { data, error } = await query
+              .order('created_at', { ascending: false })
+              .order('id', { ascending: true })
+              .range(from, from + PAGE_SIZE - 1);
+          if (error) {
+              return allRows.length > 0 ? allRows : [];
+          }
+          if (!Array.isArray(data) || data.length === 0) break;
+          allRows.push(...(data as ExamSummary[]));
+          if (data.length < PAGE_SIZE) break;
+          from += PAGE_SIZE;
+      }
+      return allRows;
   }
 
   async deleteAnalyticsData(id: string): Promise<void> {
@@ -702,10 +803,7 @@ export class ArchiveService {
           return new Set(this.archivedExamCodesCache.codes);
       }
 
-      const { data, error } = await supabase.storage.from('archives').list('', {
-          limit: 1000,
-          sortBy: { column: 'created_at', order: 'desc' },
-      });
+      const { data, error } = await this.listAllArchiveFiles();
 
       if (error || !Array.isArray(data)) {
           console.warn("Failed to list archived exam codes:", error);
@@ -722,13 +820,35 @@ export class ArchiveService {
       return new Set(codes);
    }
 
+   private async listAllArchiveFiles(): Promise<{ data: {name: string, created_at: string, size?: number, metadata?: Record<string, unknown>}[] | null; error: unknown }> {
+      const PAGE_SIZE = 1000;
+      const MAX_PAGES = 50;
+      const allFiles: {name: string, created_at: string, size?: number, metadata?: Record<string, unknown>}[] = [];
+      let offset = 0;
+
+      for (let page = 0; page < MAX_PAGES; page++) {
+          const { data, error } = await supabase.storage.from('archives').list('', {
+              limit: PAGE_SIZE,
+              offset,
+              sortBy: { column: 'created_at', order: 'desc' },
+          });
+
+          if (error) {
+              return { data: allFiles.length > 0 ? allFiles : null, error };
+          }
+          if (!Array.isArray(data) || data.length === 0) break;
+          allFiles.push(...(data as {name: string, created_at: string, size?: number, metadata?: Record<string, unknown>}[]));
+          if (data.length < PAGE_SIZE) break;
+          offset += PAGE_SIZE;
+      }
+
+      return { data: allFiles, error: null };
+   }
+
    async getArchivedList(): Promise<{name: string, created_at: string, size: number, metadata?: Record<string, unknown>}[]> {
-      const { data, error } = await supabase.storage.from('archives').list('', {
-          limit: 1000,
-          sortBy: { column: 'created_at', order: 'desc' },
-      });
+      const { data, error } = await this.listAllArchiveFiles();
       
-      if (error) {
+      if (error && (!data || data.length === 0)) {
           console.warn("Failed to list archives:", error);
           return [];
       }
@@ -749,15 +869,19 @@ export class ArchiveService {
       if (fileExamCodes.length > 0) {
           const uniqueCodes = Array.from(new Set(fileExamCodes));
           const chunkSize = 100;
+          const SUMMARY_PAGE_SIZE = 1000;
           for (let i = 0; i < uniqueCodes.length; i += chunkSize) {
               const chunk = uniqueCodes.slice(i, i + chunkSize);
               try {
-                  const { data: summaries } = await supabase
-                      .from('exam_summaries')
-                      .select('exam_code, school_name, exam_subject, exam_type, class_level, exam_date, total_participants')
-                      .in('exam_code', chunk);
-                  
-                  if (summaries && Array.isArray(summaries)) {
+                  let from = 0;
+                  for (let page = 0; page < 20; page++) {
+                      const { data: summaries, error: sumErr } = await supabase
+                          .from('exam_summaries')
+                          .select('exam_code, school_name, exam_subject, exam_type, class_level, exam_date, total_participants')
+                          .in('exam_code', chunk)
+                          .range(from, from + SUMMARY_PAGE_SIZE - 1);
+                      
+                      if (sumErr || !summaries || !Array.isArray(summaries) || summaries.length === 0) break;
                       summaries.forEach((s) => {
                           if (s && s.exam_code) {
                               const code = String(s.exam_code).toUpperCase().trim();
@@ -766,6 +890,8 @@ export class ArchiveService {
                               }
                           }
                       });
+                      if (summaries.length < SUMMARY_PAGE_SIZE) break;
+                      from += SUMMARY_PAGE_SIZE;
                   }
               } catch (err) {
                   console.warn("Could not fetch exam_summaries chunk for archive metadata lookup:", err);

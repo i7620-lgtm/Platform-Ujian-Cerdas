@@ -32,22 +32,35 @@ async function insertDeduplicatedRegisteredStudents(
 ): Promise<boolean> {
   if (!dbClient) return false;
   try {
-    const { data: existingRows } = await dbClient
-      .from('registered_students')
-      .select('school_name, class_name, student_name, absent_number')
-      .eq('exam_code', examCode)
-      .limit(2500);
-
+    const PAGE_SIZE = 1000;
     const existingKeys = new Set<string>();
-    for (const r of existingRows || []) {
-      existingKeys.add(
-        [
-          String(r.school_name || '').trim().toLowerCase(),
-          String(r.class_name || '').trim().toLowerCase(),
-          String(r.student_name || '').trim().toLowerCase(),
-          String(r.absent_number || '').trim().replace(/^0+/, '').toLowerCase(),
-        ].join('|')
-      );
+    let from = 0;
+    while (true) {
+      const { data: existingRows, error: fetchErr } = await dbClient
+        .from('registered_students')
+        .select('school_name, class_name, student_name, absent_number')
+        .eq('exam_code', examCode)
+        .range(from, from + PAGE_SIZE - 1);
+
+      if (fetchErr) {
+        console.warn('Fetch existing registered_students failed:', fetchErr.message);
+        return false;
+      }
+      if (!Array.isArray(existingRows) || existingRows.length === 0) break;
+
+      for (const r of existingRows) {
+        existingKeys.add(
+          [
+            String(r.school_name || '').trim().toLowerCase(),
+            String(r.class_name || '').trim().toLowerCase(),
+            String(r.student_name || '').trim().toLowerCase(),
+            String(r.absent_number || '').trim().replace(/^0+/, '').toLowerCase(),
+          ].join('|')
+        );
+      }
+
+      if (existingRows.length < PAGE_SIZE) break;
+      from += PAGE_SIZE;
     }
 
     const candidates =
@@ -138,7 +151,15 @@ export async function handleRegisterSchoolRequest(params: {
     .eq('code', code)
     .maybeSingle();
 
-  if (fetchError || !examRow) {
+  if (fetchError) {
+    return {
+      status: 503,
+      headers,
+      body: { success: false, error: 'EXAM_LOOKUP_FAILED' },
+    };
+  }
+
+  if (!examRow) {
     return {
       status: 404,
       headers,
@@ -191,7 +212,30 @@ export async function handleRegisterSchoolRequest(params: {
   let persistedVersion = merged.nextVersion;
   let persistedToExamConfig = false;
 
-  if (isServiceRole) {
+  const rpcClient = isServiceRole ? primaryDb : userDb || primaryDb;
+  const { data: rpcData, error: rpcError } = await rpcClient.rpc(
+    'register_school_for_exam',
+    {
+      p_exam_code: code,
+      p_school_name: validation.data.schoolName,
+      p_classes: validation.data.classes,
+      p_students: validation.data.students,
+      p_assignments: validation.data.assignments,
+    }
+  );
+
+  if (!rpcError && rpcData && (rpcData as any).success) {
+    persistedToExamConfig = true;
+    if ((rpcData as any).config) {
+      persistedConfig = (rpcData as any).config as Record<string, any>;
+      persistedVersion =
+        typeof persistedConfig.version === 'number'
+          ? persistedConfig.version
+          : persistedVersion;
+    }
+  }
+
+  if (!persistedToExamConfig && isServiceRole) {
     const { data: updatedRows, error: updateErr } = await primaryDb
       .from('exams')
       .update({ config: persistedConfig })
@@ -202,31 +246,6 @@ export async function handleRegisterSchoolRequest(params: {
       persistedToExamConfig = true;
       if (updatedRows[0]?.config) {
         persistedConfig = updatedRows[0].config as Record<string, any>;
-      }
-    }
-  }
-
-  if (!persistedToExamConfig) {
-    const rpcClient = userDb || primaryDb;
-    const { data: rpcData, error: rpcError } = await rpcClient.rpc(
-      'register_school_for_exam',
-      {
-        p_exam_code: code,
-        p_school_name: validation.data.schoolName,
-        p_classes: validation.data.classes,
-        p_students: validation.data.students,
-        p_assignments: validation.data.assignments,
-      }
-    );
-
-    if (!rpcError && rpcData && (rpcData as any).success) {
-      persistedToExamConfig = true;
-      if ((rpcData as any).config) {
-        persistedConfig = (rpcData as any).config as Record<string, any>;
-        persistedVersion =
-          typeof persistedConfig.version === 'number'
-            ? persistedConfig.version
-            : persistedVersion;
       }
     }
   }

@@ -10,8 +10,10 @@ import {
   type ClassAnalysisPrintItem,
 } from "./print/PrintClassAnalysisTable";
 import {
+  isStudentSubmissionBlank,
   resolveArchivePrintBundles,
   resolveArchivePrintTabMeta,
+  resolveParticipantSchoolLabel,
   type ArchivePrintConfig,
   type ArchiveStatsSnapshot,
   type StudentStatsMap,
@@ -55,6 +57,8 @@ const FormalArchiveHeader: React.FC<{
   filterLabel: string;
   examCode: string;
   examDate?: string | number;
+  organizerSchool?: string;
+  participantSchool?: string;
   schoolLabel?: string;
   scopeTag?: string;
 }> = ({
@@ -64,52 +68,60 @@ const FormalArchiveHeader: React.FC<{
   filterLabel,
   examCode,
   examDate,
+  organizerSchool,
+  participantSchool,
   schoolLabel,
   scopeTag,
-}) => (
-  <div className="border-b-2 border-slate-900 pb-3 mb-5">
-    <div className="flex flex-wrap justify-between items-start gap-3">
-      <div>
-        <p className="text-[9pt] font-bold uppercase tracking-widest text-indigo-700 mb-0.5">
-          {kickerTitle}
-        </p>
-        <h1 className="text-xl font-black uppercase tracking-tight text-slate-900 m-0">
-          {subject}
-        </h1>
-        <p className="text-[8.5pt] text-slate-600 mt-0.5">{subtitle}</p>
-      </div>
-      <div className="text-right text-[8.5pt] text-slate-600 space-y-0.5">
-        <p className="font-bold text-slate-800 uppercase">
-          {scopeTag || "Arsip Ujian"}
-        </p>
-        <p>
-          Filter: <span className="font-semibold text-slate-800">{filterLabel}</span>
-        </p>
-      </div>
-    </div>
+}) => {
+  const displayOrganizer = organizerSchool || schoolLabel || "-";
+  const displayParticipant = participantSchool || schoolLabel || "-";
 
-    <div className="flex flex-wrap gap-x-5 gap-y-1 mt-3 pt-2 border-t border-slate-200 text-[8.5pt] font-semibold text-slate-700">
-      <span>
-        KODE UJIAN:{" "}
-        <span className="font-code slashed-zero text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-          {examCode}
+  return (
+    <div className="border-b-2 border-slate-900 pb-3 mb-5">
+      <div className="flex flex-wrap justify-between items-start gap-3">
+        <div>
+          <p className="text-[9pt] font-bold uppercase tracking-widest text-indigo-700 mb-0.5">
+            {kickerTitle}
+          </p>
+          <h1 className="text-xl font-black uppercase tracking-tight text-slate-900 m-0">
+            {subject}
+          </h1>
+          <p className="text-[8.5pt] text-slate-600 mt-0.5">{subtitle}</p>
+        </div>
+        <div className="text-right text-[8.5pt] text-slate-600 space-y-0.5">
+          <p className="font-bold text-slate-800 uppercase">
+            {scopeTag || "Arsip Ujian"}
+          </p>
+          <p>
+            Filter: <span className="font-semibold text-slate-800">{filterLabel}</span>
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-x-5 gap-y-1 mt-3 pt-2 border-t border-slate-200 text-[8.5pt] font-semibold text-slate-700">
+        <span>
+          KODE UJIAN:{" "}
+          <span className="font-code slashed-zero text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+            {examCode}
+          </span>
         </span>
-      </span>
-      <span>
-        TANGGAL:{" "}
-        {examDate
-          ? new Date(examDate).toLocaleDateString("id-ID", {
-              weekday: "long",
-              year: "numeric",
-              month: "long",
-              day: "numeric",
-            })
-          : "-"}
-      </span>
-      <span>SEKOLAH: {schoolLabel || "-"}</span>
+        <span>
+          TANGGAL:{" "}
+          {examDate
+            ? new Date(examDate).toLocaleDateString("id-ID", {
+                weekday: "long",
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+              })
+            : "-"}
+        </span>
+        <span>SEKOLAH PENYELENGGARA: {displayOrganizer}</span>
+        <span>SEKOLAH PESERTA: {displayParticipant}</span>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
   activeTab,
@@ -145,11 +157,18 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
       if (!orderedSchools.includes(s)) orderedSchools.push(s);
     });
 
+    const unattemptedStudents = filteredResults.filter((r) =>
+      isStudentSubmissionBlank(r, exam.questions),
+    ).length;
+    const activeStudents = Math.max(0, filteredResults.length - unattemptedStudents);
+
     return {
       averageScore,
       highestScore,
       lowestScore,
       totalStudents,
+      activeStudents,
+      unattemptedStudents,
       averageCompletionTime,
       categoryStats,
       levelStats,
@@ -159,6 +178,7 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
       classAnalysisData,
     };
   }, [
+    exam.questions,
     filteredResults,
     uniqueSchools,
     averageScore,
@@ -239,6 +259,11 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
   // Kasus khusus: hanya mencetak Detail Ujian & Bank Soal saja
   if (plan.isDetailOnly) {
     const firstBundle = plan.bundles[0];
+    const scopedResults =
+      firstBundle?.results && firstBundle.results.length > 0
+        ? firstBundle.results
+        : allResults;
+    const participantLabel = resolveParticipantSchoolLabel(exam, scopedResults);
     return (
       <div className="text-slate-900 bg-white font-sans p-2 sm:p-4">
         <FormalArchiveHeader
@@ -248,9 +273,10 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
           filterLabel={firstBundle?.filterLabel || "Naskah Ujian"}
           examCode={exam.code}
           examDate={exam.config.date}
-          schoolLabel={exam.authorSchool || "-"}
+          organizerSchool={exam.authorSchool || "-"}
+          participantSchool={participantLabel}
         />
-        <PrintQuestionBank exam={exam} showConfigSummary={true} />
+        <PrintQuestionBank exam={exam} results={scopedResults} showConfigSummary={true} />
       </div>
     );
   }
@@ -267,7 +293,12 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
 
   return (
     <div className="text-slate-900 bg-white font-sans p-2 sm:p-4">
-      {plan.bundles.map((bundle, bundleIndex) => (
+      {plan.bundles.map((bundle, bundleIndex) => {
+        const participantLabel = resolveParticipantSchoolLabel(
+          exam,
+          bundle.results.length > 0 ? bundle.results : allResults,
+        );
+        return (
           <div
             key={bundle.key}
             className={bundleIndex > 0 ? "break-before-page pt-2" : ""}
@@ -279,7 +310,8 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
               filterLabel={bundle.filterLabel}
               examCode={exam.code}
               examDate={exam.config.date}
-              schoolLabel={bundle.schoolBannerName || exam.authorSchool || "-"}
+              organizerSchool={exam.authorSchool || "-"}
+              participantSchool={participantLabel}
               scopeTag={
                 plan.isMultiBundle
                   ? `Paket ${bundleIndex + 1} / ${plan.bundles.length}`
@@ -302,6 +334,8 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
                       highestScore={bundle.stats.highestScore}
                       lowestScore={bundle.stats.lowestScore}
                       totalStudents={bundle.stats.totalStudents}
+                      activeStudents={bundle.stats.activeStudents}
+                      unattemptedStudents={bundle.stats.unattemptedStudents}
                       averageCompletionTime={bundle.stats.averageCompletionTime}
                       categoryStats={bundle.stats.categoryStats}
                       levelStats={bundle.stats.levelStats}
@@ -399,7 +433,8 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
               )}
             </div>
           </div>
-      ))}
+        );
+      })}
 
       {/* 5. Lampiran Detail Ujian & Bank Soal (dicetak sekali di bagian akhir saat mode multi-bagian) */}
       {plan.includeDetailAppendix && (
@@ -411,10 +446,11 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
             filterLabel="Berlaku untuk Seluruh Peserta Ujian"
             examCode={exam.code}
             examDate={exam.config.date}
-            schoolLabel={exam.authorSchool || "-"}
+            organizerSchool={exam.authorSchool || "-"}
+            participantSchool={resolveParticipantSchoolLabel(exam, allResults)}
             scopeTag="Lampiran Ujian"
           />
-          <PrintQuestionBank exam={exam} showConfigSummary={true} />
+          <PrintQuestionBank exam={exam} results={allResults} showConfigSummary={true} />
         </section>
       )}
     </div>

@@ -54,6 +54,30 @@ const TeacherDashboard = lazyWithRetry(
 
 type View = 'SELECTOR' | 'TEACHER_LOGIN' | 'STUDENT_LOGIN' | 'TEACHER_DASHBOARD' | 'STUDENT_EXAM' | 'STUDENT_RESULT' | 'LIVE_MONITOR' | 'TERMS' | 'PRIVACY' | 'TUTORIAL' | 'WAITING_ROOM' | 'COLLABORATOR_MODE' | 'RESULT_NOT_FOUND';
 
+// Loading Fallback Component for Suspense
+const DashboardLoader: React.FC = () => (
+  <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8FAFC] dark:bg-slate-900">
+    <div className="w-10 h-10 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4"></div>
+    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Memuat Dashboard...</p>
+  </div>
+);
+
+// Common Theme Toggle Button
+const ThemeToggle: React.FC<{
+  darkMode: boolean;
+  toggleTheme: () => void;
+  className?: string;
+}> = ({ darkMode, toggleTheme, className = "" }) => (
+  <button
+    onClick={toggleTheme}
+    className={`p-2.5 rounded-full bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-indigo-600 dark:hover:text-indigo-400 transition-all shadow-md dark:shadow-none border border-slate-100 dark:border-slate-700 ${className}`}
+    title={darkMode ? 'Mode Terang' : 'Mode Gelap'}
+    aria-label="Toggle Theme"
+  >
+    {darkMode ? <SunIcon className="w-5 h-5" /> : <MoonIcon className="w-5 h-5" />}
+  </button>
+);
+
 const App: React.FC = () => {
   const [view, setView] = useState<View>('SELECTOR');
   const [previousView, setPreviousView] = useState<View>('SELECTOR');
@@ -887,6 +911,8 @@ const App: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const pathname = window.location.pathname;
 
+    let isCancelled = false;
+
     // RESULT PAGE DIRECT LINK CHECK (/result/:examCode/:studentId)
     if (pathname.startsWith('/result/')) {
         const parts = pathname.split('/');
@@ -896,32 +922,42 @@ const App: React.FC = () => {
             if (window.location.hash) {
                 studentId += decodeURIComponent(window.location.hash);
             }
-            
-            setIsSyncing(true);
-            storageService.getExamForStudent(examCode, studentId, true)
-                .then(async (exam) => {
-                    if (exam) {
-                        const res = await storageService.getStudentResult(examCode, studentId);
-                        if (res) {
-                            setCurrentExam(exam);
-                            setStudentResult(res);
-                            setView('STUDENT_RESULT');
+
+            Promise.resolve().then(() => {
+                if (isCancelled) return;
+                setIsSyncing(true);
+                storageService.getExamForStudent(examCode, studentId, true)
+                    .then(async (exam) => {
+                        if (isCancelled) return;
+                        if (exam) {
+                            const res = await storageService.getStudentResult(examCode, studentId);
+                            if (isCancelled) return;
+                            if (res) {
+                                setCurrentExam(exam);
+                                setStudentResult(res);
+                                setView('STUDENT_RESULT');
+                            } else {
+                                setView('RESULT_NOT_FOUND');
+                                window.history.replaceState({}, '', '/');
+                            }
                         } else {
                             setView('RESULT_NOT_FOUND');
                             window.history.replaceState({}, '', '/');
                         }
-                    } else {
+                    })
+                    .catch(e => {
+                        if (isCancelled) return;
+                        console.error(e);
                         setView('RESULT_NOT_FOUND');
                         window.history.replaceState({}, '', '/');
-                    }
-                })
-                .catch(e => {
-                    console.error(e);
-                    setView('RESULT_NOT_FOUND');
-                    window.history.replaceState({}, '', '/');
-                })
-                .finally(() => setIsSyncing(false));
-            return;
+                    })
+                    .finally(() => {
+                        if (!isCancelled) setIsSyncing(false);
+                    });
+            });
+            return () => {
+                isCancelled = true;
+            };
         }
     }
     
@@ -930,53 +966,72 @@ const App: React.FC = () => {
     const collabToken = params.get('collab_token') || params.get('token') || params.get('proctorToken');
     
     if (collabCode && collabToken) {
-        setIsSyncing(true);
         const cleanCollabCode = collabCode.trim().toUpperCase();
-        storageService.getExamByCollaboratorToken(cleanCollabCode, collabToken)
-            .then(data => {
-                if (data) {
-                    if (data.role === 'viewer') {
-                        // Supervisor live monitor view (has proctor action permissions)
-                        setCurrentExam(data.exam);
-                        setIsMonitorProctor(true);
-                        setMonitorProctorToken(collabToken);
-                        setView('LIVE_MONITOR');
-                    } else if (data.role === 'public') {
-                        // Public/Parent live stream view (strict read-only, no proctor actions)
-                        setCurrentExam(data.exam);
-                        setIsMonitorProctor(false);
-                        setMonitorProctorToken('');
-                        setView('LIVE_MONITOR');
+        Promise.resolve().then(() => {
+            if (isCancelled) return;
+            setIsSyncing(true);
+            storageService.getExamByCollaboratorToken(cleanCollabCode, collabToken)
+                .then(data => {
+                    if (isCancelled) return;
+                    if (data) {
+                        if (data.role === 'viewer') {
+                            // Supervisor live monitor view (has proctor action permissions)
+                            setCurrentExam(data.exam);
+                            setIsMonitorProctor(true);
+                            setMonitorProctorToken(collabToken);
+                            setView('LIVE_MONITOR');
+                        } else if (data.role === 'public') {
+                            // Public/Parent live stream view (strict read-only, no proctor actions)
+                            setCurrentExam(data.exam);
+                            setIsMonitorProctor(false);
+                            setMonitorProctorToken('');
+                            setView('LIVE_MONITOR');
+                        } else if (data.role === 'editor') {
+                            setCollaboratorData({ ...data, token: collabToken });
+                            setView('COLLABORATOR_MODE');
+                        } else {
+                            showAppDialog("error", "Tautan Tidak Valid", "Peran akses tautan tidak dikenali.");
+                            window.history.replaceState({}, '', '/');
+                        }
+                        window.history.replaceState({}, document.title, window.location.pathname);
                     } else {
-                        setCollaboratorData({ ...data, token: collabToken });
-                        setView('COLLABORATOR_MODE');
+                        showAppDialog("error", "Tautan Tidak Valid", "Tautan pengawas atau publik tidak valid atau akses telah dinonaktifkan.");
+                        window.history.replaceState({}, '', '/');
                     }
-                    window.history.replaceState({}, document.title, window.location.pathname);
-                } else {
-                    showAppDialog("error", "Tautan Tidak Valid", "Tautan pengawas atau publik tidak valid atau akses telah dinonaktifkan.");
+                })
+                .catch(e => {
+                    if (isCancelled) return;
+                    console.error(e);
+                    showAppDialog("error", "Gagal Memuat Sesi", "Gagal memuat sesi pantauan ujian.");
                     window.history.replaceState({}, '', '/');
-                }
-            })
-            .catch(e => {
-                console.error(e);
-                showAppDialog("error", "Gagal Memuat Sesi", "Gagal memuat sesi pantauan ujian.");
-                window.history.replaceState({}, '', '/');
-            })
-            .finally(() => setIsSyncing(false));
-        return;
+                })
+                .finally(() => {
+                    if (!isCancelled) setIsSyncing(false);
+                });
+        });
+        return () => {
+            isCancelled = true;
+        };
     }
 
     const previewCode = params.get('preview');
     if (previewCode) {
+        const cleanPreviewCode = previewCode.trim().toUpperCase();
         const dummyStudent: Student = {
             fullName: 'Mode Pratinjau',
             class: 'PREVIEW',
             absentNumber: '00',
             studentId: `Mode Pratinjau-PREVIEW-00-${Date.now()}`
         };
-        handleStudentLoginSuccess(previewCode.trim().toUpperCase(), dummyStudent, true);
         window.history.replaceState({}, document.title, window.location.pathname);
-        return;
+        Promise.resolve().then(() => {
+            if (!isCancelled) {
+                handleStudentLoginSuccess(cleanPreviewCode, dummyStudent, true);
+            }
+        });
+        return () => {
+            isCancelled = true;
+        };
     }
 
     const joinCode = params.get('join') || params.get('invite');
@@ -1021,9 +1076,15 @@ const App: React.FC = () => {
 
     const liveCode = params.get('live');
     if (liveCode) {
-        showAppDialog("info", "Tautan Pantauan Diperlukan", "Akses pantauan langsung memerlukan tautan resmi ber-token dari guru atau pengawas.");
         window.history.replaceState({}, '', '/');
-        return;
+        Promise.resolve().then(() => {
+            if (!isCancelled) {
+                showAppDialog("info", "Tautan Pantauan Diperlukan", "Akses pantauan langsung memerlukan tautan resmi ber-token dari guru atau pengawas.");
+            }
+        });
+        return () => {
+            isCancelled = true;
+        };
     }
   }, [handleStudentLoginSuccess, showAppDialog]);
 
@@ -1316,14 +1377,6 @@ const App: React.FC = () => {
     }
   };
 
-  // Loading Fallback Component for Suspense
-  const DashboardLoader = () => (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8FAFC] dark:bg-slate-900">
-        <div className="w-10 h-10 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mb-4"></div>
-        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Memuat Dashboard...</p>
-    </div>
-  );
-
   if (isLoadingSession) {
     return (
         <div className="min-h-screen flex items-center justify-center bg-[#FAFAFA] dark:bg-slate-950">
@@ -1334,18 +1387,6 @@ const App: React.FC = () => {
         </div>
     );
   }
-
-  // Common Theme Toggle Button
-  const ThemeToggle = ({ className = "" }: { className?: string }) => (
-    <button 
-        onClick={toggleTheme} 
-        className={`p-2.5 rounded-full bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700 hover:text-indigo-600 dark:hover:text-indigo-400 transition-all shadow-md dark:shadow-none border border-slate-100 dark:border-slate-700 ${className}`}
-        title={darkMode ? 'Mode Terang' : 'Mode Gelap'}
-        aria-label="Toggle Theme"
-    >
-        {darkMode ? <SunIcon className="w-5 h-5" /> : <MoonIcon className="w-5 h-5" />}
-    </button>
-  );
 
   return (
     <div className={`min-h-[100dvh] bg-[#FAFAFA] dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans selection:bg-indigo-100 selection:text-indigo-800 overflow-x-hidden antialiased flex flex-col transition-colors duration-300 ${view === 'SELECTOR' ? 'h-[100dvh] max-h-[100dvh] overflow-hidden' : ''}`}>
@@ -1427,7 +1468,7 @@ const App: React.FC = () => {
                         </div>
                     )}
 
-                    <ThemeToggle />
+                    <ThemeToggle darkMode={darkMode} toggleTheme={toggleTheme} />
                 </div>
 
                 {/* Alur Konten Utama: Jarak atas dihitung langsung dari batas atas layar ke ikon UjianCerdas */}
@@ -1705,7 +1746,7 @@ const App: React.FC = () => {
             />
         )}
 
-        {view === 'COLLABORATOR_MODE' && collaboratorData && (
+        {view === 'COLLABORATOR_MODE' && collaboratorData && collaboratorData.role !== 'public' && (
             <CollaboratorView 
                 exam={collaboratorData.exam}
                 role={collaboratorData.role}

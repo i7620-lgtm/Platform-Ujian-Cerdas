@@ -53,13 +53,18 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
   isDarkMode,
   toggleTheme,
 }) => {
-  const [currentExam, setCurrentExam] = useState<Exam>(exam);
-  const [currentResult, setCurrentResult] = useState<Result>(result);
+  const [examOverride, setExamOverride] = useState<{ base: Exam; next: Exam } | null>(null);
+  const [resultOverride, setResultOverride] = useState<{ base: Result; next: Result } | null>(null);
+  const currentExam = examOverride && examOverride.base === exam ? examOverride.next : exam;
+  const currentResult = resultOverride && resultOverride.base === result ? resultOverride.next : result;
   const config = currentExam.config;
   const [expandedReview, setExpandedReview] = useState(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [certErrorMsg, setCertErrorMsg] = useState<string | null>(null);
-  const [enrichedQuestions, setEnrichedQuestions] = useState<Question[]>(exam.questions);
+  const [solutionsPatch, setSolutionsPatch] = useState<{
+    key: string;
+    map: Record<string, Partial<Question>>;
+  } | null>(null);
 
   const [hasQueuedPending, setHasQueuedPending] = useState<boolean>(() =>
     result.isSynced === false || storageService.hasPendingSubmission(exam.code, result.student.studentId),
@@ -95,12 +100,12 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
             currentResult.student.studentId,
             false,
           );
-          if (refreshedExam) setCurrentExam(refreshedExam);
+          if (refreshedExam) setExamOverride({ base: exam, next: refreshedExam });
         } catch {
           /* ignore */
         }
         const verifiedResult: Result = { ...latest, isSynced: true };
-        setCurrentResult(verifiedResult);
+        setResultOverride({ base: result, next: verifiedResult });
         setHasQueuedPending(false);
         onResultUpdated?.(verifiedResult);
         setSyncCheckNotice({
@@ -113,20 +118,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     } finally {
       autoFetchLockRef.current = false;
     }
-  }, [currentExam.code, currentResult.student.studentId, onResultUpdated]);
-
-  useEffect(() => {
-    setCurrentExam(exam);
-  }, [exam]);
-
-  useEffect(() => {
-    setCurrentResult(result);
-    const nextPending =
-      result.isSynced === false || storageService.hasPendingSubmission(exam.code, result.student.studentId);
-    setHasQueuedPending(nextPending);
-    wasQueuedPendingRef.current = nextPending;
-    setSyncState(storageService.getSubmissionSyncState(exam.code, result.student.studentId));
-  }, [result, exam.code]);
+  }, [currentExam.code, currentResult.student.studentId, exam, result, onResultUpdated]);
 
   useEffect(() => {
     const syncFromQueue = () => {
@@ -155,63 +147,123 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     return storageService.subscribeQueueChange(syncFromQueue);
   }, [currentExam.code, currentResult.student.studentId, currentResult.isSynced, fetchVerifiedServerResult]);
 
+  const solutionsKey = `${currentExam.code}::${currentResult.student.studentId}`;
+
+  const shouldFetchSolutions = Boolean(
+    config.showCorrectAnswer ||
+      config.showHints ||
+      config.showSolutionSteps ||
+      config.showResultToStudent,
+  );
+  const proofDeviceId = currentResult.device_id || currentResult.answers?._deviceId || "";
+  const proofResultId = currentResult.id ?? currentResult.student.resultId;
+
   // Fetch authorized solution package if teacher permitted review & server grading completed
   useEffect(() => {
-    setEnrichedQuestions(currentExam.questions);
-    const shouldFetchSolutions = Boolean(
-      config.showCorrectAnswer || config.showHints || config.showSolutionSteps || config.showResultToStudent,
-    );
     if (
-      shouldFetchSolutions &&
-      !hasQueuedPending &&
-      (currentResult.status === "completed" || currentResult.status === "force_closed")
+      !shouldFetchSolutions ||
+      hasQueuedPending ||
+      (currentResult.status !== "completed" && currentResult.status !== "force_closed")
     ) {
-      const localDeviceId = safeLocalStorage.getItem("deviceId") || "";
-      const proof = {
-        deviceId: currentResult.device_id || currentResult.answers?._deviceId || localDeviceId || undefined,
-        resultId: currentResult.id ?? currentResult.student.resultId,
-      };
-      examService.getExamSolutions(currentExam.code, currentResult.student.studentId, undefined, proof).then((solutionsMap) => {
-        if (solutionsMap) {
-          setEnrichedQuestions((prev) =>
-            prev.map((q) => {
-              const sol = solutionsMap[q.id];
-              if (!sol) return q;
-              return {
-                ...q,
-                correctAnswer: sol.correctAnswer ?? q.correctAnswer,
-                explanation: sol.explanation ?? q.explanation,
-                solutionSteps: sol.solutionSteps ?? q.solutionSteps,
-                matchingPairs: sol.matchingPairs ?? q.matchingPairs,
-                trueFalseRows: sol.trueFalseRows ?? q.trueFalseRows,
-              };
-            }),
-          );
+      return;
+    }
+
+    let cancelled = false;
+    const localDeviceId = safeLocalStorage.getItem("deviceId") || "";
+    const proof = {
+      deviceId: proofDeviceId || localDeviceId || undefined,
+      resultId: proofResultId,
+    };
+    examService
+      .getExamSolutions(currentExam.code, currentResult.student.studentId, undefined, proof)
+      .then((solutionsMap) => {
+        if (!cancelled && solutionsMap) {
+          setSolutionsPatch({ key: solutionsKey, map: solutionsMap });
         }
       });
-    }
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     currentExam.code,
-    currentExam.questions,
     currentResult.student.studentId,
     currentResult.status,
-    currentResult.id,
-    currentResult.student.resultId,
-    currentResult.device_id,
-    currentResult.answers,
+    proofDeviceId,
+    proofResultId,
     hasQueuedPending,
-    config,
+    shouldFetchSolutions,
+    solutionsKey,
   ]);
+
+  const enrichedQuestions = useMemo(() => {
+    const solutionsMap =
+      solutionsPatch && solutionsPatch.key === solutionsKey ? solutionsPatch.map : null;
+    if (!solutionsMap) return currentExam.questions;
+    return currentExam.questions.map((q) => {
+      const sol = solutionsMap[q.id];
+      if (!sol) return q;
+
+      const origTfRows = Array.isArray(q.trueFalseRows) ? q.trueFalseRows : [];
+      const mergedTrueFalseRows: Question["trueFalseRows"] = Array.isArray(sol.trueFalseRows)
+        ? sol.trueFalseRows.map((solRow: Record<string, any>, idx: number) => {
+            const origRow = origTfRows[idx];
+            return {
+              ...(origRow || {}),
+              ...solRow,
+              text: String(solRow?.text ?? origRow?.text ?? ""),
+              answer: Boolean(solRow?.answer ?? origRow?.answer ?? false),
+            };
+          })
+        : q.trueFalseRows;
+
+      const origPairs = Array.isArray(q.matchingPairs) ? q.matchingPairs : [];
+      const mergedMatchingPairs: Question["matchingPairs"] = Array.isArray(sol.matchingPairs)
+        ? sol.matchingPairs.map((solPair: Record<string, any>, idx: number) => {
+            const origByIdx = origPairs[idx] as Record<string, any> | undefined;
+            const origRightMatch = origPairs.find(
+              (p) =>
+                p?.right !== undefined &&
+                solPair?.right !== undefined &&
+                String(p.right).trim() === String(solPair.right).trim(),
+            ) as Record<string, any> | undefined;
+            const resolvedRightChart =
+              solPair?.rightChart ?? origRightMatch?.rightChart ?? undefined;
+            return {
+              ...(origByIdx || {}),
+              ...solPair,
+              left: String(solPair?.left ?? origByIdx?.left ?? ""),
+              right: String(solPair?.right ?? origByIdx?.right ?? ""),
+              leftChart: solPair?.leftChart ?? origByIdx?.leftChart,
+              rightChart: resolvedRightChart,
+              weight: solPair?.weight ?? origByIdx?.weight,
+            };
+          })
+        : q.matchingPairs;
+
+      return {
+        ...q,
+        correctAnswer: sol.correctAnswer ?? q.correctAnswer,
+        explanation: sol.explanation ?? q.explanation,
+        solutionSteps: sol.solutionSteps ?? q.solutionSteps,
+        matchingPairs: mergedMatchingPairs,
+        trueFalseRows: mergedTrueFalseRows,
+      };
+    });
+  }, [currentExam.questions, solutionsKey, solutionsPatch]);
 
   const enrichedExam = useMemo(
     () => ({ ...currentExam, questions: enrichedQuestions }),
     [currentExam, enrichedQuestions],
   );
 
-  // Scroll to top on mount and trigger feedback modal once exam is synced/completed
+  // Scroll to top once on mount
   useEffect(() => {
     window.scrollTo(0, 0);
+  }, []);
 
+  // Trigger feedback modal once exam is synced/completed
+  useEffect(() => {
     if (!hasQueuedPending && (currentResult.status === "completed" || currentResult.status === "force_closed")) {
       const alreadySubmitted = safeLocalStorage.getItem(
         `feedback_submitted_${currentExam.code}_${currentResult.student.studentId}`,
@@ -256,12 +308,12 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
             currentResult.student.studentId,
             false,
           );
-          if (refreshedExam) setCurrentExam(refreshedExam);
+          if (refreshedExam) setExamOverride({ base: exam, next: refreshedExam });
         } catch {
           /* ignore */
         }
         const verifiedResult: Result = { ...latest, isSynced: true };
-        setCurrentResult(verifiedResult);
+        setResultOverride({ base: result, next: verifiedResult });
         setHasQueuedPending(false);
         onResultUpdated?.(verifiedResult);
         setSyncCheckNotice({
@@ -307,7 +359,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     } finally {
       setIsCheckingSync(false);
     }
-  }, [isCheckingSync, currentExam.code, currentResult.student.studentId, onResultUpdated]);
+  }, [isCheckingSync, currentExam.code, currentResult.student.studentId, exam, result, onResultUpdated]);
 
   const handleDownloadEmergencyProof = useCallback(async () => {
     const queueItem =
@@ -570,7 +622,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
   const isExamScheduleClosed = Boolean(
     config.isFinished ||
       currentExam.status === "closed" ||
-      Date.now() > getGlobalExamEndTimestamp(config),
+      nowMs > getGlobalExamEndTimestamp(config),
   );
 
   if (currentResult.status === "force_closed" && !isPR) {

@@ -147,24 +147,28 @@ export const useOngoingExamModal = ({
     ).toISOString();
   }, []);
 
-  useEffect(() => {
+  const [prevExamCode, setPrevExamCode] = useState(exam?.code);
+  if (exam?.code !== prevExamCode) {
+    setPrevExamCode(exam?.code);
     setDisplayExam(exam);
-    lastConfigJsonRef.current = exam?.config ? JSON.stringify(exam.config) : "";
-    lastPollCursorRef.current = null;
     setLoadError(null);
     setFallbackRegisteredStudents([]);
     setBroadcastCounts({});
     setKisiKisiQuestions([]);
+    setIsInitialLoading(Boolean(exam?.code));
+  }
+
+  useEffect(() => {
+    lastConfigJsonRef.current = exam?.config ? JSON.stringify(exam.config) : "";
+    lastPollCursorRef.current = null;
     hasCompletedInitialLoadRef.current = false;
 
     if (!exam?.code) {
       hydratedCodeRef.current = null;
       fetchedRosterCodeRef.current = null;
-      setIsInitialLoading(false);
       return;
     }
 
-    setIsInitialLoading(true);
     if (!exam.questionsDeferred && hasValidExamQuestions(exam.questions)) {
       hydratedCodeRef.current = exam.code;
     } else if (hydratedCodeRef.current !== exam.code) {
@@ -298,15 +302,18 @@ export const useOngoingExamModal = ({
     };
   }, [displayExam, isPrintModalOpen, isKisiKisiModalOpen, kisiKisiQuestions.length]);
 
+  const currentExamCode = displayExam?.code;
+  const disableRealtime = displayExam?.config?.disableRealtime;
+
   const fetchLatest = useCallback(
     async (silent = false) => {
-      if (!displayExam?.code) return;
+      if (!currentExamCode) return;
       if (!silent) setIsRefreshing(true);
       setLoadError(null);
       try {
-        const includeAnswers = !displayExam.config?.disableRealtime;
+        const includeAnswers = !disableRealtime;
         const data = await storageService.getOngoingExamResults(
-          displayExam.code,
+          currentExamCode,
           {
             includeAnswers,
           },
@@ -325,7 +332,7 @@ export const useOngoingExamModal = ({
         const { data: examData } = await supabase
           .from("exams")
           .select("config")
-          .eq("code", displayExam.code)
+          .eq("code", currentExamCode)
           .maybeSingle();
         if (examData && examData.config) {
           const nextJson = JSON.stringify(examData.config);
@@ -350,16 +357,20 @@ export const useOngoingExamModal = ({
       }
     },
     [
-      displayExam?.code,
-      displayExam?.config?.disableRealtime,
+      currentExamCode,
+      disableRealtime,
       advanceCursorFromResults,
     ],
   );
 
   useEffect(() => {
-    fetchLatest();
-
     let isDisposed = false;
+    void Promise.resolve().then(() => {
+      if (!isDisposed) {
+        fetchLatest();
+      }
+    });
+
     const runLightweightPoll = async () => {
       if (!displayExam?.code || isDisposed) return;
       if (typeof document !== "undefined" && document.hidden) return;
@@ -697,9 +708,11 @@ export const useOngoingExamModal = ({
                 };
                 return updated;
               }
-              setTimeout(() => fetchLatest(true), 100);
               return current;
             });
+            if (!localResultsRef.current.some((r) => r.id === newData.id)) {
+              setTimeout(() => fetchLatest(true), 100);
+            }
           }
         },
       )
@@ -714,14 +727,20 @@ export const useOngoingExamModal = ({
         (payload) => {
           const newConfig = (
             payload.new as { config?: Record<string, unknown> }
-          ).config;
-          if (newConfig) {
+          )?.config;
+          if (newConfig && typeof newConfig === "object" && !Array.isArray(newConfig)) {
             const nextJson = JSON.stringify(newConfig);
             if (nextJson !== lastConfigJsonRef.current) {
               lastConfigJsonRef.current = nextJson;
               setDisplayExam((prev) =>
                 prev
-                  ? { ...prev, config: newConfig as unknown as Exam["config"] }
+                  ? {
+                      ...prev,
+                      config: {
+                        ...prev.config,
+                        ...(newConfig as Partial<Exam["config"]>),
+                      },
+                    }
                   : null,
               );
             }
@@ -968,6 +987,8 @@ export const useOngoingExamModal = ({
     });
   }, [mergedResults, selectedSchool]);
 
+  const targetClasses = displayExam?.config?.targetClasses;
+
   const uniqueClassesInResults = useMemo(() => {
     const classByToken = new Map<string, string>();
     for (const r of schoolScopedResults) {
@@ -979,8 +1000,8 @@ export const useOngoingExamModal = ({
         classByToken.set(tok, cleanCls);
       }
     }
-    if (displayExam?.config?.targetClasses) {
-      displayExam.config.targetClasses.forEach((tc) => {
+    if (targetClasses) {
+      targetClasses.forEach((tc) => {
         const parsed = stripClassCapacity(String(tc));
         const cls = extractCleanClassLabel(
           parsed.className || String(tc),
@@ -1005,7 +1026,7 @@ export const useOngoingExamModal = ({
     return Array.from(classByToken.values()).sort((a, b) =>
       compareClassNames(a, b),
     );
-  }, [schoolScopedResults, displayExam?.config?.targetClasses, selectedSchool]);
+  }, [schoolScopedResults, targetClasses, selectedSchool]);
 
   const uniqueSchoolsInResults = useMemo(() => {
     const schoolByToken = new Map<string, string>();
@@ -1241,7 +1262,8 @@ export const useOngoingExamModal = ({
           },
         };
 
-        // 1. Optimistically mark all in-progress / force-closed results as completed locally
+        // 1. Snapshot previous results and optimistically mark active results as completed
+        const prevResults = localResults;
         setLocalResults((prev) =>
           prev.map((r) =>
             r.status === "in_progress" || r.status === "force_closed"
@@ -1261,12 +1283,19 @@ export const useOngoingExamModal = ({
             resolvedFinishedExam = stopped;
           }
         } catch (e) {
-          console.error("Non-fatal storage error stopping exam:", e);
+          console.error("Failed to stop exam overall:", e);
+          setLocalResults(prevResults);
+          const message =
+            e instanceof Error && e.message
+              ? e.message
+              : "Gagal menghentikan ujian. Periksa koneksi Anda dan coba lagi.";
+          setAlertDialog({ isOpen: true, message });
+          return;
         } finally {
           setIsRefreshing(false);
         }
 
-        // 4. Notify parent dashboard to update state, close modal, and switch to Selesai tab immediately
+        // 4. Notify parent dashboard to update state, close modal, and switch to Selesai tab
         if (onExamFinished) {
           onExamFinished(resolvedFinishedExam);
         } else {
@@ -1278,14 +1307,27 @@ export const useOngoingExamModal = ({
 
   const handleAddTimeSubmit = async () => {
     if (!displayExam?.code) return;
-    if (!addTimeValue || typeof addTimeValue !== "number") return;
+    if (
+      typeof addTimeValue !== "number" ||
+      !Number.isFinite(addTimeValue) ||
+      addTimeValue <= 0
+    ) {
+      setAlertDialog({
+        isOpen: true,
+        message: "Masukkan jumlah menit tambahan yang valid (lebih dari 0).",
+      });
+      return;
+    }
     try {
-      await storageService.extendExamTime(displayExam.code, addTimeValue);
+      await storageService.extendExamTime(displayExam.code, Math.floor(addTimeValue));
       fetchLatest(true);
       setIsAddTimeOpen(false);
       setAddTimeValue("");
-    } catch {
-      setAlertDialog({ isOpen: true, message: "Gagal." });
+    } catch (err) {
+      setAlertDialog({
+        isOpen: true,
+        message: err instanceof Error && err.message ? err.message : "Gagal memperpanjang waktu ujian.",
+      });
     }
   };
 
@@ -1307,34 +1349,29 @@ export const useOngoingExamModal = ({
     return collabs.find((c) => c.role === "public");
   }, [displayExam?.config?.collaborators]);
 
+  const proctorCollabToken = proctorCollab?.token;
+  const publicCollabToken = publicCollab?.token;
+
   const proctorUrl = useMemo(() => {
-    if (
-      typeof window !== "undefined" &&
-      displayExam?.code &&
-      proctorCollab?.token
-    ) {
-      return `${window.location.origin}/?collab_code=${displayExam.code}&collab_token=${proctorCollab.token}`;
+    if (typeof window !== "undefined" && currentExamCode && proctorCollabToken) {
+      return `${window.location.origin}/?collab_code=${currentExamCode}&collab_token=${proctorCollabToken}`;
     }
     return "";
-  }, [displayExam?.code, proctorCollab?.token]);
+  }, [currentExamCode, proctorCollabToken]);
 
   const liveUrl = useMemo(() => {
-    if (
-      typeof window !== "undefined" &&
-      displayExam?.code &&
-      publicCollab?.token
-    ) {
-      return `${window.location.origin}/?collab_code=${displayExam.code}&collab_token=${publicCollab.token}`;
+    if (typeof window !== "undefined" && currentExamCode && publicCollabToken) {
+      return `${window.location.origin}/?collab_code=${currentExamCode}&collab_token=${publicCollabToken}`;
     }
     return "";
-  }, [displayExam?.code, publicCollab?.token]);
+  }, [currentExamCode, publicCollabToken]);
 
   const joinUrl = useMemo(() => {
-    if (typeof window !== "undefined" && displayExam?.code) {
-      return `${window.location.origin}/?join=${displayExam.code}`;
+    if (typeof window !== "undefined" && currentExamCode) {
+      return `${window.location.origin}/?join=${currentExamCode}`;
     }
     return "";
-  }, [displayExam?.code]);
+  }, [currentExamCode]);
 
   const isLargeScale = !!displayExam?.config?.disableRealtime;
 
@@ -1368,9 +1405,12 @@ export const useOngoingExamModal = ({
     return () => clearInterval(timer);
   }, [drainState.hasEnded, drainState.isWithinCoolingDownWindow, drainState.pendingCount]);
 
-  useEffect(() => {
+  const filterKey = `${selectedClass}_${selectedSchool}_${statusFilter}_${searchQuery}_${displayExam?.code}`;
+  const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
+  if (filterKey !== prevFilterKey) {
+    setPrevFilterKey(filterKey);
     setCurrentPage(1);
-  }, [selectedClass, selectedSchool, statusFilter, searchQuery, displayExam?.code]);
+  }
 
   const filteredSortedResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1397,11 +1437,9 @@ export const useOngoingExamModal = ({
   const totalPages = Math.max(1, Math.ceil(totalFilteredCount / PAGE_SIZE));
   const safeCurrentPage = Math.min(currentPage, totalPages);
 
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages);
-    }
-  }, [currentPage, totalPages]);
+  if (currentPage > totalPages) {
+    setCurrentPage(totalPages);
+  }
 
   const paginatedResults = useMemo(() => {
     const start = (safeCurrentPage - 1) * PAGE_SIZE;

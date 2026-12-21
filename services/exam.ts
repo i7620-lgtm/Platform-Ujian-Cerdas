@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { authService } from './auth';
 import type { Exam, Question, TeacherProfile, ExamConfig, ResultStatus } from '../types';
-import { compressImage, calculateExamScore, cleanupQuestionContent, parseList } from '../components/teacher/examUtils';
+import { compressImage, calculateExamScore, cleanupQuestionContent, parseFlexibleBool, parseList } from '../components/teacher/examUtils';
 import { uploadToCloudinary } from './cloudinary';
 import { offlineService } from './offline';
 import { clearExamLocalCache } from '../utils/cacheHygiene';
@@ -16,6 +16,7 @@ import {
 } from '../utils/mediaWhitelist';
 import { rehostQuestionExternalMedia } from '../utils/mediaRehost';
 import {
+    buildTeacherAuthHeaders,
     deleteExamFromTursoFromClient,
     deleteExamOnServerFromClient,
     ensureTursoClientReady,
@@ -38,6 +39,7 @@ import {
 } from '../components/teacher/dailySessionClassUtils';
 import { resolveSchoolAndClassFromTag } from '../components/teacher/schoolSessionUtils';
 import { hasOnlyStubQuestions, hasValidExamQuestions } from '../utils/questionValidation';
+import { detectUserIndonesianTimezone } from '../utils/timezoneUtils';
 
 export { ModerationError };
 
@@ -186,7 +188,11 @@ const uploadMediaWithFallback = async (
         const ext = getExtFromDataUrl(src, defaultExt);
         const suffix = index !== undefined ? `_${index}` : '';
         const filename = `${examCode}/${contextId}_${type}_${Date.now()}${suffix}.${ext}`;
-        const { data } = await supabase.storage.from('soal').upload(filename, blob, { upsert: true, cacheControl: '31536000' });
+        const { data, error: uploadError } = await supabase.storage.from('soal').upload(filename, blob, { upsert: true, cacheControl: '31536000' });
+        if (uploadError) {
+            console.error(`Fallback upload ${type} to Supabase returned error:`, uploadError);
+            return null;
+        }
         if (data) {
             const { data: publicUrlData } = supabase.storage.from('soal').getPublicUrl(filename);
             return { url: publicUrlData.publicUrl, bucketPath: filename };
@@ -430,14 +436,21 @@ export class ExamService {
     stripAnswersFromQuestion(q: Question): Question {
         const sanitizedQ = { ...q, options: q.options ? [...q.options] : undefined } as Question;
         
-        // SECURITY FIX: Remove correct answers & detailed solution steps before sending to client
+        // SECURITY FIX: Remove correct answers, explanations, grading weights, & author prompts before sending to client
         delete sanitizedQ.correctAnswer;
+        delete sanitizedQ.explanation;
         delete sanitizedQ.solutionSteps;
+        delete sanitizedQ.correctAnswerChart;
+        delete sanitizedQ.optionWeights;
+        delete sanitizedQ.imagePrompt;
+        delete sanitizedQ.svgPrompt;
         
         if (sanitizedQ.trueFalseRows) {
             sanitizedQ.trueFalseRows = sanitizedQ.trueFalseRows.map(row => {
-                const newRow = { ...row };
+                const newRow = row && typeof row === 'object' ? { ...row } : ({} as typeof row);
                 delete newRow.answer;
+                delete newRow.trueWeight;
+                delete newRow.falseWeight;
                 return newRow;
             });
         }
@@ -452,8 +465,7 @@ export class ExamService {
                 left: pair.left,
                 leftChart: pair.leftChart,
                 right: shuffledRight[idx]?.right ?? pair.right,
-                rightChart: shuffledRight[idx]?.rightChart,
-                weight: pair.weight
+                rightChart: shuffledRight[idx]?.rightChart
             }));
         }
         
@@ -893,13 +905,41 @@ export class ExamService {
             if (profile.accountType === 'super_admin') {
                 // No Filter
             } else if (profile.accountType === 'admin_sekolah' && profile.school) {
-                query = query.or(`school.eq."${profile.school}",author_id.eq.${profile.id}`);
+                const escapedSchool = String(profile.school).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+                const safeAuthorId = String(profile.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+                query = query.or(`school.eq."${escapedSchool}",author_id.eq.${safeAuthorId}`);
             } else {
                 query = query.eq('author_id', profile.id);
             }
         }
 
-        const { data, error } = await query.order('created_at', { ascending: false });
+        const PAGE_SIZE = 1000;
+        const MAX_PAGES = 50;
+        const pagedRows: unknown[] = [];
+        let error: unknown = null;
+        let from = 0;
+
+        for (let page = 0; page < MAX_PAGES; page++) {
+            const { data: pageData, error: pageError } = await query
+                .order('created_at', { ascending: false })
+                .order('code', { ascending: true })
+                .range(from, from + PAGE_SIZE - 1);
+
+            if (pageError) {
+                error = pageError;
+                break;
+            }
+            if (!Array.isArray(pageData) || pageData.length === 0) {
+                break;
+            }
+            pagedRows.push(...pageData);
+            if (pageData.length < PAGE_SIZE) {
+                break;
+            }
+            from += PAGE_SIZE;
+        }
+
+        const data = error ? null : pagedRows;
         const serverFetchSucceeded = !error && Array.isArray(data);
 
         const examMap: Record<string, Exam> = {};
@@ -1065,7 +1105,10 @@ export class ExamService {
                 // not yet present in dbConfig, merge only genuineness new schools without resurrecting deleted classes/students.
                 if (freshMeta && freshMeta.success && freshMeta.config) {
                     const metaCfg = freshMeta.config as Record<string, any>;
-                    const effectiveHostSchool = (data as any).school || dbConfig.schoolName;
+                    const effectiveHostSchool =
+                        (data as any).school ||
+                        (dbConfig as ExamConfig & { authorSchool?: string; schoolName?: string }).authorSchool ||
+                        (dbConfig as ExamConfig & { authorSchool?: string; schoolName?: string }).schoolName;
                     const dbTargets = Array.isArray(dbConfig.targetClasses) ? dbConfig.targetClasses : [];
                     const removedTargets = Array.isArray(dbConfig.removedTargetClasses)
                         ? dbConfig.removedTargetClasses
@@ -1916,10 +1959,7 @@ export class ExamService {
         // Persist complete exam object locally for offline support
         await offlineService.saveLocalProgress(`offline_exam_${cleanCode}`, exam);
 
-        let includeAnswers = false;
-        if (studentId === 'monitor') {
-            includeAnswers = !!exam.config.enablePublicStream || (exam.config.collaborators || []).some(c => c.role === 'public' || c.role === 'viewer');
-        }
+        const includeAnswers = false;
 
         return this.sanitizeExamForStudent(exam, studentId, includeAnswers);
     }
@@ -2060,12 +2100,14 @@ export class ExamService {
                 cfg.showCorrectAnswer || cfg.showHints || cfg.showSolutionSteps || cfg.showResultToStudent
             );
 
+            const trimmedProctorToken = String(proctorToken || '').trim();
             let authorized = false;
-            if (studentId === 'monitor' && cfg.enablePublicStream) {
-                authorized = true;
-            } else if (proctorToken && Array.isArray(cfg.collaborators)) {
+            if (trimmedProctorToken && Array.isArray(cfg.collaborators)) {
                 authorized = cfg.collaborators.some(
-                    c => c.token === proctorToken && (c.role === 'editor' || c.role === 'viewer')
+                    c =>
+                        Boolean(c?.token) &&
+                        String(c.token).trim() === trimmedProctorToken &&
+                        (c.role === 'editor' || c.role === 'viewer')
                 );
             } else if (studentId && studentId !== 'monitor' && isSolutionsAllowed) {
                 const { data: resultRow } = await supabase
@@ -2122,6 +2164,14 @@ export class ExamService {
     ): () => void {
         const cleanCode = (code || '').trim().toUpperCase();
         let active = true;
+        let latestKnownVersion = currentVersion;
+
+        const notifyIfNewer = (ver: unknown) => {
+            if (typeof ver === 'number' && ver > latestKnownVersion) {
+                latestKnownVersion = ver;
+                onUpdate(ver);
+            }
+        };
 
         // 1. Supabase Realtime Listener (ONLY when Realtime is explicitly enabled)
         const channel = !disableRealtime
@@ -2136,10 +2186,7 @@ export class ExamService {
                         filter: `code=eq.${cleanCode}`
                     },
                     (payload: any) => {
-                        const newVer = payload.new?.config?.version;
-                        if (typeof newVer === 'number' && newVer > currentVersion) {
-                            onUpdate(newVer);
-                        }
+                        notifyIfNewer(payload.new?.config?.version);
                     }
                 )
                 .subscribe()
@@ -2152,19 +2199,15 @@ export class ExamService {
             try {
                 if (isTursoClientConfigured()) {
                     const tursoMeta = await fetchTursoExamMeta(cleanCode);
-                    if (tursoMeta && tursoMeta.version > currentVersion) {
-                        onUpdate(tursoMeta.version);
+                    if (tursoMeta) {
+                        notifyIfNewer(tursoMeta.version);
                         return;
                     }
-                    if (tursoMeta) return;
                 }
 
                 const edgeMeta = await this.fetchEdgeMeta(cleanCode, false);
                 if (edgeMeta.ok && edgeMeta.data) {
-                    const ver = edgeMeta.data.version;
-                    if (typeof ver === 'number' && ver > currentVersion) {
-                        onUpdate(ver);
-                    }
+                    notifyIfNewer(edgeMeta.data.version);
                     return;
                 }
 
@@ -2174,10 +2217,7 @@ export class ExamService {
                     .eq('code', cleanCode)
                     .maybeSingle();
 
-                const ver = (data?.config as any)?.version;
-                if (typeof ver === 'number' && ver > currentVersion) {
-                    onUpdate(ver);
-                }
+                notifyIfNewer((data?.config as any)?.version);
             } catch {
                 /* silent fallback */
             }
@@ -2359,13 +2399,21 @@ export class ExamService {
                         : undefined;
                 }
                 if (Array.isArray(q.trueFalseRows)) {
-                    q.trueFalseRows = q.trueFalseRows.map((r: { text: string; answer?: boolean }) => ({ ...r, text: this.sanitizeHtmlString(String(r?.text ?? '')) }));
+                    q.trueFalseRows = q.trueFalseRows.map((r: { text: string; answer?: unknown }) => ({
+                        ...r,
+                        answer: parseFlexibleBool(r?.answer) ?? false,
+                        text: this.sanitizeHtmlString(String(r?.text ?? '')),
+                    }));
                 }
                 if (q.categoryLabels && Array.isArray(q.categoryLabels)) {
                     q.categoryLabels = q.categoryLabels.map((l: string) => this.sanitizeHtmlString(String(l))) as [string, string];
                 }
                 if (Array.isArray(q.matchingPairs)) {
-                    q.matchingPairs = q.matchingPairs.map((p: { left: string; right: string }) => ({ left: this.sanitizeHtmlString(String(p?.left ?? '')), right: this.sanitizeHtmlString(String(p?.right ?? '')) }));
+                    q.matchingPairs = q.matchingPairs.map((p: { left: string; right: string; [key: string]: unknown }) => ({
+                        ...p,
+                        left: this.sanitizeHtmlString(String(p?.left ?? '')),
+                        right: this.sanitizeHtmlString(String(p?.right ?? '')),
+                    }));
                 }
                 if (q.correctAnswer && typeof q.correctAnswer === 'string') {
                     if (q.questionType === 'COMPLEX_MULTIPLE_CHOICE') {
@@ -2436,14 +2484,18 @@ export class ExamService {
             }
 
             const warmTask = (async () => {
-                await Promise.allSettled([
-                    tursoSyncPromise,
-                    fetch(`/api/exam-content/${cleanCode}/warm?v=${version}`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(examBundle ? { code: cleanCode, examBundle } : { code: cleanCode }),
-                    }),
-                ]);
+                const warmHeaders = await buildTeacherAuthHeaders(proctorToken);
+                const warmPromises: Array<Promise<unknown>> = [tursoSyncPromise];
+                if (!examBundle || warmHeaders['Authorization'] || warmHeaders['X-Proctor-Token']) {
+                    warmPromises.push(
+                        fetch(`/api/exam-content/${cleanCode}/warm?v=${version}`, {
+                            method: 'POST',
+                            headers: warmHeaders,
+                            body: JSON.stringify(examBundle ? { code: cleanCode, examBundle } : { code: cleanCode }),
+                        })
+                    );
+                }
+                await Promise.allSettled(warmPromises);
 
                 const warmGets: Array<Promise<Response>> = [
                     fetch(`/api/exam-content/${cleanCode}/meta?preview=false&fresh=1`, { method: 'GET', cache: 'no-store' }),
@@ -2548,6 +2600,74 @@ export class ExamService {
         const processedQuestions = preserveExistingDbQuestions
             ? questionsForSave
             : await this.prepareQuestionsForSave(questionsForSave, examCode);
+
+        // Preserve concurrent school registrations added while questions/media were being prepared
+        let finalVersion = nextVersion;
+        if (existing) {
+            try {
+                const { data: latestRow } = await supabase
+                    .from('exams')
+                    .select('config')
+                    .eq('code', examCode)
+                    .maybeSingle();
+                const latestCfg = (latestRow?.config || null) as Record<string, any> | null;
+                const latestVersion = typeof latestCfg?.version === 'number' ? latestCfg.version : existingVersion;
+                if (latestCfg && latestVersion > existingVersion) {
+                    const prevCfg = (existing.config || {}) as Record<string, any>;
+                    const normTag = (v: unknown) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+                    const prevTargets = new Set((Array.isArray(prevCfg.targetClasses) ? prevCfg.targetClasses : []).map(normTag));
+                    const curTargets: string[] = Array.isArray(exam.config.targetClasses) ? [...exam.config.targetClasses] : [];
+                    const curTargetSet = new Set(curTargets.map(normTag));
+                    for (const t of Array.isArray(latestCfg.targetClasses) ? latestCfg.targetClasses : []) {
+                        const key = normTag(t);
+                        if (key && !prevTargets.has(key) && !curTargetSet.has(key)) {
+                            curTargets.push(t);
+                            curTargetSet.add(key);
+                        }
+                    }
+                    if (curTargets.length > 0 || Array.isArray(exam.config.targetClasses)) {
+                        exam.config.targetClasses = curTargets;
+                    }
+
+                    const studentKey = (s: any) =>
+                        [normTag(s?.school_name || s?.schoolName), normTag(s?.class_name || s?.className), normTag(s?.student_name || s?.fullName), String(s?.absent_number || s?.absentNumber || '').trim().replace(/^0+/, '').toLowerCase()].join('|');
+                    const prevStudents = new Set((Array.isArray(prevCfg.registeredStudents) ? prevCfg.registeredStudents : []).map(studentKey));
+                    const curStudents: any[] = Array.isArray(exam.config.registeredStudents) ? [...exam.config.registeredStudents] : [];
+                    const curStudentSet = new Set(curStudents.map(studentKey));
+                    for (const st of Array.isArray(latestCfg.registeredStudents) ? latestCfg.registeredStudents : []) {
+                        const key = studentKey(st);
+                        if (key && !prevStudents.has(key) && !curStudentSet.has(key)) {
+                            curStudents.push(st);
+                            curStudentSet.add(key);
+                        }
+                    }
+                    if (curStudents.length > 0 || Array.isArray(exam.config.registeredStudents)) {
+                        exam.config.registeredStudents = curStudents;
+                    }
+
+                    const sessionKey = (s: any) => String(s?.id || `${normTag(s?.name)}|${s?.date || ''}|${s?.startTime || ''}|${s?.endTime || ''}`);
+                    const prevSessions = new Set((Array.isArray(prevCfg.dailySessions) ? prevCfg.dailySessions : []).map(sessionKey));
+                    const curSessions: any[] = Array.isArray(exam.config.dailySessions) ? [...exam.config.dailySessions] : [];
+                    const curSessionSet = new Set(curSessions.map(sessionKey));
+                    for (const sess of Array.isArray(latestCfg.dailySessions) ? latestCfg.dailySessions : []) {
+                        const key = sessionKey(sess);
+                        if (key && !prevSessions.has(key) && !curSessionSet.has(key)) {
+                            curSessions.push(sess);
+                            curSessionSet.add(key);
+                        }
+                    }
+                    if (curSessions.length > 0 || Array.isArray(exam.config.dailySessions)) {
+                        exam.config.dailySessions = curSessions;
+                    }
+
+                    finalVersion = Math.max(nextVersion, latestVersion + 1);
+                    (exam.config as any).version = finalVersion;
+                }
+            } catch {
+                /* non-fatal best-effort concurrent merge */
+            }
+        }
+
         exam.config = this.withQuestionCountMetadata(exam.config, processedQuestions);
         const resolvedStatus = exam.status || 'PUBLISHED';
         const publishedExamSnapshot: Exam = {
@@ -2556,7 +2676,7 @@ export class ExamService {
             questions: processedQuestions,
             questionsDeferred: false,
             status: resolvedStatus,
-            version: nextVersion,
+            version: finalVersion,
         };
         this.saveLocalTeacherExam(publishedExamSnapshot, { pendingSync: true });
 
@@ -2582,7 +2702,7 @@ export class ExamService {
                 console.log("Partial update successful!");
                 this.markLocalTeacherExamSynced(exam.code);
                 await this.syncRegisteredStudents(exam);
-                await this.warmExamEdgeCache(publishedExamSnapshot, nextVersion, resolvedStatus);
+                await this.warmExamEdgeCache(publishedExamSnapshot, finalVersion, resolvedStatus);
                 return;
             }
 
@@ -2594,7 +2714,7 @@ export class ExamService {
             
             const { data: existingExam, error: fetchError } = await supabase
                 .from('exams')
-                .select('author_id')
+                .select('author_id, school')
                 .eq('code', exam.code)
                 .single();
 
@@ -2603,9 +2723,11 @@ export class ExamService {
                  throw new Error("Gagal menyimpan perubahan. Ujian tidak ditemukan atau Anda tidak memiliki akses.");
             }
 
+            const existingSchool = (existingExam as { school?: string }).school || "";
             const { error: upsertError } = await supabase.from('exams').upsert({
                 code: exam.code,
                 author_id: existingExam.author_id,
+                school: exam.authorSchool || existingSchool,
                 config: exam.config,
                 questions: processedQuestions,
                 status: resolvedStatus
@@ -2621,7 +2743,7 @@ export class ExamService {
         await this.syncRegisteredStudents(exam);
 
         // Push sanitized student bundle & warm Vercel Edge CDN cache (published/active exams only)
-        await this.warmExamEdgeCache(publishedExamSnapshot, nextVersion, resolvedStatus);
+        await this.warmExamEdgeCache(publishedExamSnapshot, finalVersion, resolvedStatus);
     }
 
     private async syncRegisteredStudents(exam: Exam): Promise<void> {
@@ -2641,11 +2763,103 @@ export class ExamService {
                 is_active: false,
             }));
 
-            // Backup existing records before replacing so transient insert failures never wipe registered students
-            const { data: backupRows } = await supabase
-                .from('registered_students')
-                .select('exam_code, school_name, class_name, student_name, absent_number, is_active')
-                .eq('exam_code', exam.code);
+            // Backup existing records with pagination so exams >1,000 students never lose rows during replace
+            const BACKUP_PAGE_SIZE = 1000;
+            const backupRows: Array<{
+                exam_code: string;
+                school_name: string;
+                class_name: string;
+                student_name: string;
+                absent_number: string | null;
+                is_active: boolean;
+            }> = [];
+            let backupFrom = 0;
+            let backupErr: unknown = null;
+            while (true) {
+                const { data: pageRows, error: pageErr } = await supabase
+                    .from('registered_students')
+                    .select('exam_code, school_name, class_name, student_name, absent_number, is_active')
+                    .eq('exam_code', exam.code)
+                    .range(backupFrom, backupFrom + BACKUP_PAGE_SIZE - 1);
+
+                if (pageErr) {
+                    backupErr = pageErr;
+                    break;
+                }
+                if (!Array.isArray(pageRows) || pageRows.length === 0) break;
+                backupRows.push(
+                    ...(pageRows as Array<{
+                        exam_code?: string | null;
+                        school_name?: string | null;
+                        class_name?: string | null;
+                        student_name?: string | null;
+                        absent_number?: string | null;
+                        is_active?: boolean | null;
+                    }>).map((r) => ({
+                        exam_code: r.exam_code || exam.code,
+                        school_name: r.school_name || '',
+                        class_name: r.class_name || '',
+                        student_name: r.student_name || '',
+                        absent_number: r.absent_number ?? null,
+                        is_active: Boolean(r.is_active),
+                    })),
+                );
+                if (pageRows.length < BACKUP_PAGE_SIZE) break;
+                backupFrom += pageRows.length;
+            }
+
+            if (backupErr) {
+                console.warn("Fetch existing registered_students failed, aborting replace:", backupErr);
+                return;
+            }
+
+            const safeBackupRows = backupRows;
+
+            const normalizeKey = (value: unknown) => String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+            const buildRowKey = (row: {
+                school_name?: unknown;
+                class_name?: unknown;
+                student_name?: unknown;
+                absent_number?: unknown;
+            }) => `${normalizeKey(row.school_name)}|${normalizeKey(row.class_name)}|${normalizeKey(row.student_name)}|${normalizeKey(row.absent_number)}`;
+
+            let finalRecordsToInsert = recordsToInsert;
+            if (recordsToInsert.length > 0 && safeBackupRows.length > 0) {
+                const removedSchoolKeys = new Set(
+                    (Array.isArray(exam.config.removedTargetClasses) ? exam.config.removedTargetClasses : [])
+                        .map((s) => normalizeKey(s))
+                        .filter(Boolean)
+                );
+                const incomingSchoolKeys = new Set(
+                    recordsToInsert
+                        .map((r) => normalizeKey(r.school_name))
+                        .filter(Boolean)
+                );
+                const seenKeys = new Set(recordsToInsert.map((r) => buildRowKey(r)));
+                const preservedOtherSchoolRows = safeBackupRows
+                    .filter((row) => {
+                        const schoolKey = normalizeKey(row.school_name);
+                        if (!schoolKey) return false;
+                        if (incomingSchoolKeys.has(schoolKey)) return false;
+                        if (removedSchoolKeys.has(schoolKey)) return false;
+                        const rowKey = buildRowKey(row);
+                        if (seenKeys.has(rowKey)) return false;
+                        seenKeys.add(rowKey);
+                        return true;
+                    })
+                    .map((row) => ({
+                        exam_code: row.exam_code || exam.code,
+                        school_name: row.school_name || '',
+                        class_name: row.class_name || '',
+                        student_name: row.student_name || '',
+                        absent_number: row.absent_number ?? null,
+                        is_active: Boolean(row.is_active),
+                    }));
+
+                if (preservedOtherSchoolRows.length > 0) {
+                    finalRecordsToInsert = [...recordsToInsert, ...preservedOtherSchoolRows];
+                }
+            }
 
             const { error: delErr } = await supabase.from('registered_students').delete().eq('exam_code', exam.code);
             if (delErr) {
@@ -2660,25 +2874,44 @@ export class ExamService {
 
             const BATCH_SIZE = 200;
             let insertFailed = false;
-            for (let i = 0; i < recordsToInsert.length; i += BATCH_SIZE) {
-                const batch = recordsToInsert.slice(i, i + BATCH_SIZE);
+            let firstInsertError: unknown = null;
+            for (let i = 0; i < finalRecordsToInsert.length; i += BATCH_SIZE) {
+                const batch = finalRecordsToInsert.slice(i, i + BATCH_SIZE);
                 const { error: regErr } = await supabase.from('registered_students').insert(batch);
                 if (regErr) {
                     console.warn("Sync to registered_students batch failed:", regErr);
                     insertFailed = true;
+                    firstInsertError = regErr;
                     break;
                 }
             }
 
-            if (insertFailed && backupRows && backupRows.length > 0) {
-                await supabase.from('registered_students').delete().eq('exam_code', exam.code);
-                for (let i = 0; i < backupRows.length; i += BATCH_SIZE) {
-                    await supabase.from('registered_students').insert(backupRows.slice(i, i + BATCH_SIZE));
+            if (insertFailed && safeBackupRows.length > 0) {
+                const { error: rollbackDelErr } = await supabase
+                    .from('registered_students')
+                    .delete()
+                    .eq('exam_code', exam.code);
+                if (rollbackDelErr) {
+                    console.error("Rollback delete for registered_students failed:", rollbackDelErr);
+                    throw new Error(`Gagal memulihkan daftar siswa terdaftar (hapus sementara gagal): ${rollbackDelErr.message || String(rollbackDelErr)}`);
                 }
+                for (let i = 0; i < safeBackupRows.length; i += BATCH_SIZE) {
+                    const { error: restoreErr } = await supabase
+                        .from('registered_students')
+                        .insert(safeBackupRows.slice(i, i + BATCH_SIZE));
+                    if (restoreErr) {
+                        console.error("Rollback insert for registered_students failed:", restoreErr);
+                        throw new Error(`Gagal memulihkan daftar siswa terdaftar: ${restoreErr.message || String(restoreErr)}`);
+                    }
+                }
+                console.warn("registered_students insert failed; backup restored successfully:", firstInsertError);
             } else if (!insertFailed) {
-                console.log(`Berhasil menyinkronkan ${recordsToInsert.length} data siswa ke tabel registered_students.`);
+                console.log(`Berhasil menyinkronkan ${finalRecordsToInsert.length} data siswa ke tabel registered_students.`);
             }
         } catch (syncErr) {
+            if (syncErr instanceof Error && syncErr.message.startsWith("Gagal memulihkan daftar siswa terdaftar")) {
+                throw syncErr;
+            }
             console.warn("Gagal menyinkronkan registered_students:", syncErr);
         }
     }
@@ -2956,24 +3189,68 @@ export class ExamService {
     }
 
     async cleanupExamAssets(code: string): Promise<void> {
-         const { data: files } = await supabase.storage.from('soal').list(code);
-         if (files && files.length > 0) {
-              await supabase.storage.from('soal').remove(files.map(f => `${code}/${f.name}`));
+         const cleanCode = this.normalizeExamCode(code);
+         if (!cleanCode) return;
+
+         const PAGE_SIZE = 100;
+         const bucket = supabase.storage.from('soal');
+         const allPaths: string[] = [];
+         const seenPaths = new Set<string>();
+         let offset = 0;
+
+         while (true) {
+              const { data: files, error: listError } = await bucket.list(cleanCode, {
+                   limit: PAGE_SIZE,
+                   offset,
+              });
+              if (listError) {
+                   console.warn("Storage list warning during cleanupExamAssets:", listError);
+                   break;
+              }
+              if (!files || files.length === 0) {
+                   break;
+              }
+
+              for (const f of files) {
+                   if (!f || typeof f.name !== 'string' || !f.name.trim()) continue;
+                   const fullPath = `${cleanCode}/${f.name}`;
+                   if (!seenPaths.has(fullPath)) {
+                        seenPaths.add(fullPath);
+                        allPaths.push(fullPath);
+                   }
+              }
+
+              if (files.length < PAGE_SIZE) {
+                   break;
+              }
+              offset += files.length;
+         }
+
+         for (let i = 0; i < allPaths.length; i += PAGE_SIZE) {
+              const batch = allPaths.slice(i, i + PAGE_SIZE);
+              const { error: removeError } = await bucket.remove(batch);
+              if (removeError) {
+                   console.warn("Storage remove warning during cleanupExamAssets:", removeError);
+              }
          }
     }
 
     async updateExamAnswerKey(examCode: string, questionId: string, newCorrectAnswer: string): Promise<void> {
-        // 1. Fetch Exam
+        const cleanCode = this.normalizeExamCode(examCode);
+        if (!cleanCode) throw new Error("Invalid exam code");
+
+        // 1. Fetch Exam (including author metadata for Edge cache & local cache sync)
         const { data: examData, error: examError } = await supabase
             .from('exams')
-            .select('questions, config, status')
-            .eq('code', examCode)
+            .select('author_id, school, questions, config, status')
+            .eq('code', cleanCode)
             .single();
         
         if (examError || !examData) throw new Error("Exam not found");
 
-        const questions = examData.questions as Question[];
-        const qIndex = questions.findIndex(q => q.id === questionId);
+        const rawQuestions = Array.isArray(examData.questions) ? (examData.questions as Question[]) : [];
+        const questions = rawQuestions.map((q) => (q ? { ...q } : q));
+        const qIndex = questions.findIndex(q => q?.id === questionId);
         if (qIndex === -1) throw new Error("Question not found");
 
         // 2. Update Question
@@ -3005,20 +3282,33 @@ export class ExamService {
         const { error: updateError } = await supabase
             .from('exams')
             .update({ questions, config: nextConfig })
-            .eq('code', examCode);
+            .eq('code', cleanCode);
 
         if (updateError) throw updateError;
 
-        // Push updated bundle & prime Edge CDN (published/active exams only)
         const resolvedStatus = ((examData as { status?: string }).status || 'PUBLISHED') as 'DRAFT' | 'PUBLISHED';
+        const authorId = (examData as { author_id?: string }).author_id;
+        const authorSchool = (examData as { school?: string }).school;
+        const updatedExamSnapshot: Exam = {
+            code: cleanCode,
+            authorId,
+            authorSchool,
+            config: nextConfig,
+            questions,
+            questionsDeferred: false,
+            status: resolvedStatus,
+            version: nextVersion,
+        };
+
+        try {
+            this.saveLocalTeacherExam(updatedExamSnapshot);
+        } catch (cacheErr) {
+            console.warn("Local teacher exam cache update warning after answer key edit:", cacheErr);
+        }
+
+        // Push updated bundle & prime Edge CDN (published/active exams only)
         await this.warmExamEdgeCache(
-            {
-                code: examCode,
-                config: nextConfig,
-                questions,
-                status: resolvedStatus,
-                version: nextVersion,
-            },
+            updatedExamSnapshot,
             nextVersion,
             resolvedStatus
         );
@@ -3031,7 +3321,7 @@ export class ExamService {
             const { data: pageRows, error: resultsError } = await supabase
                 .from('results')
                 .select('*')
-                .eq('exam_code', examCode)
+                .eq('exam_code', cleanCode)
                 .range(from, from + PAGE_SIZE - 1);
 
             if (resultsError) throw resultsError;
@@ -3096,14 +3386,53 @@ export class ExamService {
         }
 
         if (!config) {
+            const today = new Date().toLocaleDateString('en-CA');
+            const tomorrow = new Date(Date.now() + 86400000).toLocaleDateString('en-CA');
             config = {
-                examName: 'Ujian Baru',
-                subject: 'Umum',
-                durationMinutes: 60,
+                examMode: 'UJIAN',
+                timezone: detectUserIndonesianTimezone(),
+                startDate: today,
+                endDate: tomorrow,
+                useBankSoal: false,
+                bankSoalCount: 10,
+                bankSoalProportions: { mudah: 30, sedang: 50, sulit: 20 },
+                timeLimit: 60,
+                date: today,
+                startTime: '08:00',
+                endTime: '10:00',
+                allowRetakes: false,
+                detectBehavior: true,
+                autoSubmitInactive: true,
+                autoSaveInterval: 60,
                 shuffleQuestions: false,
                 shuffleAnswers: false,
-                showScore: true,
-                collaborators: []
+                continueWithPermission: false,
+                showResultToStudent: true,
+                showCorrectAnswer: false,
+                showHints: false,
+                showSolutionSteps: false,
+                enableCertificate: false,
+                enablePublicStream: false,
+                disableRealtime: true,
+                trackLocation: false,
+                subject: 'Umum',
+                classLevel: 'Lainnya',
+                targetClasses: [],
+                removedTargetClasses: [],
+                registeredStudents: [],
+                enableDailyWindow: false,
+                dailySessions: [],
+                dailyStartTime: '08:00',
+                dailyEndTime: '16:00',
+                examType: 'Ujian Baru',
+                description: '',
+                isOlympiadMode: false,
+                olympiadScoring: {
+                    correctMultiplier: 4,
+                    wrongMultiplier: -1,
+                    emptyMultiplier: 0,
+                },
+                collaborators: [],
             };
         }
 
@@ -3124,20 +3453,19 @@ export class ExamService {
         const updatedCollaborators = [...currentCollaborators, newCollaborator];
         const updatedConfig = { ...config, collaborators: updatedCollaborators };
 
-        // Save locally first so UI updates immediately
+        // Save to Supabase first; only update local cache after DB write succeeds
+        const { error: updateError } = await supabase
+            .from('exams')
+            .update({ config: updatedConfig })
+            .eq('code', cleanCode);
+
+        if (updateError) {
+            throw new Error(`Gagal menambahkan kolaborator: ${updateError.message || String(updateError)}`);
+        }
+
         if (localExam) {
             localExam.config = updatedConfig;
             this.saveLocalTeacherExam(localExam);
-        }
-
-        // Save to Supabase
-        try {
-            await supabase
-                .from('exams')
-                .update({ config: updatedConfig })
-                .eq('code', cleanCode);
-        } catch (e) {
-            console.warn("Supabase update for addCollaborator failed, relying on local cache:", e);
         }
 
         return token;
@@ -3170,18 +3498,18 @@ export class ExamService {
         const updatedCollaborators = currentCollaborators.filter(c => c.token !== token);
         const updatedConfig = { ...config, collaborators: updatedCollaborators };
 
+        const { error: updateError } = await supabase
+            .from('exams')
+            .update({ config: updatedConfig })
+            .eq('code', cleanCode);
+
+        if (updateError) {
+            throw new Error(`Gagal menghapus kolaborator: ${updateError.message || String(updateError)}`);
+        }
+
         if (localExam) {
             localExam.config = updatedConfig;
             this.saveLocalTeacherExam(localExam);
-        }
-
-        try {
-            await supabase
-                .from('exams')
-                .update({ config: updatedConfig })
-                .eq('code', cleanCode);
-        } catch (e) {
-            console.warn("Supabase update for removeCollaborator failed:", e);
         }
     }
 

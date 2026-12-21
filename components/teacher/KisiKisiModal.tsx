@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { PrinterIcon, XMarkIcon } from "../Icons";
 import { Question, TeacherProfile, NipType } from "../../types";
 import { renderMathInHtml } from "../../utils/mathRenderer";
+import { sanitizeHtml } from "./examUtils";
 import { FormalPrintDocHeader } from "./FormalPrintDocHeader";
+import { isInfoQuestionType } from "../../utils/questionValidation";
 
 const formatType = (type: string) => {
   switch (type) {
@@ -86,14 +88,16 @@ export const KisiKisiModal: React.FC<{
   const kisiRows = React.useMemo(() => {
     if (!isOpen) return [];
     return questions
-      .filter((q) => q.questionType !== "INFO")
+      .filter((q) => !isInfoQuestionType(q))
       .map((q, i) => ({
         id: q.id,
         index: i + 1,
         typeLabel: formatType(q.questionType),
         level: q.level || "-",
         category: q.category || "-",
-        renderedKisiHtml: q.kisiKisi ? renderMathInHtml(q.kisiKisi) : "",
+        renderedKisiHtml: q.kisiKisi
+          ? renderMathInHtml(sanitizeHtml(q.kisiKisi, { forPrint: true }))
+          : "",
       }));
   }, [isOpen, questions]);
 

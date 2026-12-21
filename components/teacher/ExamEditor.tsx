@@ -306,6 +306,7 @@ export const ExamEditor: React.FC<ExamEditorProps> = ({
           hasManualGrading={hasManualGrading}
           isPremium={isPremium}
           examCode={generatedCode}
+          hostSchool={teacherSchoolName}
         />
       </div>
 

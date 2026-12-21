@@ -292,9 +292,11 @@ describe("Target Class Duplication, Removal & Sync Integrity", () => {
 
   it("deletes all rows in registered_students when saving an exam with cleared registeredStudents", async () => {
     const deleteEq = vi.fn().mockResolvedValue({ error: null });
-    const selectEq = vi.fn().mockResolvedValue({
-      data: [{ student_name: "Budi", class_name: "6A" }],
-      error: null,
+    const selectEq = vi.fn().mockReturnValue({
+      range: vi.fn().mockResolvedValue({
+        data: [{ student_name: "Budi", class_name: "6A" }],
+        error: null,
+      }),
     });
     const insertSpy = vi.fn().mockResolvedValue({ error: null });
 
@@ -426,4 +428,68 @@ describe("Target Class Duplication, Removal & Sync Integrity", () => {
     expect(hydrated.config.registeredStudents?.[0].fullName).toBe("Rani");
     expect(hydrated.config.dailySessions).toEqual([]);
   });
+
+  it("keeps optionWeights aligned when adding and deleting options in examEditorStore", () => {
+    const store = useExamEditorStore.getState();
+    store.setQuestions([
+      {
+        id: "q-opt-w",
+        questionType: "MULTIPLE_CHOICE",
+        questionText: "Soal bobot",
+        options: ["A", "B", "C"],
+        correctAnswer: "C",
+        useCustomWeights: true,
+        optionWeights: [1, 2, 5],
+      },
+    ]);
+
+    store.handleAddOption("q-opt-w");
+    let q = useExamEditorStore.getState().questions[0];
+    expect(q.options).toEqual(["A", "B", "C", "Opsi D"]);
+    expect(q.optionWeights).toEqual([1, 2, 5, 0]);
+
+    store.handleDeleteOption("q-opt-w", 1);
+    q = useExamEditorStore.getState().questions[0];
+    expect(q.options).toEqual(["A", "C", "Opsi D"]);
+    expect(q.optionWeights).toEqual([1, 5, 0]);
+  });
+
+  it("uses schema-valid ExamConfig fields when addCollaborator creates a fallback config", async () => {
+    let updatedPayload: Record<string, any> | null = null;
+
+    vi.spyOn(examService, "getLocalTeacherExamsAsync").mockResolvedValue({});
+    vi.spyOn(supabase, "from").mockImplementation((table: string) => {
+      if (table === "exams") {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: null }),
+            }),
+          }),
+          update: (payload: Record<string, any>) => {
+            updatedPayload = payload;
+            return {
+              eq: async () => ({ error: null }),
+            };
+          },
+        } as any;
+      }
+      return {} as any;
+    });
+
+    const token = await examService.addCollaborator("COL01", "Proktor 1", "viewer");
+    expect(token).toBeTruthy();
+    const savedConfig = updatedPayload?.config;
+    expect(savedConfig).toBeDefined();
+    expect(savedConfig.examType).toBe("Ujian Baru");
+    expect(savedConfig.timeLimit).toBe(60);
+    expect(savedConfig.showResultToStudent).toBe(true);
+    expect(savedConfig.examMode).toBe("UJIAN");
+    expect(savedConfig.examName).toBeUndefined();
+    expect(savedConfig.durationMinutes).toBeUndefined();
+    expect(savedConfig.showScore).toBeUndefined();
+    expect(savedConfig.collaborators).toHaveLength(1);
+    expect(savedConfig.collaborators[0].label).toBe("Proktor 1");
+  });
 });
+

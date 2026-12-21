@@ -1,12 +1,11 @@
 import React from "react";
 import type { ArchiveData, TeacherProfile, Result, Exam } from "../../../types";
 import {
-  getCalculatedStats,
-  checkAnswerStatus,
   fixArchiveDataSorting,
   formatArchiveDisplayDate,
+  getCalculatedStats,
 } from "../archive/archiveUtils";
-import { calculateAggregateStats, analyzeQuestionTypePerformance } from "../examUtils";
+import { buildArchiveStatsSnapshot } from "../archive/archivePrintUtils";
 import { extractExamCodeFromArchiveFilename } from "../../../services/archive";
 import { storageService } from "../../../services/storage";
 import type { AnalysisTargetItem } from "../archive/AiAnalysisTargetModal";
@@ -340,145 +339,25 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
     return results;
   }, [sortedResults, selectedSchool, selectedClass]);
 
-  // Statistics aggregates memoized
-  const questionAnalysisData = React.useMemo(() => {
-    if (!archiveData) return [];
-    const { exam } = archiveData;
-    const totalStudents = filteredResults.length;
-
-    return exam.questions
-      .filter((q) => q.questionType !== "INFO")
-      .map((q) => {
-        let correctCount = 0;
-        const answerCounts: Record<string, number> = {};
-
-        filteredResults.forEach((r) => {
-          const ans = r.answers[q.id];
-          const status = checkAnswerStatus(q, r.answers);
-
-          if (status === "CORRECT") {
-            correctCount = correctCount + 1;
-          }
-
-          if (ans) {
-            const current = answerCounts[ans] || 0;
-            answerCounts[ans] = current + 1;
-          }
-        });
-
-        return {
-          id: q.id,
-          correctRate:
-            totalStudents > 0
-              ? Math.round((correctCount / totalStudents) * 100)
-              : 0,
-          distribution: answerCounts,
-          options: q.questionType === "MULTIPLE_CHOICE" ? q.options : undefined,
-        };
-      });
-  }, [archiveData, filteredResults]);
-
-  const questionStats = React.useMemo(() => {
-    if (!archiveData) return [];
-    return archiveData.exam.questions
-      .filter((q) => q.questionType !== "INFO")
-      .map((q) => {
-        let correctCount = 0;
-        filteredResults.forEach((r) => {
-          if (checkAnswerStatus(q, r.answers) === "CORRECT") {
-            correctCount = correctCount + 1;
-          }
-        });
-        return {
-          id: q.id,
-          correctRate:
-            filteredResults.length > 0
-              ? Math.round((correctCount / filteredResults.length) * 100)
-              : 0,
-        };
-      });
-  }, [archiveData, filteredResults]);
-
-  const { categoryStats, levelStats } = React.useMemo(() => {
-    if (!archiveData) return { categoryStats: [], levelStats: [] };
-    return calculateAggregateStats(archiveData.exam, filteredResults);
-  }, [archiveData, filteredResults]);
-
-  const questionTypeStats = React.useMemo(() => {
-    if (!archiveData) return [];
-    return analyzeQuestionTypePerformance(archiveData.exam, filteredResults);
-  }, [archiveData, filteredResults]);
-
-  const classAnalysisData = React.useMemo(() => {
-    if (!archiveData) return [];
-    const results = filteredResults;
-
-    const schools = Array.from(
-      new Set(results.map((r) => r.student.schoolName || "Tanpa Sekolah")),
-    ).sort();
-    const finalDetails: any[] = [];
-
-    schools.forEach((schoolName) => {
-      const schoolResults = results.filter(
-        (r) => (r.student.schoolName || "Tanpa Sekolah") === schoolName,
-      );
-      const classesOfSchool = Array.from(
-        new Set(schoolResults.map((r) => r.student.class)),
-      ).sort();
-
-      classesOfSchool.forEach((className) => {
-        const classResults = schoolResults.filter(
-          (r) => r.student.class === className,
-        );
-        const scores = classResults.map(
-          (r) => Math.round(Number(studentStatsMap.get(r.student.studentId)?.score ?? (r.score || 0))) || 0,
-        );
-        const times = classResults
-          .map((r) => studentStatsMap.get(r.student.studentId)?.duration ?? (r.completionTime || 0))
-          .filter((t) => t > 0);
-
-        const averageScore =
-          classResults.length > 0
-            ? Math.round(
-                scores.reduce((a, b) => a + b, 0) / classResults.length,
-              ) || 0
-            : 0;
-        const averageTime =
-          times.length > 0
-            ? Math.round(times.reduce((a, b) => a + b, 0) / times.length)
-            : 0;
-        const lowestScore = classResults.length > 0 ? Math.round(Math.min(...scores)) || 0 : 0;
-        const highestScore = classResults.length > 0 ? Math.round(Math.max(...scores)) || 0 : 0;
-
-        const passCount = scores.filter(
-          (s) => s >= (archiveData.exam.config.kkm || 75),
-        ).length;
-        const passRate =
-          classResults.length > 0
-            ? Math.round((passCount / classResults.length) * 100)
-            : 0;
-
-        const qtStats = analyzeQuestionTypePerformance(
-          archiveData.exam,
-          classResults,
-        );
-
-        finalDetails.push({
-          schoolName,
-          className,
-          studentCount: classResults.length,
-          averageScore,
-          averageTime,
-          lowestScore,
-          highestScore,
-          passRate,
-          passCount,
-          questionTypeStats: qtStats,
-        });
-      });
-    });
-    return finalDetails;
+  // Statistics aggregates memoized (unified with print report snapshot: excludes blank submissions & uses single KKM)
+  const statsSnapshot = React.useMemo(() => {
+    if (!archiveData) return null;
+    return buildArchiveStatsSnapshot(archiveData.exam, filteredResults, studentStatsMap);
   }, [archiveData, filteredResults, studentStatsMap]);
+
+  const questionAnalysisData = statsSnapshot?.questionAnalysisData || [];
+  const questionStats = React.useMemo(
+    () =>
+      (statsSnapshot?.questionAnalysisData || []).map((q) => ({
+        id: q.id,
+        correctRate: q.correctRate,
+      })),
+    [statsSnapshot],
+  );
+  const categoryStats = statsSnapshot?.categoryStats || [];
+  const levelStats = statsSnapshot?.levelStats || [];
+  const questionTypeStats = statsSnapshot?.questionTypeStats || [];
+  const classAnalysisData = statsSnapshot?.classAnalysisData || [];
 
   const isNoAuthor = checkIsNoAuthor();
 
@@ -490,55 +369,10 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
       ? exam?.config?.manualParticipantCount
       : filteredResults.length;
   const realStudentCount = filteredResults.length;
-  const averageScore =
-    realStudentCount > 0
-      ? Math.round(
-          filteredResults.reduce(
-            (acc, r) =>
-              acc +
-              (Math.round(
-                Number(studentStatsMap.get(r.student.studentId)?.score ?? r.score ?? 0),
-              ) || 0),
-            0,
-          ) / realStudentCount,
-        ) || 0
-      : 0;
-  const highestScore =
-    realStudentCount > 0
-      ? Math.round(
-          Math.max(
-            ...filteredResults.map(
-              (r) =>
-                Math.round(
-                  Number(studentStatsMap.get(r.student.studentId)?.score ?? r.score ?? 0),
-                ) || 0,
-            ),
-          ),
-        ) || 0
-      : 0;
-  const lowestScore =
-    realStudentCount > 0
-      ? Math.round(
-          Math.min(
-            ...filteredResults.map(
-              (r) =>
-                Math.round(
-                  Number(studentStatsMap.get(r.student.studentId)?.score ?? r.score ?? 0),
-                ) || 0,
-            ),
-          ),
-        ) || 0
-      : 0;
-  const validCompletionTimes = filteredResults
-    .filter((r) => r.completionTime !== undefined && r.completionTime !== null)
-    .map((r) => r.completionTime as number);
-  const averageCompletionTime =
-    validCompletionTimes.length > 0
-      ? Math.round(
-          validCompletionTimes.reduce((acc, val) => acc + val, 0) /
-            validCompletionTimes.length,
-        )
-      : 0;
+  const averageScore = statsSnapshot?.averageScore ?? 0;
+  const highestScore = statsSnapshot?.highestScore ?? 0;
+  const lowestScore = statsSnapshot?.lowestScore ?? 0;
+  const averageCompletionTime = statsSnapshot?.averageCompletionTime ?? 0;
 
   // Keep activeAiSubTab valid and derive aiAnalysisResult without effect cascading renders
   const { activeAiSubTab, aiAnalysisResult } = React.useMemo(() => {
@@ -618,7 +452,11 @@ export const useArchiveViewerLogic = ({ archiveViewer, teacherProfile }: UseArch
     const schoolClassMap = new Map<string, { schoolName: string; className: string; count: number }>();
 
     uniqueResults.forEach((r) => {
-      const c = String(r.student?.class || r.student?.className || "").trim();
+      const c = String(
+        r.student?.class ||
+          (r.student as (typeof r.student & { className?: string }) | undefined)?.className ||
+          "",
+      ).trim();
       if (!c) return;
       const s = String(r.student?.schoolName || archiveData.exam.authorSchool || "Sekolah").trim();
       const comboKey = `${s}___${c}`;

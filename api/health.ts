@@ -1,4 +1,12 @@
 // Self-contained Vercel ESM Serverless Handler (Zero relative .ts imports)
+import crypto from "node:crypto";
+
+function extractBearerToken(headers: any): string {
+  const raw = headers?.authorization ?? headers?.Authorization ?? "";
+  const val = Array.isArray(raw) ? raw[0] : String(raw);
+  const match = val.trim().match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : "";
+}
 
 function normalizeTursoHttpUrl(rawUrl?: string): string {
   const trimmed = String(rawUrl || "").trim().replace(/\/+$/, "");
@@ -78,6 +86,24 @@ export default async function handler(req: any, res: any) {
 
   const reqUrl = new URL(req?.url || "/", "http://localhost");
   const checkTurso = req?.query?.check === "turso" || reqUrl.searchParams.get("check") === "turso";
+
+  const configuredCronSecret = String(process.env.CRON_SECRET || "").trim();
+  const providedToken = extractBearerToken(req?.headers);
+  const isAuthorizedDiag =
+    Boolean(configuredCronSecret) &&
+    Boolean(providedToken) &&
+    crypto.timingSafeEqual(
+      crypto.createHash("sha256").update(configuredCronSecret).digest(),
+      crypto.createHash("sha256").update(providedToken).digest()
+    );
+
+  if (!isAuthorizedDiag) {
+    return res.status(200).json({
+      status: "ok",
+      service: "Platform Ujian Cerdas API (Vercel Native Serverless)",
+      timestamp: Date.now(),
+    });
+  }
 
   const serverUrl = normalizeTursoHttpUrl(
     process.env.TURSO_DATABASE_URL ||

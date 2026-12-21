@@ -172,5 +172,8 @@ describe("Cron /api/cron/finalize-expired-exams & Server Auto-Finalize", () => {
     expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.auto_finalize_expired_exams(TEXT, INT) TO service_role;");
     expect(sql).toContain("cron.schedule(");
     expect(sql).toContain("uc_auto_finalize_expired_exams");
+    expect(sql).toMatch(/WHERE id = v_result_id\s+AND \(exam_code = v_exam_code OR UPPER\(TRIM\(exam_code\)\) = v_clean_code\)\s+AND student_id = p_student_id/s);
+    expect(sql).toContain("'wrong_answers', ROUND(v_wrong_count)::INT");
   });
 });
+

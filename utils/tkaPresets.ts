@@ -237,7 +237,8 @@ export const TKA_PRESETS: TKAPreset[] = [
     id: 'tka-sma-ekonomi',
     name: '+ Preset TKA SMA Ekonomi',
     shortLabel: 'SMA Ekonomi',
-    jenjang: 'SOSHUM',
+    jenjang: 'SMA',
+    category: 'SOSHUM',
     regulation: 'BSKAP No. 045/H/AN/2025',
     subject: 'Ekonomi SMA (TKA)',
     difficulties: [
@@ -257,7 +258,8 @@ export const TKA_PRESETS: TKAPreset[] = [
     id: 'tka-sma-sosiologi',
     name: '+ Preset TKA SMA Sosiologi',
     shortLabel: 'SMA Sosiologi',
-    jenjang: 'SOSHUM',
+    jenjang: 'SMA',
+    category: 'SOSHUM',
     regulation: 'BSKAP No. 045/H/AN/2025',
     subject: 'Sosiologi SMA (TKA)',
     difficulties: [
@@ -278,7 +280,8 @@ export const TKA_PRESETS: TKAPreset[] = [
     id: 'tka-sma-geografi',
     name: '+ Preset TKA SMA Geografi',
     shortLabel: 'SMA Geografi',
-    jenjang: 'SOSHUM',
+    jenjang: 'SMA',
+    category: 'SOSHUM',
     regulation: 'BSKAP No. 045/H/AN/2025',
     subject: 'Geografi SMA (TKA)',
     difficulties: [

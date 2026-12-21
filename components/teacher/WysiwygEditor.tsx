@@ -253,11 +253,7 @@ export const AksaraBaliModal: React.FC<{
   onInsert: (text: string) => void;
 }> = ({ isOpen, onClose, onInsert }) => {
   const [latinText, setLatinText] = useState("");
-  const [aksaraText, setAksaraText] = useState("");
-
-  useEffect(() => {
-    setAksaraText(transliterate(latinText));
-  }, [latinText]);
+  const aksaraText = useMemo(() => transliterate(latinText), [latinText]);
 
   if (!isOpen) return null;
 

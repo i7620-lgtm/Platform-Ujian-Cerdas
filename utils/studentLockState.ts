@@ -182,4 +182,10 @@ export const clearExamAttemptArtifacts = async (
   } catch {
     /* ignore */
   }
+  try {
+    await offlineService.discardQueuedCompleted(cleanCode, student);
+    await offlineService.discardQueuedForceClosed(cleanCode, student);
+  } catch {
+    /* ignore */
+  }
 };

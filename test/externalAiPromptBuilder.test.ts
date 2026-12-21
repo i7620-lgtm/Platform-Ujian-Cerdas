@@ -3,6 +3,8 @@ import {
   buildExternalAiPrompt,
   type ExternalAiPromptConfig,
 } from "../components/teacher/views/externalAiPromptBuilder";
+import { validateAndReflectQuestions } from "../services/aiPersonaAimEngine";
+import type { Question } from "../types";
 
 const baseConfig: ExternalAiPromptConfig = {
   standard: "kurikulum_merdeka",
@@ -80,5 +82,51 @@ describe("buildExternalAiPrompt — Visual 2D & 3D animation toggles", () => {
     });
     expect(animated2d).toContain("Visual 2D SVG (AKTIF) | Animasikan 2D / SMIL (AKTIF)");
     expect(animated2d).toContain("ANIMASI BERGERAK SVG (SMIL NATIVE TERVERIFIKASI — AKTIF)");
+  });
+});
+
+describe("validateAndReflectQuestions — QuestionType normalization & MULTIPLE_CHOICE key reflection", () => {
+  it("infers and maps legacy Indonesian questionType strings to canonical QuestionType enum values", () => {
+    const rawQuestions = [
+      { id: "", questionText: "Ibu kota RI?", options: ["A. Bandung", "B. Jakarta"], correctAnswer: "B" },
+      { id: "q2", questionText: "Pilih benar/salah", questionType: "Benar / Salah" as any, trueFalseRows: [{ text: "2+2=4", answer: true }] },
+      { id: "q3", questionText: "Jodohkan", questionType: "Menjodohkan" as any, matchingPairs: [{ left: "Kucing", right: "Mamalia" }] },
+      { id: "q4", questionText: "Jelaskan fotosintesis", questionType: "Esai" as any },
+      { id: "q5", questionText: "Pilih dua", questionType: "Pilihan Ganda Kompleks" as any, options: ["Satu", "Dua", "Tiga"] },
+    ] as Question[];
+
+    const result = validateAndReflectQuestions(rawQuestions);
+    expect(result.map((q) => q.questionType)).toEqual([
+      "MULTIPLE_CHOICE",
+      "TRUE_FALSE",
+      "MATCHING",
+      "ESSAY",
+      "COMPLEX_MULTIPLE_CHOICE",
+    ]);
+    expect(result[0].options).toEqual(["Bandung", "Jakarta"]);
+    expect(result[0].correctAnswer).toBe("Jakarta");
+  });
+
+  it("reflects letter keys for MULTIPLE_CHOICE without misclassifying option words starting with A-E", () => {
+    const result = validateAndReflectQuestions([
+      {
+        id: "q-air",
+        questionText: "Zat cair pada suhu ruang adalah...",
+        questionType: "MULTIPLE_CHOICE",
+        options: ["Tanah", "Batu", "Air", "Kayu"],
+        correctAnswer: "Air",
+      },
+      {
+        id: "q-prefixed",
+        questionText: "Hasil 6 x 2 adalah...",
+        questionType: "Pilihan Ganda" as any,
+        options: ["10 cm", "12 cm", "14 cm", "16 cm"],
+        correctAnswer: "B. 12 cm",
+      },
+    ]);
+
+    expect(result[0].correctAnswer).toBe("Air");
+    expect(result[1].questionType).toBe("MULTIPLE_CHOICE");
+    expect(result[1].correctAnswer).toBe("12 cm");
   });
 });

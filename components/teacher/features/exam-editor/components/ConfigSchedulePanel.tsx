@@ -12,6 +12,7 @@ import {
 
 interface ConfigSchedulePanelProps {
   config: ExamConfig;
+  hostSchool?: string;
   store: any;
   handleConfigChange: (
     e: React.ChangeEvent<
@@ -22,6 +23,7 @@ interface ConfigSchedulePanelProps {
 
 export const ConfigSchedulePanel: React.FC<ConfigSchedulePanelProps> = ({
   config,
+  hostSchool,
   store,
   handleConfigChange,
 }) => {
@@ -229,7 +231,13 @@ export const ConfigSchedulePanel: React.FC<ConfigSchedulePanelProps> = ({
         </div>
       )}
 
-      {!isPRMode && <DailySessionsSettings config={config} store={store} />}
+      {!isPRMode && (
+        <DailySessionsSettings
+          config={config}
+          hostSchool={hostSchool}
+          store={store}
+        />
+      )}
     </div>
   );
 };

@@ -117,16 +117,29 @@ export const useExamAntiCheat = ({
         }
     }, [isSubmitting, clearKioskEscalationTimer]);
 
+    const flushAntiCheatLocalProgress = useCallback(() => {
+        if (onBeforeFlushRef.current) {
+            onBeforeFlushRef.current();
+            return;
+        }
+        const resolvedResultId = student.resultId ?? initialData?.id;
+        storageService.saveLocalProgress(storageKey, {
+            answers: answersRef.current,
+            logs: logRef.current,
+            ...(typeof resolvedResultId === 'number' && resolvedResultId > 0
+                ? { resultId: resolvedResultId }
+                : {}),
+            ...(student.fullName ? { studentName: student.fullName } : {}),
+            lastUpdated: Date.now(),
+        });
+    }, [storageKey, answersRef, logRef, student.resultId, student.fullName, initialData?.id]);
+
     // Helper to log violation events
     const addViolationLog = useCallback((reason: string) => {
         const timestamp = new Date().toLocaleTimeString();
         logRef.current.push(`[${timestamp}] Pelanggaran: ${reason}`);
-        onBeforeFlushRef.current?.();
-        storageService.saveLocalProgress(storageKey, {
-            answers: answersRef.current,
-            logs: logRef.current,
-        });
-    }, [storageKey, answersRef, logRef]);
+        flushAntiCheatLocalProgress();
+    }, [logRef, flushAntiCheatLocalProgress]);
 
     const examMode = exam.config.examMode;
     const timeLimit = exam.config.timeLimit;
@@ -205,6 +218,7 @@ export const useExamAntiCheat = ({
         initialData?.timestamp,
         initialData?.answers,
         answersRef,
+        timeLeftRef,
     ]);
 
     // Setup active timers/clocks without causing parent page re-renders every second
@@ -770,11 +784,7 @@ export const useExamAntiCheat = ({
 
             const timestamp = new Date().toLocaleTimeString();
             logRef.current.push(`[${timestamp}] Pelanggaran: ${reason}`);
-            onBeforeFlushRef.current?.();
-            storageService.saveLocalProgress(storageKey, {
-                answers: answersRef.current,
-                logs: logRef.current,
-            });
+            flushAntiCheatLocalProgress();
 
             if (type === 'hard' && continueWithPermission) {
                 onForceSubmitRef.current(true, 'force_closed');
@@ -788,11 +798,8 @@ export const useExamAntiCheat = ({
         };
 
         const handlePageHide = () => {
-            onBeforeFlushRef.current?.();
-            storageService.saveLocalProgress(storageKey, {
-                answers: answersRef.current,
-                logs: logRef.current,
-            });
+            if (isSubmittingRef.current) return;
+            flushAntiCheatLocalProgress();
         };
 
         const handleBlur = () => {
@@ -866,6 +873,7 @@ export const useExamAntiCheat = ({
         logRef,
         isIntroOpen,
         isWithinAntiCheatGrace,
+        flushAntiCheatLocalProgress,
     ]);
 
     // Handle Exam Force Stopped by Teacher

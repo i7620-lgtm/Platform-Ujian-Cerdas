@@ -1,13 +1,10 @@
-import type { Exam, Result, Question } from "../../../types";
+import type { ArchiveData, Exam, Result, Question } from "../../../types";
 import { compressImage, calculateExamScore, evaluateQuestionAnswerStatus } from "../examUtils";
 import { storageService } from "../../../services/storage";
 import { getSafeAudioUrl, getSafeImageUrl, getSafeVideoUrl } from "../../../utils/mediaWhitelist";
 import { hasScorableExamQuestions } from "../../../utils/questionValidation";
 
-export type ArchiveData = {
-  exam: Exam;
-  results: Result[];
-};
+export type { ArchiveData };
 
 export type ArchiveMetadata = {
   school?: string;
@@ -86,7 +83,9 @@ export const getCalculatedStats = (r: Result, exam: Exam) => {
 
 export const formatDuration = (seconds: number | undefined | null): string => {
   if (seconds === undefined || seconds === null) return "-";
-  const s = Math.round(seconds);
+  const num = Number(seconds);
+  if (!Number.isFinite(num) || num < 0) return "-";
+  const s = Math.round(num);
   return `${Math.floor(s / 60)}m ${s % 60}s`;
 };
 
@@ -205,21 +204,45 @@ export const normalizeQuestion = (q: any): any => {
     }
   }
   const categoryLabels = q.categoryLabels || q.category_labels;
-  const firstLabel = categoryLabels && categoryLabels[0] ? String(categoryLabels[0]).toLowerCase() : "benar";
+  const firstLabel =
+    categoryLabels && categoryLabels[0]
+      ? String(categoryLabels[0]).toLowerCase().trim()
+      : "benar";
+  const TRUE_LABEL_WORDS = new Set([
+    "true",
+    "1",
+    "benar",
+    "ya",
+    "sesuai",
+    "fakta",
+    "setuju",
+  ]);
+  const FALSE_LABEL_WORDS = new Set([
+    "false",
+    "0",
+    "salah",
+    "tidak",
+    "tidak sesuai",
+    "tidak setuju",
+    "opini",
+    "hoaks",
+    "hoax",
+    "bukan",
+  ]);
 
   trueFalseRows = (trueFalseRows || []).map((row: any) => {
     const rawAns = row.answer;
-    const strAns = String(rawAns).toLowerCase().trim();
+    const strAns = String(rawAns ?? "").toLowerCase().trim();
     const isTrue =
-      rawAns === true ||
-      strAns === "true" ||
-      strAns === "1" ||
-      strAns === "benar" ||
-      strAns === "ya" ||
-      strAns === "sesuai" ||
-      strAns === "fakta" ||
-      strAns === "setuju" ||
-      strAns === firstLabel;
+      rawAns === true
+        ? true
+        : rawAns === false
+          ? false
+          : TRUE_LABEL_WORDS.has(strAns)
+            ? true
+            : FALSE_LABEL_WORDS.has(strAns)
+              ? false
+              : Boolean(firstLabel && !FALSE_LABEL_WORDS.has(firstLabel) && strAns === firstLabel);
 
     return {
       text: row.text || "",

@@ -90,7 +90,7 @@ export const QuestionCard = React.memo(
       setScene3dDraftObjects(
         (q.scene3d.objects || []).map((obj) => ({
           name: obj.name || obj.type,
-          color: obj.color || "#3B82F6",
+          color: obj.material?.color || "#3B82F6",
           speed: obj.animation?.speed ?? 1,
           syncGroup: obj.animation?.syncGroup || "",
           hasAnim: Boolean(obj.animation && obj.animation.type !== "none"),
@@ -114,7 +114,10 @@ export const QuestionCard = React.memo(
           return {
             ...obj,
             name: edited.name.trim() || undefined,
-            color: edited.color || obj.color,
+            material: {
+              ...(obj.material || { preset: "glossy" as const }),
+              color: edited.color || obj.material?.color || "#3B82F6",
+            },
             animation: obj.animation
               ? {
                   ...obj.animation,
@@ -368,7 +371,7 @@ export const QuestionCard = React.memo(
                         </div>
                       </div>
 
-                      {q.questionType !== "INFO" && q.questionType !== "QUESTIONNAIRE" && q.questionType !== "ESSAY" && q.questionType !== "FILL_IN_THE_BLANK" && (
+                      {q.questionType !== "QUESTIONNAIRE" && q.questionType !== "ESSAY" && q.questionType !== "FILL_IN_THE_BLANK" && (
                         <div className="mb-4 flex items-center justify-between bg-slate-50 dark:bg-slate-900/40 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
                            <div className="flex items-center gap-2">
                               <div className={`p-1.5 rounded-lg ${q.useCustomWeights ? 'bg-primary/10 text-primary' : 'bg-slate-200 dark:bg-slate-800 text-slate-400'}`}>

@@ -14,6 +14,7 @@ import {
   buildStaticScene3DBlueprintSvg,
   validateAndNormalizeScene3D,
 } from "../../utils/scene3dValidator";
+import { compileSafeMathExpression } from "../../utils/safeMathEval";
 
 export { convertLlmFormattingToHtml };
 
@@ -169,15 +170,20 @@ export const analyzeClassPerformance = (
   exam: Exam,
   results: Result[],
 ): ClassAnalysis[] => {
-  const groupMap: Record<string, Result[]> = {};
+  const groupMap: Record<
+    string,
+    { schoolName: string; className: string; results: Result[] }
+  > = {};
 
-  // Group by school and class
+  // Group by school and class without delimiter collisions (e.g. "|" inside school name)
   results.forEach((r) => {
     const s = r.student.schoolName || "Tanpa Sekolah";
     const c = r.student.class || "Tanpa Kelas";
-    const key = `${s}|${c}`;
-    if (!groupMap[key]) groupMap[key] = [];
-    groupMap[key].push(r);
+    const key = JSON.stringify([s, c]);
+    if (!groupMap[key]) {
+      groupMap[key] = { schoolName: s, className: c, results: [] };
+    }
+    groupMap[key].results.push(r);
   });
 
   const isOlympiad = !!exam.config?.isOlympiadMode;
@@ -188,9 +194,8 @@ export const analyzeClassPerformance = (
         .reduce((sum, q) => sum + (q.scoreWeight || 1) * correctMult, 0) || 100)
     : 100;
 
-  return Object.entries(groupMap)
-    .map(([key, classResults]) => {
-      const [schoolName, className] = key.split("|");
+  return Object.values(groupMap)
+    .map(({ schoolName, className, results: classResults }) => {
       const studentCount = classResults.length;
       const scores = classResults.map((r) => r.score);
       const times = classResults
@@ -207,7 +212,13 @@ export const analyzeClassPerformance = (
       const highestScore = studentCount > 0 ? Math.max(...scores) : 0;
       const lowestScore = studentCount > 0 ? Math.min(...scores) : 0;
 
-      const kkm = exam.config.kkm || 75;
+      const rawKkm: unknown = exam.config?.kkm;
+      const kkm =
+        typeof rawKkm === "number" && Number.isFinite(rawKkm)
+          ? rawKkm
+          : typeof rawKkm === "string" && rawKkm.trim() !== "" && Number.isFinite(Number(rawKkm))
+            ? Number(rawKkm)
+            : 75;
       const passCount = scores.filter((s) => s >= kkm).length;
       const passRate =
         studentCount > 0 ? Math.round((passCount / studentCount) * 100) : 0;
@@ -258,9 +269,17 @@ export const analyzeClassPerformance = (
 export const stripPrefix = (str: string) => {
   if (!str) return "";
   let s = str.trim();
-  // Strip HTML wrappers around option letter prefixes like <p>A. 1 : 2</p> or <strong>A.</strong>
-  s = s.replace(/^(?:<p[^>]*>|<div[^>]*>)?(?:\s*<strong[^>]*>|\s*<b[^>]*>)?\s*[A-E1-5][.)]\s*(?:<\/strong>|<\/b>)?\s*/i, "").trim();
-  return s.replace(/^[A-E1-5][.)]\s*/i, "").trim();
+  // Strip HTML-wrapped option prefixes like <p><strong>A.</strong> 1 : 2</p> or <b>B)</b>
+  s = s
+    .replace(
+      /^(?:<p[^>]*>|<div[^>]*>)?\s*<(strong|b)[^>]*>\s*[A-E1-5][.)]\s*<\/\1>\s*/i,
+      "",
+    )
+    .trim();
+  // Strip plain option prefixes like "A. ", "1. ", "B)", "<p>A. " without truncating decimals (e.g. "1.5", "2.5")
+  return s
+    .replace(/^(?:<p[^>]*>|<div[^>]*>)?\s*[A-E1-5](?:\)\s*|\.\s+|\.(?=<))/i, "")
+    .trim();
 };
 
 export const extractSmartCategory = (category?: string, subject?: string): string => {
@@ -415,11 +434,14 @@ export const isAnswerMatch = (
 
     const resolveOptionIndex = (token: string): number => {
       if (!token) return -1;
-      // Avoid treating a numeric option value (e.g. "2") as index 2 when it directly matches an option
+      // Avoid treating a numeric/letter option value (e.g. "2" or "A") as an index when it directly matches an option
       const directIdx = optionsContext.findIndex(
         (o) => cleanPlain(o).toLowerCase() === token.toLowerCase(),
       );
-      if (directIdx !== -1 && /^[0-4]$/.test(token)) {
+      if (
+        directIdx !== -1 &&
+        (/^[0-4]$/.test(token) || /^[A-E][.)]?$/i.test(token))
+      ) {
         return directIdx;
       }
       if (/^[A-E][.)]?$/i.test(token)) {
@@ -530,15 +552,18 @@ export const parseList = (
     );
     if (directSingle) return [directSingle];
 
-    // Pure delimited or uppercase space-separated letter/index list (e.g. "A,C", "A, C", "A C", "0, 2", "A. ||| C.")
+    // Pure delimited or uppercase space-separated letter/index list (e.g. "A,C", "A, C", "A C", "0, 2", "A. ||| C.", "A dan C")
     if (
       /^(?:[A-Ea-e][.)]?|[0-4])(?:\s*(?:[,;|/]|\|\|\|)\s*(?:[A-Ea-e][.)]?|[0-4]))*$/.test(
         rawNoHtml,
       ) ||
-      /^[A-E][.)]?(?:\s+[A-E][.)]?)+$/.test(rawNoHtml)
+      /^[A-E][.)]?(?:\s+[A-E][.)]?)+$/.test(rawNoHtml) ||
+      /^[A-E][.)]?(?:\s*(?:,|;|\/|&|\b(?:dan|and)\b)\s*[A-E][.)]?)+$/.test(
+        rawNoHtml,
+      )
     ) {
       const tokens = rawNoHtml
-        .split(/\s*(?:[,;|/]|\|\|\||\s)\s*/)
+        .split(/\s*(?:[,;|/&]|\|\|\||\b(?:dan|and)\b|\s)\s*/i)
         .map((t) => t.trim())
         .filter(Boolean);
       const resolved = tokens
@@ -555,10 +580,9 @@ export const parseList = (
 
     opts.forEach((opt, idx) => {
       const letter = String.fromCharCode(65 + idx);
-      // Only match uppercase standalone option letter in short text (avoids English "a" false-match)
+      // Only match explicit letter-prefixed option markers (e.g. "A. ...", "C) ...") so prose like "Vitamin A" never false-matches
       if (
-        trimmedRaw.length < 50 &&
-        new RegExp(`(?:^|[^a-zA-Z0-9])${letter}(?:[^a-zA-Z0-9]|$)`).test(
+        new RegExp(`(?:^|[,;|/]|\\|\\|\\|)\\s*${letter}[.)](?=\\s|$)`).test(
           rawNoHtml,
         )
       ) {
@@ -909,7 +933,7 @@ export const isComplexMultipleChoiceMatch = (
   return sSet.size > 0 && sSet.size === cSet.size && [...sSet].every((x) => cSet.has(x));
 };
 
-const parseFlexibleBool = (val: unknown): boolean | undefined => {
+export const parseFlexibleBool = (val: unknown): boolean | undefined => {
   if (val === true) return true;
   if (val === false) return false;
   if (typeof val === "string") {
@@ -1215,6 +1239,19 @@ export const calculateAggregateStats = (exam: Exam, results: Result[]) => {
   };
 };
 
+export const parseValidKkmValue = (rawKkm: unknown): number | undefined => {
+  if (typeof rawKkm === "number") {
+    return Number.isFinite(rawKkm) && rawKkm > 0 ? rawKkm : undefined;
+  }
+  if (typeof rawKkm === "string") {
+    const trimmed = rawKkm.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+  }
+  return undefined;
+};
+
 export const analyzeStudentPerformance = (
   exam: Exam,
   result: Result,
@@ -1274,9 +1311,9 @@ export const analyzeStudentPerformance = (
 
   const isOlympiad = !!exam.config?.isOlympiadMode;
 
-  // Use result.score if valid number (including 0 or negative in Olympiad mode)
+  // Use result.score whenever it is a valid finite number (including 0 and negative Olympiad scores)
   const score =
-    typeof result.score === "number" && (isOlympiad ? !isNaN(result.score) : result.score > 0)
+    typeof result.score === "number" && Number.isFinite(result.score)
       ? Math.round(result.score) || 0
       : calculatedScore;
 
@@ -1284,6 +1321,7 @@ export const analyzeStudentPerformance = (
 
   if (isOlympiad) {
     const correctMult = Number(exam.config?.olympiadScoring?.correctMultiplier ?? 4);
+    const wrongMult = Number(exam.config?.olympiadScoring?.wrongMultiplier ?? -1);
     const maxScore = exam.questions
       .filter((q) => q.questionType !== "INFO" && q.questionType !== "QUESTIONNAIRE")
       .reduce((sum, q) => sum + (q.scoreWeight || 1) * correctMult, 0) || 100;
@@ -1297,21 +1335,13 @@ export const analyzeStudentPerformance = (
       recommendation = `Prestasi Baik (Medali Perunggu 🥉). Konsep dasar olimpiade telah dikuasai dengan baik (${Math.round((score / maxScore) * 100)}%). Perbanyak latihan variasi soal tantangan dan manajemen waktu.`;
     } else {
       if (score < 0) {
-        recommendation = `Perlu Evaluasi Taktik (Peserta 🎗️). Penalti salah (-1) melebihi akumulasi poin benar. Berhati-hatilah dalam berspekulasi dan prioritaskan soal yang paling Anda yakini.`;
+        recommendation = `Perlu Evaluasi Taktik (Peserta 🎗️). Penalti salah (${wrongMult}) melebihi akumulasi poin benar. Berhati-hatilah dalam berspekulasi dan prioritaskan soal yang paling Anda yakini.`;
       } else {
         recommendation = `Terus Berjuang (Peserta 🎗️). Pemahaman awal telah terbangun. Perdalam latihan soal olimpiade setingkat kompetisi dan kurangi kesalahan tebakan agar tidak terkena penalti nilai.`;
       }
     }
   } else {
-    const rawKkm = exam.config?.kkm;
-    const kkm =
-      rawKkm !== undefined &&
-      rawKkm !== null &&
-      rawKkm !== "" &&
-      !isNaN(Number(rawKkm)) &&
-      Number(rawKkm) > 0
-        ? Number(rawKkm)
-        : null;
+    const kkm = parseValidKkmValue(exam.config?.kkm) ?? null;
 
     if (kkm !== null) {
       // Guru secara eksplisit mengatur KKM
@@ -1568,8 +1598,8 @@ export const refineImageContent = (dataUrl: string): Promise<string> => {
       const pad = 8;
       const cropX = Math.max(0, minX - pad);
       const cropY = Math.max(0, minY - pad);
-      const cropW = Math.min(w, maxX + pad) - cropX + pad;
-      const cropH = Math.min(h, maxY + pad) - cropY + pad;
+      const cropW = Math.min(w, maxX + pad) - cropX;
+      const cropH = Math.min(h, maxY + pad) - cropY;
 
       if (cropW <= 0 || cropH <= 0) {
         resolve(dataUrl);
@@ -2246,7 +2276,21 @@ export const parseQuestionsFromPlainText = (text: string): Question[] => {
 };
 
 export const generateExamCode = () => {
-  return Math.random().toString(36).substring(2, 8).toUpperCase();
+  const chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const length = 6;
+  let code = "";
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const buf = new Uint8Array(length);
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < length; i++) {
+      code += chars[buf[i] % chars.length];
+    }
+    return code;
+  }
+  for (let i = 0; i < length; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
 };
 
 export interface OlympiadMedalTier {
@@ -2334,15 +2378,21 @@ export const calculateExamScore = (
   let totalScore = 0;
   let maxPossibleScore = 0;
   let minPossibleScore = 0;
+  let olympiadCorrectScore = 0;
+  let olympiadWrongPenalty = 0;
+  let olympiadEmptyScore = 0;
 
-  const scorableQuestions = exam.questions.filter(
-    (q) => q.questionType !== "INFO" && q.questionType !== "QUESTIONNAIRE",
+  const safeQuestions = Array.isArray(exam?.questions) ? exam.questions : [];
+  const safeAnswers = answers && typeof answers === "object" ? answers : {};
+  const scorableQuestions = safeQuestions.filter(
+    (q): q is Question =>
+      Boolean(q) && q.questionType !== "INFO" && q.questionType !== "QUESTIONNAIRE",
   );
 
-  const isOlympiad = !!exam.config?.isOlympiadMode;
-  const correctMult = Number(exam.config?.olympiadScoring?.correctMultiplier ?? 4);
-  const wrongMult = Number(exam.config?.olympiadScoring?.wrongMultiplier ?? -1);
-  const emptyMult = Number(exam.config?.olympiadScoring?.emptyMultiplier ?? 0);
+  const isOlympiad = !!exam?.config?.isOlympiadMode;
+  const correctMult = Number(exam?.config?.olympiadScoring?.correctMultiplier ?? 4);
+  const wrongMult = Number(exam?.config?.olympiadScoring?.wrongMultiplier ?? -1);
+  const emptyMult = Number(exam?.config?.olympiadScoring?.emptyMultiplier ?? 0);
 
   const isAnswerEmpty = (ans: string | undefined | null, q: Question): boolean => {
     if (ans === undefined || ans === null) return true;
@@ -2352,11 +2402,24 @@ export const calculateExamScore = (
     if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
       return parseList(str, q.options).length === 0;
     }
-    if (q.questionType === "TRUE_FALSE" || q.questionType === "MATCHING") {
+    if (q.questionType === "TRUE_FALSE") {
       try {
         const obj = JSON.parse(str);
         if (!obj || typeof obj !== "object") return true;
-        return Object.keys(obj).length === 0;
+        const vals = Array.isArray(obj) ? obj : Object.values(obj);
+        if (vals.length === 0) return true;
+        return vals.every((v) => parseFlexibleBool(v) === undefined);
+      } catch {
+        return true;
+      }
+    }
+    if (q.questionType === "MATCHING") {
+      try {
+        const obj = JSON.parse(str);
+        if (!obj || typeof obj !== "object") return true;
+        const vals = Array.isArray(obj) ? obj : Object.values(obj);
+        if (vals.length === 0) return true;
+        return vals.every((v) => v === undefined || v === null || String(v).trim() === "");
       } catch {
         return true;
       }
@@ -2366,30 +2429,68 @@ export const calculateExamScore = (
 
   scorableQuestions.forEach((q: Question) => {
     const weight = q.scoreWeight || 1;
-    const studentAnswer = answers[q.id];
+    const studentAnswer = safeAnswers[q.id];
     const empty = isAnswerEmpty(studentAnswer, q);
     const useCustomWeights = !!q.useCustomWeights;
+    const manualGradeKey = `_grade_${q.id}`;
+    const manualGrade = safeAnswers[manualGradeKey];
 
     if (useCustomWeights) {
       if (q.questionType === "MULTIPLE_CHOICE") {
         const weights = q.optionWeights || [];
         const maxQScore = weights.length > 0 ? Math.max(...weights) : weight;
         maxPossibleScore += maxQScore;
-        
-        if (!empty && q.options) {
-          const selectedIdx = q.options.findIndex(opt => isAnswerMatch(opt, studentAnswer, q.questionType, q.options));
-          if (selectedIdx !== -1) {
-            totalScore += (weights[selectedIdx] || 0);
-            if (weights[selectedIdx] === maxQScore && maxQScore > 0) correctCount++;
-            else if (weights[selectedIdx] > 0) correctCount += (weights[selectedIdx] / maxQScore);
+
+        if (manualGrade) {
+          if (manualGrade === "CORRECT") {
+            totalScore += maxQScore;
+            correctCount++;
+          } else {
+            wrongCount++;
           }
+          return;
+        }
+
+        if (empty) {
+          unansweredCount++;
+        } else if (q.options) {
+          const selectedIdx = q.options.findIndex(opt => isAnswerMatch(opt, studentAnswer, q.questionType, q.options));
+          if (selectedIdx !== -1 && maxQScore > 0) {
+            const w = weights[selectedIdx] || 0;
+            totalScore += w;
+            if (w >= maxQScore) {
+              correctCount++;
+            } else if (w > 0) {
+              correctCount += (w / maxQScore);
+              wrongCount += (1 - (w / maxQScore));
+            } else {
+              wrongCount++;
+            }
+          } else {
+            if (selectedIdx !== -1) totalScore += (weights[selectedIdx] || 0);
+            wrongCount++;
+          }
+        } else {
+          wrongCount++;
         }
       } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
         const weights = q.optionWeights || [];
         const maxQScore = weights.reduce((sum, w) => sum + (w > 0 ? w : 0), 0) || weight;
         maxPossibleScore += maxQScore;
 
-        if (!empty && q.options) {
+        if (manualGrade) {
+          if (manualGrade === "CORRECT") {
+            totalScore += maxQScore;
+            correctCount++;
+          } else {
+            wrongCount++;
+          }
+          return;
+        }
+
+        if (empty) {
+          unansweredCount++;
+        } else if (q.options) {
           const studentList = parseList(studentAnswer, q.options);
           let qScore = 0;
           q.options.forEach((opt, idx) => {
@@ -2399,52 +2500,129 @@ export const calculateExamScore = (
             }
           });
           totalScore += qScore;
-          if (qScore === maxQScore && maxQScore > 0) correctCount++;
-          else if (qScore > 0) correctCount += (qScore / maxQScore);
+          if (qScore >= maxQScore && maxQScore > 0) {
+            correctCount++;
+          } else if (qScore > 0 && maxQScore > 0) {
+            correctCount += (qScore / maxQScore);
+            wrongCount += (1 - (qScore / maxQScore));
+          } else {
+            wrongCount++;
+          }
+        } else {
+          wrongCount++;
         }
       } else if (q.questionType === "TRUE_FALSE") {
-        const rows = q.trueFalseRows || [];
+        let rows = q.trueFalseRows || [];
+        if (rows.length === 0 && q.correctAnswer) {
+          try {
+            const parsedKey = JSON.parse(q.correctAnswer);
+            if (Array.isArray(parsedKey)) rows = parsedKey;
+          } catch {
+            /* ignore */
+          }
+        }
         const maxQScore = rows.reduce((sum, r) => sum + Math.max(r.trueWeight || 0, r.falseWeight || 0), 0) || weight;
         maxPossibleScore += maxQScore;
 
-        if (!empty) {
+        if (manualGrade) {
+          if (manualGrade === "CORRECT") {
+            totalScore += maxQScore;
+            correctCount++;
+          } else {
+            wrongCount++;
+          }
+          return;
+        }
+
+        if (empty) {
+          unansweredCount++;
+        } else {
           try {
             const ansObj = JSON.parse(studentAnswer);
-            let qScore = 0;
-            rows.forEach((row, idx) => {
-              const val = ansObj[idx];
-              if (val === true) qScore += (row.trueWeight || 0);
-              else if (val === false) qScore += (row.falseWeight || 0);
-            });
-            totalScore += qScore;
-            if (qScore === maxQScore && maxQScore > 0) correctCount++;
-            else if (qScore > 0) correctCount += (qScore / maxQScore);
-          } catch { /* ignore */ }
+            if (!ansObj || typeof ansObj !== "object") {
+              wrongCount++;
+            } else {
+              let qScore = 0;
+              rows.forEach((row, idx) => {
+                const val = parseFlexibleBool(ansObj[idx]);
+                if (val === true) qScore += (row.trueWeight || 0);
+                else if (val === false) qScore += (row.falseWeight || 0);
+              });
+              totalScore += qScore;
+              if (qScore >= maxQScore && maxQScore > 0) {
+                correctCount++;
+              } else if (qScore > 0 && maxQScore > 0) {
+                correctCount += (qScore / maxQScore);
+                wrongCount += (1 - (qScore / maxQScore));
+              } else {
+                wrongCount++;
+              }
+            }
+          } catch {
+            wrongCount++;
+          }
         }
       } else if (q.questionType === "MATCHING") {
-        const pairs = q.matchingPairs || [];
+        let pairs = q.matchingPairs || [];
+        if (pairs.length === 0 && q.correctAnswer) {
+          try {
+            const parsedKey = JSON.parse(q.correctAnswer);
+            if (Array.isArray(parsedKey)) pairs = parsedKey;
+          } catch {
+            /* ignore */
+          }
+        }
         const maxQScore = pairs.reduce((sum, p) => sum + (p.weight || 0), 0) || weight;
         maxPossibleScore += maxQScore;
 
-        if (!empty) {
+        if (manualGrade) {
+          if (manualGrade === "CORRECT") {
+            totalScore += maxQScore;
+            correctCount++;
+          } else {
+            wrongCount++;
+          }
+          return;
+        }
+
+        if (empty) {
+          unansweredCount++;
+        } else {
           try {
             const ansObj = JSON.parse(studentAnswer);
-            let qScore = 0;
-            pairs.forEach((pair, idx) => {
-              if (isAnswerMatch(pair.right, ansObj[idx], q.questionType)) {
-                qScore += (pair.weight || 0);
+            if (!ansObj || typeof ansObj !== "object") {
+              wrongCount++;
+            } else {
+              let qScore = 0;
+              pairs.forEach((pair, idx) => {
+                if (
+                  ansObj[idx] === undefined ||
+                  ansObj[idx] === null ||
+                  String(ansObj[idx]).trim() === ""
+                ) {
+                  return;
+                }
+                if (isAnswerMatch(String(pair.right || ""), String(ansObj[idx]), q.questionType)) {
+                  qScore += (pair.weight || 0);
+                }
+              });
+              totalScore += qScore;
+              if (qScore >= maxQScore && maxQScore > 0) {
+                correctCount++;
+              } else if (qScore > 0 && maxQScore > 0) {
+                correctCount += (qScore / maxQScore);
+                wrongCount += (1 - (qScore / maxQScore));
+              } else {
+                wrongCount++;
               }
-            });
-            totalScore += qScore;
-            if (qScore === maxQScore && maxQScore > 0) correctCount++;
-            else if (qScore > 0) correctCount += (qScore / maxQScore);
-          } catch { /* ignore */ }
+            }
+          } catch {
+            wrongCount++;
+          }
         }
       } else {
         // Fallback for other types if useCustomWeights enabled (e.g. ESSAY, FILL_IN_THE_BLANK)
         maxPossibleScore += weight;
-        const manualGradeKey = `_grade_${q.id}`;
-        const manualGrade = answers[manualGradeKey];
         if (
           (q.questionType === "ESSAY" || q.questionType === "FILL_IN_THE_BLANK") &&
           manualGrade
@@ -2478,15 +2656,18 @@ export const calculateExamScore = (
     }
 
     // Check if teacher has manually graded this question
-    const manualGradeKey = `_grade_${q.id}`;
-    if (answers[manualGradeKey]) {
-      if (answers[manualGradeKey] === "CORRECT") {
+    if (manualGrade) {
+      if (manualGrade === "CORRECT") {
         correctCount++;
-        totalScore += isOlympiad ? (correctMult * weight) : weight;
+        const gained = isOlympiad ? (correctMult * weight) : weight;
+        totalScore += gained;
+        if (isOlympiad) olympiadCorrectScore += gained;
       } else {
         wrongCount++;
         if (isOlympiad) {
-          totalScore += (wrongMult * weight);
+          const penalty = wrongMult * weight;
+          totalScore += penalty;
+          olympiadWrongPenalty += penalty;
         }
       }
       return;
@@ -2495,7 +2676,9 @@ export const calculateExamScore = (
     if (empty) {
       unansweredCount++;
       if (isOlympiad) {
-        totalScore += (emptyMult * weight);
+        const eScore = emptyMult * weight;
+        totalScore += eScore;
+        olympiadEmptyScore += eScore;
       }
       return;
     }
@@ -2512,69 +2695,123 @@ export const calculateExamScore = (
         isCorrect = true;
       }
     } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
-      const studentSet = new Set(
-        parseList(studentAnswer, q.options).map((a) => normalize(a, q.questionType)),
-      );
-      const correctSet = new Set(
-        parseList(q.correctAnswer, q.options).map((a) => normalize(a, q.questionType)),
-      );
-      if (
-        studentSet.size === correctSet.size &&
-        [...studentSet].every((val) => correctSet.has(val))
-      ) {
-        isCorrect = true;
+      const studentList = parseList(studentAnswer, q.options);
+      const correctList = parseList(q.correctAnswer, q.options);
+      if (correctList.length > 0 && studentList.length > 0) {
+        const allStudentMatchKey = studentList.every((sItem) =>
+          correctList.some((cItem) =>
+            isAnswerMatch(cItem, sItem, q.questionType, q.options),
+          ),
+        );
+        const allKeyMatchedByStudent = correctList.every((cItem) =>
+          studentList.some((sItem) =>
+            isAnswerMatch(cItem, sItem, q.questionType, q.options),
+          ),
+        );
+        if (allStudentMatchKey && allKeyMatchedByStudent) {
+          isCorrect = true;
+        }
       }
     } else if (q.questionType === "TRUE_FALSE") {
-      try {
-        const ansObj = JSON.parse(studentAnswer);
-        const allCorrect = q.trueFalseRows?.every(
-          (row: { answer: boolean }, idx: number) => {
-            if (ansObj[idx] === undefined) return false;
-            return ansObj[idx] === row.answer;
-          },
-        );
-        if (allCorrect) isCorrect = true;
-      } catch {
-        /* ignore */
+      let rows = q.trueFalseRows;
+      if ((!rows || rows.length === 0) && q.correctAnswer) {
+        try {
+          const parsedKey = JSON.parse(q.correctAnswer);
+          if (Array.isArray(parsedKey)) rows = parsedKey;
+        } catch {
+          /* ignore */
+        }
+      }
+      if (rows && rows.length > 0) {
+        try {
+          const ansObj = JSON.parse(studentAnswer);
+          if (ansObj && typeof ansObj === "object") {
+            const allCorrect = rows.every(
+              (row: { answer: boolean | string | number }, idx: number) => {
+                const studentBool = parseFlexibleBool(ansObj[idx]);
+                const expectedBool = parseFlexibleBool(row?.answer);
+                if (studentBool === undefined || expectedBool === undefined) {
+                  return false;
+                }
+                return studentBool === expectedBool;
+              },
+            );
+            if (allCorrect) isCorrect = true;
+          }
+        } catch {
+          /* ignore */
+        }
       }
     } else if (q.questionType === "MATCHING") {
-      try {
-        const ansObj = JSON.parse(studentAnswer);
-        const allCorrect = q.matchingPairs?.every(
-          (pair: { right: string }, idx: number) => {
-            if (ansObj[idx] === undefined) return false;
-            return isAnswerMatch(pair.right, ansObj[idx], q.questionType);
-          },
-        );
-        if (allCorrect) isCorrect = true;
-      } catch {
-        /* ignore */
+      let pairs = q.matchingPairs;
+      if ((!pairs || pairs.length === 0) && q.correctAnswer) {
+        try {
+          const parsedKey = JSON.parse(q.correctAnswer);
+          if (Array.isArray(parsedKey)) pairs = parsedKey;
+        } catch {
+          /* ignore */
+        }
+      }
+      if (pairs && pairs.length > 0) {
+        try {
+          const ansObj = JSON.parse(studentAnswer);
+          if (ansObj && typeof ansObj === "object") {
+            const allCorrect = pairs.every(
+              (pair: { right: string }, idx: number) => {
+                if (
+                  ansObj[idx] === undefined ||
+                  ansObj[idx] === null ||
+                  String(ansObj[idx]).trim() === ""
+                ) {
+                  return false;
+                }
+                return isAnswerMatch(
+                  String(pair.right || ""),
+                  String(ansObj[idx]),
+                  q.questionType,
+                );
+              },
+            );
+            if (allCorrect) isCorrect = true;
+          }
+        } catch {
+          /* ignore */
+        }
       }
     }
 
     if (isCorrect) {
       correctCount++;
-      totalScore += isOlympiad ? (correctMult * weight) : weight;
+      const gained = isOlympiad ? (correctMult * weight) : weight;
+      totalScore += gained;
+      if (isOlympiad) olympiadCorrectScore += gained;
     } else {
       wrongCount++;
       if (isOlympiad) {
-        totalScore += (wrongMult * weight);
+        const penalty = wrongMult * weight;
+        totalScore += penalty;
+        olympiadWrongPenalty += penalty;
       }
     }
   });
 
-  const roundedCorrectCount = Math.round(correctCount) || 0;
-  const roundedWrongCount = Math.round(wrongCount) || 0;
+  // Ensure rounded counts always reconcile cleanly with total scorable questions
   const roundedUnansweredCount = Math.round(unansweredCount) || 0;
+  const attemptedCount = Math.max(0, scorableQuestions.length - roundedUnansweredCount);
+  const roundedCorrectCount = Math.min(
+    attemptedCount,
+    Math.max(0, Math.round(correctCount) || 0),
+  );
+  const roundedWrongCount = Math.max(0, attemptedCount - roundedCorrectCount);
 
   const correctScore = isOlympiad
-    ? Math.round(roundedCorrectCount * correctMult) || 0
+    ? Math.round(olympiadCorrectScore) || 0
     : roundedCorrectCount;
   const wrongPenalty = isOlympiad
-    ? Math.round(roundedWrongCount * wrongMult) || 0
+    ? Math.round(olympiadWrongPenalty) || 0
     : 0;
   const emptyScore = isOlympiad
-    ? Math.round(roundedUnansweredCount * emptyMult) || 0
+    ? Math.round(olympiadEmptyScore) || 0
     : 0;
 
   const finalScore = isOlympiad
@@ -2917,7 +3154,11 @@ export const sanitizeHtml = (
   const preSanitized =
     typeof window !== "undefined"
       ? DOMPurify.sanitize(workingInput, DOMPURIFY_CONFIG)
-      : workingInput;
+      : workingInput
+          .replace(/<\s*(script|style|iframe|object|embed|applet|meta|link|base|form)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+          .replace(/<\s*(script|style|iframe|object|embed|applet|meta|link|base|form)\b[^>]*\/?>/gi, "")
+          .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+          .replace(/\s+(href|src|xlink:href)\s*=\s*(["'])\s*(?:javascript|vbscript):[^"']*\2/gi, "");
 
   // Step 2: Convert LLM/AI markdown formatting (**bold**, *italic*, _underline_, `code`, lists, etc.)
   const formattedHtml = convertLlmFormattingToHtml(preSanitized, {
@@ -3522,13 +3763,31 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
       return;
     }
 
-    const escapePdfHtml = (value: string): string =>
-      String(value || "")
+    const escapePdfHtml = (value: unknown): string =>
+      String(value ?? "")
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
+
+    const escapePdfScriptJson = (value: unknown): string =>
+      JSON.stringify(value)
+        .replace(/</g, "\\u003c")
+        .replace(/>/g, "\\u003e")
+        .replace(/&/g, "\\u0026")
+        .replace(/\u2028/g, "\\u2028")
+        .replace(/\u2029/g, "\\u2029");
+
+    const safePdfColor = (raw: unknown, fallback: string): string => {
+      const s = String(raw || "").trim();
+      if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+      if (/^(?:rgb|hsl)a?\(\s*[0-9.,%\s]+\)$/.test(s)) return s;
+      if (/^[a-zA-Z]{3,20}$/.test(s)) return s;
+      return fallback;
+    };
+
+    const allowedChartTypes = new Set(["bar", "line", "pie", "doughnut", "radar", "polarArea", "bubble", "scatter"]);
 
     let chartCounter = 0;
     let chartScripts = "";
@@ -3562,15 +3821,15 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
             svgContent = `
                             <svg viewBox="0 0 400 300" style="width: 100%; max-width: 600px; height: auto;">
                                 <rect x="10" y="10" width="380" height="280" fill="none" stroke="#1e293b" stroke-width="2" />
-                                <text x="20" y="30" fill="#1e293b" font-weight="bold" font-size="16">S${vTotal !== "" ? ` = ${vTotal}` : ""}</text>
-                                <text x="360" y="270" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${vOuter}</text>
+                                <text x="20" y="30" fill="#1e293b" font-weight="bold" font-size="16">S${vTotal !== "" ? ` = ${escapePdfHtml(vTotal)}` : ""}</text>
+                                <text x="360" y="270" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${escapePdfHtml(vOuter)}</text>
                                 <circle cx="160" cy="150" r="100" fill="${COLORS[0]}" fill-opacity="0.5" stroke="${COLORS[0]}" stroke-width="2" />
                                 <circle cx="240" cy="150" r="100" fill="${COLORS[1]}" fill-opacity="0.5" stroke="${COLORS[1]}" stroke-width="2" />
-                                <text x="110" y="70" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${labels[0] || "A"}</text>
-                                <text x="290" y="70" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${labels[1] || "B"}</text>
-                                <text x="120" y="155" text-anchor="middle" fill="#000" font-weight="bold" font-size="20">${vA}</text>
-                                <text x="280" y="155" text-anchor="middle" fill="#000" font-weight="bold" font-size="20">${vB}</text>
-                                <text x="200" y="155" text-anchor="middle" fill="#000" font-weight="bold" font-size="20">${vAB}</text>
+                                <text x="110" y="70" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${escapePdfHtml(labels[0] || "A")}</text>
+                                <text x="290" y="70" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${escapePdfHtml(labels[1] || "B")}</text>
+                                <text x="120" y="155" text-anchor="middle" fill="#000" font-weight="bold" font-size="20">${escapePdfHtml(vA)}</text>
+                                <text x="280" y="155" text-anchor="middle" fill="#000" font-weight="bold" font-size="20">${escapePdfHtml(vB)}</text>
+                                <text x="200" y="155" text-anchor="middle" fill="#000" font-weight="bold" font-size="20">${escapePdfHtml(vAB)}</text>
                             </svg>
                         `;
           } else {
@@ -3586,26 +3845,26 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
             svgContent = `
                             <svg viewBox="0 0 400 400" style="width: 100%; max-width: 600px; height: auto;">
                                 <rect x="10" y="10" width="380" height="380" fill="none" stroke="#1e293b" stroke-width="2" />
-                                <text x="20" y="30" fill="#1e293b" font-weight="bold" font-size="16">S${vTotal !== "" ? ` = ${vTotal}` : ""}</text>
-                                <text x="360" y="370" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${vOuter}</text>
+                                <text x="20" y="30" fill="#1e293b" font-weight="bold" font-size="16">S${vTotal !== "" ? ` = ${escapePdfHtml(vTotal)}` : ""}</text>
+                                <text x="360" y="370" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${escapePdfHtml(vOuter)}</text>
                                 <circle cx="160" cy="160" r="90" fill="${COLORS[0]}" fill-opacity="0.5" stroke="${COLORS[0]}" stroke-width="2" />
                                 <circle cx="240" cy="160" r="90" fill="${COLORS[1]}" fill-opacity="0.5" stroke="${COLORS[1]}" stroke-width="2" />
                                 <circle cx="200" cy="230" r="90" fill="${COLORS[2]}" fill-opacity="0.5" stroke="${COLORS[2]}" stroke-width="2" />
-                                <text x="100" y="80" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${labels[0] || "A"}</text>
-                                <text x="300" y="80" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${labels[1] || "B"}</text>
-                                <text x="200" y="350" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${labels[2] || "C"}</text>
-                                <text x="130" y="150" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${vA}</text>
-                                <text x="270" y="150" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${vB}</text>
-                                <text x="200" y="270" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${vC}</text>
-                                <text x="200" y="135" text-anchor="middle" fill="#000" font-weight="bold" font-size="14">${vAB}</text>
-                                <text x="155" y="210" text-anchor="middle" fill="#000" font-weight="bold" font-size="14">${vAC}</text>
-                                <text x="245" y="210" text-anchor="middle" fill="#000" font-weight="bold" font-size="14">${vBC}</text>
-                                <text x="200" y="185" text-anchor="middle" fill="#000" font-weight="bold" font-size="16">${vABC}</text>
+                                <text x="100" y="80" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${escapePdfHtml(labels[0] || "A")}</text>
+                                <text x="300" y="80" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${escapePdfHtml(labels[1] || "B")}</text>
+                                <text x="200" y="350" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${escapePdfHtml(labels[2] || "C")}</text>
+                                <text x="130" y="150" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${escapePdfHtml(vA)}</text>
+                                <text x="270" y="150" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${escapePdfHtml(vB)}</text>
+                                <text x="200" y="270" text-anchor="middle" fill="#000" font-weight="bold" font-size="18">${escapePdfHtml(vC)}</text>
+                                <text x="200" y="135" text-anchor="middle" fill="#000" font-weight="bold" font-size="14">${escapePdfHtml(vAB)}</text>
+                                <text x="155" y="210" text-anchor="middle" fill="#000" font-weight="bold" font-size="14">${escapePdfHtml(vAC)}</text>
+                                <text x="245" y="210" text-anchor="middle" fill="#000" font-weight="bold" font-size="14">${escapePdfHtml(vBC)}</text>
+                                <text x="200" y="185" text-anchor="middle" fill="#000" font-weight="bold" font-size="16">${escapePdfHtml(vABC)}</text>
                             </svg>
                         `;
           }
 
-          const newHtml = `<div class="chart-wrapper" style="text-align: center;">${typedData.title ? `<h3>${typedData.title}</h3>` : ""}${svgContent}</div>`;
+          const newHtml = `<div class="chart-wrapper" style="text-align: center;">${typedData.title ? `<h3>${escapePdfHtml(typedData.title)}</h3>` : ""}${svgContent}</div>`;
           if (processedHtml.includes("chart-placeholder")) {
             processedHtml = processedHtml.replace(
               /<span[^>]*class="[^"]*chart-placeholder[^"]*"[^>]*>.*?<\/span>/g,
@@ -3660,11 +3919,11 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
           let itemsHtml = "";
           domainItems.forEach((item: string, i: number) => {
             const y = getY(i, domainItems.length);
-            itemsHtml += `<text x="${domainX - 10}" y="${y + 5}" text-anchor="end" fill="#000" font-weight="600" font-size="14">${item}</text><circle cx="${domainX + 10}" cy="${y}" r="4" fill="#334155" />`;
+            itemsHtml += `<text x="${domainX - 10}" y="${y + 5}" text-anchor="end" fill="#000" font-weight="600" font-size="14">${escapePdfHtml(item)}</text><circle cx="${domainX + 10}" cy="${y}" r="4" fill="#334155" />`;
           });
           codomainItems.forEach((item: string, i: number) => {
             const y = getY(i, codomainItems.length);
-            itemsHtml += `<circle cx="${codomainX - 10}" cy="${y}" r="4" fill="#334155" /><text x="${codomainX + 10}" y="${y + 5}" text-anchor="start" fill="#000" font-weight="600" font-size="14">${item}</text>`;
+            itemsHtml += `<circle cx="${codomainX - 10}" cy="${y}" r="4" fill="#334155" /><text x="${codomainX + 10}" y="${y + 5}" text-anchor="start" fill="#000" font-weight="600" font-size="14">${escapePdfHtml(item)}</text>`;
           });
 
           const svgContent = `
@@ -3676,13 +3935,13 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
                             </defs>
                             <ellipse cx="${domainX}" cy="${svgH / 2 + 10}" rx="${ovalWidth / 2}" ry="${ovalHeight / 2}" fill="#e2e8f0" fill-opacity="0.5" stroke="#94a3b8" stroke-width="2" />
                             <ellipse cx="${codomainX}" cy="${svgH / 2 + 10}" rx="${ovalWidth / 2}" ry="${ovalHeight / 2}" fill="#e2e8f0" fill-opacity="0.5" stroke="#94a3b8" stroke-width="2" />
-                            <text x="${domainX}" y="30" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${domainName}</text>
-                            <text x="${codomainX}" y="30" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${codomainName}</text>
+                            <text x="${domainX}" y="30" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${escapePdfHtml(domainName)}</text>
+                            <text x="${codomainX}" y="30" text-anchor="middle" fill="#1e293b" font-weight="bold" font-size="16">${escapePdfHtml(codomainName)}</text>
                             ${pathsHtml}
                             ${itemsHtml}
                         </svg>
                     `;
-          const newHtml = `<div class="chart-wrapper" style="text-align: center;">${typedData.title ? `<h3>${typedData.title}</h3>` : ""}${svgContent}</div>`;
+          const newHtml = `<div class="chart-wrapper" style="text-align: center;">${typedData.title ? `<h3>${escapePdfHtml(typedData.title)}</h3>` : ""}${svgContent}</div>`;
           if (processedHtml.includes("chart-placeholder")) {
             processedHtml = processedHtml.replace(
               /<span[^>]*class="[^"]*chart-placeholder[^"]*"[^>]*>.*?<\/span>/g,
@@ -3710,10 +3969,19 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
           const xRange = config.xMax - config.xMin || 1;
           const yRange = config.yMax - config.yMin || 1;
 
-          // Origin coords in SVG
-          const originX = padding + (Math.abs(config.xMin) / xRange) * graphW;
-          const originY =
-            h - padding - (Math.abs(config.yMin) / yRange) * graphH;
+          const mapX = (x: number) =>
+            padding + ((x - config.xMin) / xRange) * graphW;
+          const mapY = (y: number) =>
+            h - padding - ((y - config.yMin) / yRange) * graphH;
+
+          // Origin coords in SVG (clamped inside graph bounds)
+          const originX = Math.min(w - padding, Math.max(padding, mapX(0)));
+          const originY = Math.min(h - padding, Math.max(padding, mapY(0)));
+          const showOriginZero =
+            config.xMin <= 0 &&
+            config.xMax >= 0 &&
+            config.yMin <= 0 &&
+            config.yMax >= 0;
 
           // Tick generation
           const xTicks = [];
@@ -3732,11 +4000,6 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
           ) {
             yTicks.push(MathI);
           }
-
-          const mapX = (x: number) =>
-            padding + ((x - config.xMin) / xRange) * graphW;
-          const mapY = (y: number) =>
-            h - padding - ((y - config.yMin) / yRange) * graphH;
 
           let gridHtml = "";
           xTicks.forEach((x) => {
@@ -3764,7 +4027,9 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
               ticksHtml += `<line x1="${originX - 3}" y1="${mapY(y)}" x2="${originX + 3}" y2="${mapY(y)}" stroke="#334155" stroke-width="1.5" /><text x="${originX - 6}" y="${mapY(y) + 3}" font-size="10" text-anchor="end" fill="#64748b" font-weight="600">${y}</text>`;
             }
           });
-          ticksHtml += `<text x="${originX - 6}" y="${originY + 12}" font-size="10" text-anchor="end" fill="#64748b" font-weight="600">0</text>`;
+          if (showOriginZero) {
+            ticksHtml += `<text x="${originX - 6}" y="${originY + 12}" font-size="10" text-anchor="end" fill="#64748b" font-weight="600">0</text>`;
+          }
 
           let datasetsHtml = "";
           const cartesianColors = [
@@ -3776,12 +4041,13 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
             "#82ca9d",
           ];
           (typedData.datasets || []).forEach((ds: any, dIdx: number) => {
-            const color =
-              ds.borderColor?.[0] ||
-              ds.backgroundColor?.[0] ||
-              cartesianColors[dIdx % cartesianColors.length];
-            const fillColor = ds.fillColor || `${color}25`;
-            const strokeWidth = ds.lineWidth || (ds.isPolygon ? 2 : 2.5);
+            const fallbackColor = cartesianColors[dIdx % cartesianColors.length];
+            const color = safePdfColor(
+              ds.borderColor?.[0] || ds.backgroundColor?.[0],
+              fallbackColor,
+            );
+            const fillColor = safePdfColor(ds.fillColor, `${color}25`);
+            const strokeWidth = Number(ds.lineWidth) || (ds.isPolygon ? 2 : 2.5);
             const dashAttr = ds.lineStyle === "dashed" ? ' stroke-dasharray="6,4"' : ds.lineStyle === "dotted" ? ' stroke-dasharray="2,3"' : "";
 
             // CIRCLE
@@ -3789,7 +4055,7 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
               const rawCenter = (ds.data?.[0] as any) || { x: 0, y: 0 };
               const cx = Number(rawCenter.x) || 0;
               const cy = Number(rawCenter.y) || 0;
-              const rVal = ds.circleRadius;
+              const rVal = Number(ds.circleRadius) || 0;
               const rxPx = (rVal / xRange) * graphW;
               const ryPx = (rVal / yRange) * graphH;
               const cPxX = mapX(cx);
@@ -3798,9 +4064,9 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
               datasetsHtml += `
                 <ellipse cx="${cPxX}" cy="${cPxY}" rx="${rxPx}" ry="${ryPx}" fill="${fillColor}" stroke="${color}" stroke-width="${strokeWidth}"${dashAttr} />
                 <line x1="${cPxX}" y1="${cPxY}" x2="${ePxX}" y2="${cPxY}" stroke="${color}" stroke-width="1.5" stroke-dasharray="3,3" />
-                <text x="${(cPxX + ePxX) / 2}" y="${cPxY - 4}" font-size="10" font-weight="bold" fill="${color}" text-anchor="middle">r = ${rVal}</text>
+                <text x="${(cPxX + ePxX) / 2}" y="${cPxY - 4}" font-size="10" font-weight="bold" fill="${color}" text-anchor="middle">r = ${escapePdfHtml(rVal)}</text>
                 <circle cx="${cPxX}" cy="${cPxY}" r="3.5" fill="${color}" stroke="#fff" stroke-width="1" />
-                <text x="${cPxX + 6}" y="${cPxY + 12}" font-size="10" font-weight="bold" fill="${color}">${rawCenter.label || `P(${cx}, ${cy})`}</text>
+                <text x="${cPxX + 6}" y="${cPxY + 12}" font-size="10" font-weight="bold" fill="${color}">${escapePdfHtml(rawCenter.label || `P(${cx}, ${cy})`)}</text>
               `;
               return;
             }
@@ -3808,42 +4074,49 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
             // FUNCTION
             let isFuncPlot = false;
             let points: any[] = [];
+            const functionSegments: { x: number; y: number }[][] = [];
             if (ds.isFunction && ds.functionStr) {
               isFuncPlot = true;
               const startX = typeof ds.domainMin === "number" ? Math.max(config.xMin, ds.domainMin) : config.xMin;
               const endX = typeof ds.domainMax === "number" ? Math.min(config.xMax, ds.domainMax) : config.xMax;
               const step = (endX - startX) / 180;
-              for (let x = startX; x <= endX + step * 0.5; x += step) {
-                try {
-                  let fStr = ds.functionStr.toLowerCase().replace(/\s+/g, "");
-                  if (fStr.startsWith("y=")) fStr = fStr.substring(2);
-                  else if (fStr.startsWith("f(x)=")) fStr = fStr.substring(5);
-                  else if (fStr.endsWith("=0")) fStr = fStr.substring(0, fStr.length - 2);
-                  else if (fStr.startsWith("0=")) fStr = fStr.substring(2);
-                  else if (fStr.endsWith("=y")) fStr = fStr.substring(0, fStr.length - 2);
-                  let f = fStr
-                    .replace(/(\d+)x/g, "$1*x")
-                    .replace(/x(\d+)/g, "x*$1")
-                    .replace(/\)\(/g, ")*(")
-                    .replace(/(\d+)\(/g, "$1*(")
-                    .replace(/\)(x|\d+)/g, ")*$1")
-                    .replace(/\^/g, "**");
-                  const mathFuncs = [
-                    "sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "cbrt", "abs", "log10", "log", "exp"
-                  ];
-                  mathFuncs.forEach((mf: string) => {
-                    f = f.split(mf).join(`Math.${mf}`);
-                    f = f.split(`Math.Math.${mf}`).join(`Math.${mf}`);
-                  });
-                  f = f.replace(/\bpi\b/g, "Math.PI").replace(/\be\b/g, "Math.E");
-                  const calc = new Function("x", `"use strict"; return (${f});`);
-                  const y = Number(calc(x));
-                  if (!isNaN(y) && isFinite(y) && Math.abs(y) <= Math.max(Math.abs(config.yMax), Math.abs(config.yMin)) * 4) {
-                    points.push({ x, y });
+              let currentSegment: { x: number; y: number }[] = [];
+              let prevY: number | null = null;
+              const calc = compileSafeMathExpression(ds.functionStr);
+              if (calc) {
+                for (let x = startX; x <= endX + step * 0.5; x += step) {
+                  try {
+                    const y = Number(calc(x));
+                    const isOutOfFarBounds =
+                      isNaN(y) ||
+                      !isFinite(y) ||
+                      Math.abs(y) > Math.max(Math.abs(config.yMax), Math.abs(config.yMin)) * 4;
+                    const isAsymptoteJump =
+                      prevY !== null &&
+                      Math.abs(y - prevY) > yRange * 0.8 &&
+                      ((y > 0 && prevY < 0) || (y < 0 && prevY > 0));
+                    if (isOutOfFarBounds || isAsymptoteJump) {
+                      if (currentSegment.length > 1) {
+                        functionSegments.push(currentSegment);
+                      }
+                      currentSegment = [];
+                      prevY = null;
+                    } else {
+                      currentSegment.push({ x, y });
+                      points.push({ x, y });
+                      prevY = y;
+                    }
+                  } catch {
+                    if (currentSegment.length > 1) {
+                      functionSegments.push(currentSegment);
+                    }
+                    currentSegment = [];
+                    prevY = null;
                   }
-                } catch {
-                  // ignore
                 }
+              }
+              if (currentSegment.length > 1) {
+                functionSegments.push(currentSegment);
               }
             } else {
               points = (ds.data || []).map((p: any) => {
@@ -3855,30 +4128,34 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
               });
             }
 
-            if (!points || points.length === 0) return;
+            if ((!points || points.length === 0) && functionSegments.length === 0) return;
 
             // POLYGON
             if (ds.isPolygon && points.length >= 3) {
               const polyPointsStr = points.map((pt) => `${mapX(pt.x)},${mapY(pt.y)}`).join(" ");
               datasetsHtml += `<polygon points="${polyPointsStr}" fill="${fillColor}" stroke="${color}" stroke-width="${strokeWidth}"${dashAttr} stroke-linejoin="round" />`;
               points.forEach((pt: any, pIdx: number) => {
-                const ptColor = pt.color || color;
+                const ptColor = safePdfColor(pt.color, color);
                 const vLabel = pt.label || (points.length <= 8 ? String.fromCharCode(65 + pIdx) : "");
                 datasetsHtml += `<circle cx="${mapX(pt.x)}" cy="${mapY(pt.y)}" r="4" fill="${pt.pointStyle === "hollow" ? "#fff" : ptColor}" stroke="${ptColor}" stroke-width="1.5" />`;
                 if (vLabel) {
-                  datasetsHtml += `<text x="${mapX(pt.x) + 6}" y="${mapY(pt.y) - 6}" font-size="11" font-weight="bold" fill="${ptColor}">${vLabel}</text>`;
+                  datasetsHtml += `<text x="${mapX(pt.x) + 6}" y="${mapY(pt.y) - 6}" font-size="11" font-weight="bold" fill="${ptColor}">${escapePdfHtml(vLabel)}</text>`;
                 }
               });
               if (ds.label && ds.label !== `Dataset ${dIdx + 1}`) {
                 const cX = points.reduce((acc, p) => acc + p.x, 0) / points.length;
                 const cY = points.reduce((acc, p) => acc + p.y, 0) / points.length;
-                datasetsHtml += `<text x="${mapX(cX)}" y="${mapY(cY)}" font-size="10" font-weight="bold" fill="${color}" text-anchor="middle">${ds.label}</text>`;
+                datasetsHtml += `<text x="${mapX(cX)}" y="${mapY(cY)}" font-size="10" font-weight="bold" fill="${color}" text-anchor="middle">${escapePdfHtml(ds.label)}</text>`;
               }
               return;
             }
 
             // LINE / FUNCTION
-            if ((ds.showLine || isFuncPlot || ds.kind === "line") && points.length > 1) {
+            if (isFuncPlot) {
+              functionSegments.forEach((seg) => {
+                datasetsHtml += `<polyline points="${seg.map((pt) => `${mapX(pt.x)},${mapY(pt.y)}`).join(" ")}" fill="none" stroke="${color}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round" />`;
+              });
+            } else if ((ds.showLine || ds.kind === "line") && points.length > 1) {
               datasetsHtml += `<polyline points="${points.map((pt) => `${mapX(pt.x)},${mapY(pt.y)}`).join(" ")}" fill="none" stroke="${color}" stroke-width="${strokeWidth}"${dashAttr} stroke-linecap="round" stroke-linejoin="round" />`;
             }
 
@@ -3886,14 +4163,14 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
             if (!isFuncPlot) {
               points.forEach((pt: any) => {
                 if (pt.pointStyle === "none") return;
-                const ptColor = pt.color || color;
+                const ptColor = safePdfColor(pt.color, color);
                 if (pt.pointStyle === "hollow") {
                   datasetsHtml += `<circle cx="${mapX(pt.x)}" cy="${mapY(pt.y)}" r="4.5" fill="#fff" stroke="${ptColor}" stroke-width="2" />`;
                 } else {
                   datasetsHtml += `<circle cx="${mapX(pt.x)}" cy="${mapY(pt.y)}" r="4.5" fill="${ptColor}" stroke="#fff" stroke-width="1.5" />`;
                 }
                 const labelText = pt.label || `(${pt.x}, ${pt.y})`;
-                datasetsHtml += `<text x="${mapX(pt.x) + 6}" y="${mapY(pt.y) - 6}" font-size="11" font-weight="bold" fill="${ptColor}">${labelText}</text>`;
+                datasetsHtml += `<text x="${mapX(pt.x) + 6}" y="${mapY(pt.y) - 6}" font-size="11" font-weight="bold" fill="${ptColor}">${escapePdfHtml(labelText)}</text>`;
               });
             }
 
@@ -3905,7 +4182,7 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
             ) {
               const midPt = points[Math.floor(points.length / 2)];
               if (midPt) {
-                datasetsHtml += `<text x="${mapX(midPt.x)}" y="${mapY(midPt.y) - 10}" font-size="11" font-weight="bold" fill="${color}" text-anchor="middle">${ds.label}</text>`;
+                datasetsHtml += `<text x="${mapX(midPt.x)}" y="${mapY(midPt.y) - 10}" font-size="11" font-weight="bold" fill="${color}" text-anchor="middle">${escapePdfHtml(ds.label)}</text>`;
               }
             }
           });
@@ -3926,7 +4203,7 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
                             ${datasetsHtml}
                         </svg>
                     `;
-          const newHtml = `<div class="chart-wrapper" style="text-align: center;">${typedData.title ? `<h3>${typedData.title}</h3>` : ""}${svgContent}</div>`;
+          const newHtml = `<div class="chart-wrapper" style="text-align: center;">${typedData.title ? `<h3>${escapePdfHtml(typedData.title)}</h3>` : ""}${svgContent}</div>`;
           if (processedHtml.includes("chart-placeholder")) {
             processedHtml = processedHtml.replace(
               /<span[^>]*class="[^"]*chart-placeholder[^"]*"[^>]*>.*?<\/span>/g,
@@ -3947,8 +4224,11 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
             processedHtml += canvasHtml;
           }
 
-          const labelsStr = JSON.stringify(typedData.labels || []);
-          const datasetsStr = JSON.stringify(
+          const safeChartType = allowedChartTypes.has(String(typedData.type || ""))
+            ? String(typedData.type)
+            : "bar";
+          const labelsStr = escapePdfScriptJson(typedData.labels || []);
+          const datasetsStr = escapePdfScriptJson(
             typedData.datasets?.map((ds: any, idx: number) => {
               const colors = [
                 "#0088FE",
@@ -3964,7 +4244,7 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
                 data: ds.data,
                 backgroundColor:
                   ds.backgroundColor ||
-                  (typedData.type === "pie" ? colors : color),
+                  (safeChartType === "pie" ? colors : color),
                 borderColor: ds.borderColor || color,
                 borderWidth: 1,
               };
@@ -3973,8 +4253,8 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
 
           chartScripts += `
                         Chart.register(ChartDataLabels);
-                        new Chart(document.getElementById("${canvasId}"), {
-                            type: "${typedData.type}",
+                        new Chart(document.getElementById(${escapePdfScriptJson(canvasId)}), {
+                            type: ${escapePdfScriptJson(safeChartType)},
                             data: {
                                 labels: ${labelsStr},
                                 datasets: ${datasetsStr}
@@ -3984,14 +4264,14 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
                                 maintainAspectRatio: false,
                                 animation: false,
                                 plugins: {
-                                    title: { display: ${!!typedData.title}, text: ${JSON.stringify(typedData.title || "")} },
+                                    title: { display: ${!!typedData.title}, text: ${escapePdfScriptJson(typedData.title || "")} },
                                     legend: { position: 'bottom' },
                                     datalabels: {
-                                        color: '${typedData.type === "pie" ? "#fff" : "#000"}',
+                                        color: '${safeChartType === "pie" ? "#fff" : "#000"}',
                                         font: { weight: 'bold', size: 12 },
                                         display: true,
-                                        align: '${typedData.type === "pie" ? "center" : "end"}',
-                                        anchor: '${typedData.type === "pie" ? "center" : "end"}',
+                                        align: '${safeChartType === "pie" ? "center" : "end"}',
+                                        anchor: '${safeChartType === "pie" ? "center" : "end"}',
                                         formatter: function(value) { return value; }
                                     }
                                 }
@@ -4019,7 +4299,7 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
         <html lang="id">
         <head>
             <meta charset="UTF-8">
-            <title>Naskah Soal UjianCerdas - ${exam.config.examType ? exam.config.examType + " - " : ""}${exam.config.subject || "Ujian"} - ${exam.code}</title>
+            <title>Naskah Soal UjianCerdas - ${escapePdfHtml(exam.config.examType ? exam.config.examType + " - " : "")}${escapePdfHtml(exam.config.subject || "Ujian")} - ${escapePdfHtml(exam.code)}</title>
             <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
             <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0"></script>
             <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.18.7/dist/katex.min.css">
@@ -4077,9 +4357,9 @@ export const generateQuestionsPDF = async (exam: Exam): Promise<void> => {
                 <div class="header">
                     <h1>NASKAH SOAL UJIAN</h1>
                     <div class="meta-info">
-                        <div><strong>Mata Pelajaran:</strong> ${exam.config.subject || "-"}</div>
-                        <div><strong>Kelas:</strong> ${exam.config.classLevel || "-"}</div>
-                        <div><strong>Jenis Ujian:</strong> ${exam.config.examType || "-"}</div>
+                        <div><strong>Mata Pelajaran:</strong> ${escapePdfHtml(exam.config.subject || "-")}</div>
+                        <div><strong>Kelas:</strong> ${escapePdfHtml(exam.config.classLevel || "-")}</div>
+                        <div><strong>Jenis Ujian:</strong> ${escapePdfHtml(exam.config.examType || "-")}</div>
                     </div>
                 </div>
                 

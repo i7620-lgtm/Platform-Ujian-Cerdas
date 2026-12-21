@@ -20,6 +20,7 @@ import {
   normalizeTextToken,
   saveLocalCompletedStudent,
   stripClassCapacity,
+  type RegisteredStudentRecord,
 } from "../../utils/studentIdentity";
 import { isTouchCapableDevice } from "../../utils/platformUtils";
 import { safeLocalStorage } from "../../utils/legacyPolyfills";
@@ -155,7 +156,7 @@ export const useStudentEntryForm = ({
   const [fullName, setFullName] = useState("");
   const [schoolName, setSchoolName] = useState("");
   const [studentClass, setStudentClass] = useState("");
-  const [absentNumber, setAbsentNumber] = useState("");
+  const [rawAbsentNumber, setAbsentNumber] = useState("");
   const [isCheckingCode, setIsCheckingCode] = useState(initialCleanCode.length === 6);
   const [codeDetectionStatus, setCodeDetectionStatus] = useState<ExamCodeDetectionStatus>(
     initialCleanCode.length === 6 ? "checking" : "idle",
@@ -429,6 +430,8 @@ export const useStudentEntryForm = ({
       const student = findStudentByAbsent(absentNumber, newClass);
       if (student && student.student_name) {
         setFullName(student.student_name);
+      } else if (registeredData.length > 0) {
+        setFullName("");
       }
     }
   };
@@ -460,15 +463,15 @@ export const useStudentEntryForm = ({
   );
 
   // Keep restored absentNumber synced with select options even if zero-padded ("05" vs "5")
-  useEffect(() => {
-    if (!absentNumber || absentOptions.length === 0) return;
-    if (absentOptions.some((o) => o.value === absentNumber)) return;
-    const norm = normalizeAbsentNumber(absentNumber);
-    const matched = absentOptions.find((o) => normalizeAbsentNumber(o.value) === norm);
-    if (matched) {
-      setAbsentNumber(matched.value);
-    }
-  }, [absentNumber, absentOptions]);
+  const matchedAbsentOption =
+    rawAbsentNumber &&
+    absentOptions.length > 0 &&
+    !absentOptions.some((o) => o.value === rawAbsentNumber)
+      ? absentOptions.find(
+          (o) => normalizeAbsentNumber(o.value) === normalizeAbsentNumber(rawAbsentNumber),
+        )
+      : undefined;
+  const absentNumber = matchedAbsentOption ? matchedAbsentOption.value : rawAbsentNumber;
 
   // Auto-fetch config and verify exam code when code reaches 6 characters (debounced)
   useEffect(() => {
@@ -481,12 +484,27 @@ export const useStudentEntryForm = ({
 
     const debounceTimer = setTimeout(async () => {
       try {
-        const [{ config, isNetworkError }, { data: regData }] = await Promise.all([
+        const fetchAllRegisteredStudents = async () => {
+          const PAGE_SIZE = 1000;
+          const allRows: RegisteredStudentRecord[] = [];
+          let from = 0;
+          while (true) {
+            const { data, error } = await supabase
+              .from("registered_students")
+              .select("id, exam_code, school_name, class_name, student_name, absent_number, is_active")
+              .eq("exam_code", cleanCode)
+              .range(from, from + PAGE_SIZE - 1);
+            if (error || !data || data.length === 0) break;
+            allRows.push(...(data as RegisteredStudentRecord[]));
+            if (data.length < PAGE_SIZE) break;
+            from += PAGE_SIZE;
+          }
+          return allRows;
+        };
+
+        const [{ config, isNetworkError }, regData] = await Promise.all([
           storageService.getExamConfigStatus(cleanCode),
-          supabase
-            .from("registered_students")
-            .select("id, exam_code, school_name, class_name, student_name, absent_number, is_active")
-            .eq("exam_code", cleanCode),
+          fetchAllRegisteredStudents(),
         ]);
 
         if (!isMounted) return;
@@ -646,7 +664,6 @@ export const useStudentEntryForm = ({
   // Reactive detection of existing completed / queued / force_closed student sessions
   useEffect(() => {
     if (!currentInputSignature) {
-      setMatchedSessionState(null);
       return;
     }
 

@@ -1,6 +1,7 @@
 import React from "react";
 import type { Exam, Result, Question } from "../../../types";
 import { checkAnswerStatus, getCalculatedStats } from "./archiveUtils";
+import { isStudentSubmissionBlank } from "./archivePrintUtils";
 import { isAnswerMatch, parseList, sanitizeHtml } from "../examUtils";
 import {
   ChevronDownIcon,
@@ -414,9 +415,12 @@ export const ArchiveStudentsRecapView: React.FC<
   const [currentPage, setCurrentPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState<number | "ALL">(15);
 
-  React.useEffect(() => {
+  const filterKey = `${selectedSchool}_${filteredResults.length}`;
+  const [prevFilterKey, setPrevFilterKey] = React.useState(filterKey);
+  if (filterKey !== prevFilterKey) {
+    setPrevFilterKey(filterKey);
     setCurrentPage(1);
-  }, [selectedSchool, filteredResults.length]);
+  }
 
   const totalStudents = filteredResults.length;
   const effectivePageSize = pageSize === "ALL" ? totalStudents : Number(pageSize);
@@ -485,10 +489,20 @@ export const ArchiveStudentsRecapView: React.FC<
                       r,
                       exam,
                     );
-                    const correct = Math.round(Number(stats.correct ?? 0)) || 0;
-                    const wrong = Math.max(0, Math.round(Number(stats.wrong ?? 0)) || 0);
-                    const empty = Math.max(0, Math.round(Number(stats.empty ?? 0)) || 0);
+                    const isBlank = isStudentSubmissionBlank(r, exam.questions);
+                    const totalScorable = (exam.questions || []).filter(
+                      (q) => q.questionType !== "INFO" && q.questionType !== "QUESTIONNAIRE",
+                    ).length;
+                    const correct = isBlank ? 0 : Math.round(Number(stats.correct ?? 0)) || 0;
+                    const wrong = isBlank ? 0 : Math.max(0, Math.round(Number(stats.wrong ?? 0)) || 0);
+                    const empty = isBlank ? totalScorable : Math.max(0, Math.round(Number(stats.empty ?? 0)) || 0);
                     const score = Math.round(Number(stats.score ?? 0)) || 0;
+                    const kkmVal =
+                      typeof exam.config?.kkm === "number" && exam.config.kkm > 0
+                        ? exam.config.kkm
+                        : Number(exam.config?.kkm) > 0
+                          ? Number(exam.config.kkm)
+                          : undefined;
                     return (
                       <React.Fragment key={r.student.studentId}>
                         <tr
@@ -529,11 +543,23 @@ export const ArchiveStudentsRecapView: React.FC<
                             </div>
                           </td>
                           <td className="px-6 py-4 text-center">
-                            <span
-                              className={`text-sm font-black px-2 py-1 rounded ${score >= 75 ? "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30" : score >= 50 ? "text-orange-600 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/30" : "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/30"}`}
-                            >
-                              {score}
-                            </span>
+                            {isBlank ? (
+                              <span className="text-[11px] font-semibold px-2.5 py-1 rounded bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                                Tidak mengerjakan
+                              </span>
+                            ) : (
+                              <span
+                                className={`text-sm font-black px-2 py-1 rounded ${
+                                  kkmVal !== undefined
+                                    ? score >= kkmVal
+                                      ? "text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30"
+                                      : "text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-900/30"
+                                    : "text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-700"
+                                }`}
+                              >
+                                {score}
+                              </span>
+                            )}
                           </td>
                           <td className="px-6 py-4 text-center text-xs font-bold text-slate-600 dark:text-slate-400">
                             <span
@@ -558,12 +584,16 @@ export const ArchiveStudentsRecapView: React.FC<
                             </span>
                           </td>
                           <td className="px-6 py-4 text-center text-xs font-bold text-slate-600 dark:text-slate-400">
-                            {r.completionTime
-                              ? `${Math.floor(r.completionTime / 60)}m ${r.completionTime % 60}s`
-                              : "-"}
+                            {isBlank
+                              ? "-"
+                              : r.completionTime
+                                ? `${Math.floor(r.completionTime / 60)}m ${r.completionTime % 60}s`
+                                : "-"}
                           </td>
                           <td className="px-6 py-4 text-center">
-                            {r.activityLog && r.activityLog.length > 0 ? (
+                            {isBlank ? (
+                              <span className="text-xs text-slate-400">-</span>
+                            ) : r.activityLog && r.activityLog.length > 0 ? (
                               <span className="text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30 px-2 py-1 rounded font-bold text-[10px] border border-amber-100 dark:border-amber-800">
                                 {r.activityLog.length} Log
                               </span>

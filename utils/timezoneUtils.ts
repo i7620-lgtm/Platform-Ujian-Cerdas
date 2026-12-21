@@ -116,11 +116,14 @@ export const normalizeDateString = (rawDate?: string): string => {
 
 /**
  * Mengonversi nilai tanggal mentah (termasuk ISO timestamp UTC) ke format yyyy-MM-dd
- * yang valid untuk <input type="date">.
+ * yang valid untuk <input type="date"> sesuai zona waktu Indonesia target.
  */
-export const formatForDateInput = (rawDate?: string): string => {
+export const formatForDateInput = (
+  rawDate?: string,
+  tz: IndonesianTimezone = "WIB"
+): string => {
   if (!rawDate) {
-    return new Date().toLocaleDateString("en-CA");
+    return formatDateInIndonesianTimezone(Date.now(), tz);
   }
   const trimmed = rawDate.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
@@ -129,7 +132,7 @@ export const formatForDateInput = (rawDate?: string): string => {
   if (trimmed.includes("T")) {
     const parsed = new Date(trimmed);
     if (!isNaN(parsed.getTime())) {
-      return parsed.toLocaleDateString("en-CA");
+      return formatDateInIndonesianTimezone(parsed.getTime(), tz);
     }
   }
   return normalizeDateString(trimmed);
@@ -145,16 +148,41 @@ export const toAbsoluteUtcTimestamp = (
   tz: IndonesianTimezone = "WIB",
   isEndOfMinute: boolean = false
 ): number => {
-  const cleanDate = normalizeDateString(dateStr);
+  let cleanDate = normalizeDateString(dateStr);
   const timeParts = timeStr.trim().split(":");
-  const h = (parseInt(timeParts[0] || "0", 10) || 0).toString().padStart(2, "0");
-  const m = (parseInt(timeParts[1] || "0", 10) || 0).toString().padStart(2, "0");
-  const s = isEndOfMinute ? "59" : "00";
+  const rawH = Math.max(0, parseInt(timeParts[0] || "0", 10) || 0);
+  const rawM = Math.max(0, parseInt(timeParts[1] || "0", 10) || 0);
 
+  let finalH: number;
+  let finalM: number;
+  let finalS: string;
+
+  if (rawH === 24 && rawM === 0 && isEndOfMinute) {
+    // 24:00 as an inclusive end-of-day boundary stays at 23:59:59.999 of the same date
+    finalH = 23;
+    finalM = 59;
+    finalS = "59.999";
+  } else {
+    const totalMins = rawH * 60 + rawM;
+    const daysToAdd = Math.floor(totalMins / 1440);
+    const wrappedMins = totalMins % 1440;
+    finalH = Math.floor(wrappedMins / 60);
+    finalM = wrappedMins % 60;
+    finalS = isEndOfMinute ? "59.999" : "00";
+
+    if (daysToAdd > 0 && /^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      const [y, mo, d] = cleanDate.split("-").map(Number);
+      const shifted = new Date(Date.UTC(y, mo - 1, d + daysToAdd));
+      cleanDate = shifted.toISOString().slice(0, 10);
+    }
+  }
+
+  const h = finalH.toString().padStart(2, "0");
+  const m = finalM.toString().padStart(2, "0");
   const offsetHours = getTimezoneOffsetHours(tz);
   const offsetStr = `+${offsetHours.toString().padStart(2, "0")}:00`;
 
-  const isoWithOffset = `${cleanDate}T${h}:${m}:${s}${offsetStr}`;
+  const isoWithOffset = `${cleanDate}T${h}:${m}:${finalS}${offsetStr}`;
   const timestamp = Date.parse(isoWithOffset);
 
   if (isNaN(timestamp)) {

@@ -84,12 +84,16 @@ const InvitationModalContent: React.FC<InvitationModalProps> = ({
   const joinUrl = exam ? `${currentUrl}/?join=${exam.code}` : currentUrl;
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(joinUrl)}&margin=10`;
 
+  const legacyConfigSchool = (
+    effectiveExam?.config as { schoolName?: string } | undefined
+  )?.schoolName;
   const displaySchoolName =
     schoolName ||
+    effectiveExam?.authorSchool ||
     exam?.authorSchool ||
-    exam?.config?.schoolName ||
+    legacyConfigSchool ||
     teacherName ||
-    exam?.authorName ||
+    effectiveExam?.authorName ||
     "Penyelenggara Ujian";
 
   const handleCopyCode = (e?: React.MouseEvent) => {
@@ -645,7 +649,11 @@ const InvitationModalContent: React.FC<InvitationModalProps> = ({
         subject={effectiveExam?.config.subject || ""}
         examType={effectiveExam?.config.examType}
         classLevel={effectiveExam?.config.classLevel}
-        schoolName={schoolName || effectiveExam?.authorSchool || effectiveExam?.config.schoolName}
+        schoolName={
+          schoolName ||
+          effectiveExam?.authorSchool ||
+          legacyConfigSchool
+        }
         teacherName={
           teacherName ||
           effectiveExam?.authorName ||

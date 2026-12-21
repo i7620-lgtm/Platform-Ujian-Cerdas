@@ -29,6 +29,7 @@ import {
 
 interface DailySessionsSettingsProps {
   config: ExamConfig;
+  hostSchool?: string;
   store: {
     addDailySession?: (session?: Partial<DailyExamSession>) => void;
     updateDailySession?: (
@@ -42,6 +43,7 @@ interface DailySessionsSettingsProps {
 
 export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
   config,
+  hostSchool: hostSchoolProp,
   store,
 }) => {
   const isEnabled = !!config.enableDailyWindow;
@@ -51,7 +53,13 @@ export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
   );
   const examTz = config.timezone || detectUserIndonesianTimezone();
 
-  const hostSchool = config.schoolName;
+  const legacyConfig = config as ExamConfig & {
+    authorSchool?: string;
+    schoolName?: string;
+  };
+  const hostSchool =
+    (hostSchoolProp || legacyConfig.authorSchool || legacyConfig.schoolName || "").trim() ||
+    undefined;
 
   const availableTargetClasses = useMemo(
     () => buildAvailableTargetClassLabels(config.targetClasses, hostSchool),

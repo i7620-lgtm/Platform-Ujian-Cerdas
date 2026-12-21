@@ -11,27 +11,27 @@ export const useProfileCompletionModal = ({
   profile,
   onComplete,
 }: UseProfileCompletionModalProps) => {
-  const [fullName, setFullName] = useState("");
-  const [school, setSchool] = useState("");
-  const [regency, setRegency] = useState("");
+  const [fullName, setFullName] = useState(
+    () => (profile.fullName === "Pengguna" ? "" : profile.fullName || ""),
+  );
+  const [school, setSchool] = useState(
+    () => (profile.school === "-" ? "" : profile.school || ""),
+  );
+  const [regency, setRegency] = useState(
+    () => (profile.regency === "-" ? "" : profile.regency || ""),
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    setFullName(profile.fullName === "Pengguna" ? "" : profile.fullName);
-    setSchool(profile.school === "-" ? "" : profile.school);
+  const [prevProfileId, setPrevProfileId] = useState(profile.id);
+  if (profile.id !== prevProfileId) {
+    setPrevProfileId(profile.id);
+    setFullName(profile.fullName === "Pengguna" ? "" : profile.fullName || "");
+    setSchool(profile.school === "-" ? "" : profile.school || "");
     setRegency(profile.regency === "-" ? "" : profile.regency || "");
     setIsLoading(false);
     setError("");
-
-    return () => {
-      setFullName("");
-      setSchool("");
-      setRegency("");
-      setIsLoading(false);
-      setError("");
-    };
-  }, [profile]);
+  }
 
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {

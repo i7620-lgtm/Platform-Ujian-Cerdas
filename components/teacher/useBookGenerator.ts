@@ -109,8 +109,15 @@ export const useBookGenerator = ({ profile }: UseBookGeneratorParams) => {
       )
         .map((el) => {
           if (el.tagName === "LINK") {
-            const href = (el as HTMLLinkElement).href;
-            return `<link rel="stylesheet" href="${href}">`;
+            const rawHref = ((el as HTMLLinkElement).href || "").trim();
+            if (!/^(https?:\/\/|\/)/i.test(rawHref)) return "";
+            const safeHref = rawHref
+              .replace(/&/g, "&amp;")
+              .replace(/"/g, "&quot;")
+              .replace(/'/g, "&#39;")
+              .replace(/</g, "&lt;")
+              .replace(/>/g, "&gt;");
+            return `<link rel="stylesheet" href="${safeHref}">`;
           }
           let cssText = el.innerHTML || "";
           if (

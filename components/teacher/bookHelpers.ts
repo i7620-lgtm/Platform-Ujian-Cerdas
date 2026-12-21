@@ -261,6 +261,39 @@ interface GenerateBookHtmlParams {
   styleTags: string;
 }
 
+const escapeBookHtml = (value: unknown): string =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+const escapeBookScriptJson = (value: unknown): string =>
+  JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+
+export const getCurrentAcademicYearLabel = (date: Date = new Date()): string => {
+  const year = date.getFullYear();
+  const month = date.getMonth(); // 0 = Jan, 6 = July (start of Indonesian academic year)
+  return month >= 6 ? `${year} / ${year + 1}` : `${year - 1} / ${year}`;
+};
+
+const ALLOWED_BOOK_CHART_TYPES = new Set([
+  "bar",
+  "line",
+  "pie",
+  "doughnut",
+  "radar",
+  "polarArea",
+  "bubble",
+  "scatter",
+]);
+
 export const generateBookHtml = ({
   selectedExams,
   bookTitle,
@@ -297,7 +330,7 @@ export const generateBookHtml = ({
       ) {
         const newHtml =
           "<div class='chart-wrapper font-sans text-xs bg-slate-50 p-4 border rounded' style='text-align: center; margin: 15px 0;'>[Diagram Matematika/Fisika: " +
-          (typedData.title || typedData.type.toUpperCase()) +
+          escapeBookHtml(typedData.title || typedData.type.toUpperCase()) +
           "]</div>";
         processedHtml = processedHtml.includes("chart-placeholder")
           ? processedHtml.replace(
@@ -325,8 +358,11 @@ export const generateBookHtml = ({
             processedHtml = processedHtml + canvasHtml;
         }
 
-        const labelsStr = JSON.stringify(typedData.labels || []);
-        const datasetsStr = JSON.stringify(
+        const safeChartType = ALLOWED_BOOK_CHART_TYPES.has(String(typedData.type || ""))
+          ? String(typedData.type)
+          : "bar";
+        const labelsStr = escapeBookScriptJson(typedData.labels || []);
+        const datasetsStr = escapeBookScriptJson(
           typedData.datasets?.map((ds: any) => ({
             label: ds.label,
             data: ds.data,
@@ -337,11 +373,11 @@ export const generateBookHtml = ({
         );
 
         chartScripts +=
-          "try { new Chart(document.getElementById('" +
-          canvasId +
-          "'), { type: '" +
-          typedData.type +
-          "', data: { labels: " +
+          "try { new Chart(document.getElementById(" +
+          escapeBookScriptJson(canvasId) +
+          "), { type: " +
+          escapeBookScriptJson(safeChartType) +
+          ", data: { labels: " +
           labelsStr +
           ", datasets: " +
           datasetsStr +
@@ -386,15 +422,15 @@ export const generateBookHtml = ({
                 <div style="display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 12px;">
                     <div>
                         <p style="font-size: 8.5pt; font-weight: bold; text-transform: uppercase; color: #475569; letter-spacing: 0.1em; margin: 0 0 2px 0;">
-                            MODUL ${examIndex + 1} &bull; ${exam.authorSchool || "UJIAN SEKOLAH / ASESMEN"}
+                            MODUL ${examIndex + 1} &bull; ${escapeBookHtml(exam.authorSchool || "UJIAN SEKOLAH / ASESMEN")}
                         </p>
                         <h2 style="margin: 0; font-size: 13pt; font-weight: 900; text-transform: uppercase; color: #000;">
-                            ${exam.config?.examType ? `${exam.config.examType} - ` : ""}${exam.config?.subject || "Mata Pelajaran"}
+                            ${exam.config?.examType ? `${escapeBookHtml(exam.config.examType)} - ` : ""}${escapeBookHtml(exam.config?.subject || "Mata Pelajaran")}
                         </h2>
                     </div>
                     <div style="text-align: right; font-size: 8.5pt; color: #334155; line-height: 1.35;">
-                        <div><span style="font-weight: bold;">Kelas:</span> ${exam.config?.classLevel || "-"} &bull; <span style="font-weight: bold;">Waktu:</span> ${exam.config?.timeLimit ? `${exam.config.timeLimit} Menit` : "-"}</div>
-                        <div><span style="font-weight: bold;">Jumlah Soal:</span> ${actualExamQuestionsCount} Butir (${exam.code})</div>
+                        <div><span style="font-weight: bold;">Kelas:</span> ${escapeBookHtml(exam.config?.classLevel || "-")} &bull; <span style="font-weight: bold;">Waktu:</span> ${exam.config?.timeLimit ? `${escapeBookHtml(exam.config.timeLimit)} Menit` : "-"}</div>
+                        <div><span style="font-weight: bold;">Jumlah Soal:</span> ${actualExamQuestionsCount} Butir (${escapeBookHtml(exam.code)})</div>
                     </div>
                 </div>
             </div>
@@ -441,24 +477,26 @@ export const generateBookHtml = ({
                 <div class="html-content" style="font-size: ${qFontSize}; line-height: ${qLineHeight}; color: #0f172a; text-align: justify;">
                     ${cleanedText}
                 </div>
-                ${
-                  q.imageUrl
+                ${(() => {
+                  const safeImg = getSafeImageUrl(q.imageUrl);
+                  return safeImg
                     ? `
                     <div style="margin-top: 8px; margin-bottom: 8px; max-width: 80%;">
-                        <img src="${q.imageUrl}" style="max-height: 180px; object-fit: contain; display: block; border-radius: 4px; border: 1px solid #cbd5e1;" referrerPolicy="no-referrer" />
+                        <img src="${escapeBookHtml(safeImg)}" style="max-height: 180px; object-fit: contain; display: block; border-radius: 4px; border: 1px solid #cbd5e1;" referrerPolicy="no-referrer" />
                     </div>
                 `
-                    : ""
-                }
-                ${
-                  q.audioUrl
+                    : "";
+                })()}
+                ${(() => {
+                  const safeAudio = getSafeAudioUrl(q.audioUrl);
+                  return safeAudio
                     ? `
                     <div style="margin-top: 6px; font-size: 8.5pt; color: #475569;">
-                        <strong>[Audio Stimulus]:</strong> ${q.audioUrl}
+                        <strong>[Audio Stimulus]:</strong> ${escapeBookHtml(safeAudio)}
                     </div>
                 `
-                    : ""
-                }
+                    : "";
+                })()}
             </div>
         `;
         return;
@@ -476,25 +514,27 @@ export const generateBookHtml = ({
                         <div style="flex: 1; font-size: ${qFontSize}; line-height: ${qLineHeight}; color: #0f172a;">
                             <div class="html-content" style="text-align: justify; margin-bottom: 4px;">${cleanedText}</div>
                             
-                            ${
-                              q.imageUrl
+                            ${(() => {
+                              const safeImg = getSafeImageUrl(q.imageUrl);
+                              return safeImg
                                 ? `
                                 <div style="margin-top: 8px; margin-bottom: 8px; max-width: 80%;">
-                                    <img src="${q.imageUrl}" style="max-height: 180px; object-fit: contain; display: block; border-radius: 4px; border: 1px solid #cbd5e1;" referrerPolicy="no-referrer" />
+                                    <img src="${escapeBookHtml(safeImg)}" style="max-height: 180px; object-fit: contain; display: block; border-radius: 4px; border: 1px solid #cbd5e1;" referrerPolicy="no-referrer" />
                                 </div>
                             `
-                                : ""
-                            }
+                                : "";
+                            })()}
 
-                            ${
-                              q.audioUrl
+                            ${(() => {
+                              const safeAudio = getSafeAudioUrl(q.audioUrl);
+                              return safeAudio
                                 ? `
                                 <div style="margin-top: 6px; font-size: 8.5pt; color: #475569;">
-                                    <strong>[Audio]:</strong> ${q.audioUrl}
+                                    <strong>[Audio]:</strong> ${escapeBookHtml(safeAudio)}
                                 </div>
                             `
-                                : ""
-                            }
+                                : "";
+                            })()}
                         </div>
                     </div>
                 </div>
@@ -525,15 +565,16 @@ export const generateBookHtml = ({
                     ${optionBadge}
                     <div class="html-content option-content" style="flex: 1; word-wrap: break-word; overflow-wrap: break-word; color: #000;">
                         ${optText}
-                        ${
-                          q.optionImages && q.optionImages[oIndex]
+                        ${(() => {
+                          const safeOptImg = q.optionImages && getSafeImageUrl(q.optionImages[oIndex]);
+                          return safeOptImg
                             ? `
                             <div style="margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px; display: inline-block; background-color: white;">
-                                <img src="${q.optionImages[oIndex]}" style="max-height: 75px; object-fit: contain;" referrerPolicy="no-referrer" />
+                                <img src="${escapeBookHtml(safeOptImg)}" style="max-height: 75px; object-fit: contain;" referrerPolicy="no-referrer" />
                             </div>
                         `
-                            : ""
-                        }
+                            : "";
+                        })()}
                     </div>
                 </div>
           `;
@@ -550,8 +591,8 @@ export const generateBookHtml = ({
                     <thead>
                         <tr style="background-color: #f1f5f9;">
                             <th style="border: 1px solid #000; padding: 6px 10px; text-align: left; font-weight: bold;">Pernyataan</th>
-                            <th style="border: 1px solid #000; padding: 6px 8px; width: 80px; text-align: center; font-weight: bold;">${tfTrueLabel}</th>
-                            <th style="border: 1px solid #000; padding: 6px 8px; width: 80px; text-align: center; font-weight: bold;">${tfFalseLabel}</th>
+                            <th style="border: 1px solid #000; padding: 6px 8px; width: 80px; text-align: center; font-weight: bold;">${escapeBookHtml(tfTrueLabel)}</th>
+                            <th style="border: 1px solid #000; padding: 6px 8px; width: 80px; text-align: center; font-weight: bold;">${escapeBookHtml(tfFalseLabel)}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -655,14 +696,14 @@ export const generateBookHtml = ({
                 <div style="margin-bottom: 20px; break-inside: avoid; page-break-inside: avoid;">
                     <div style="display: flex; align-items: center; gap: 12px; border-bottom: 2px solid #0f172a; padding-bottom: 6px; margin-bottom: 12px;">
                         <div style="width: 24px; height: 24px; border-radius: 50%; background-color: #000; color: #fff; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; font-weight: 900; font-size: 12px;">${examIndex + 1}</div>
-                        <h2 style="font-size: 14px; font-weight: 900; text-transform: uppercase; margin: 0;">${exam.config.subject || "Kisi-Kisi"}</h2>
+                        <h2 style="font-size: 14px; font-weight: 900; text-transform: uppercase; margin: 0;">${escapeBookHtml(exam.config.subject || "Kisi-Kisi")}</h2>
                     </div>
                     
                     <div class="keys-grid" style="display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; background-color: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #cbd5e1; box-sizing: border-box; width: 100%;">
             `;
 
       exam.questions.forEach((q, qIndex) => {
-        const ansText = getFormattedAnswerText(q);
+        const ansText = escapeBookHtml(getFormattedAnswerText(q));
         chunkKeysHtml += `
                     <div style="font-size: 11px; display: flex; align-items: flex-start; gap: 6px; box-sizing: border-box;">
                         <span style="font-weight: 800; color: #64748b; min-width: 18px; text-align: right;">${qIndex + 1}.</span>
@@ -703,10 +744,10 @@ export const generateBookHtml = ({
         <tr>
           <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${qIndex + 1}</td>
           <td style="border: 1px solid #cbd5e1; padding: 6px;">${q.kisiKisi ? formatQuestionHtml(q.kisiKisi) : "-"}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px;">${q.category || "-"}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${q.level || "-"}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; text-transform: capitalize;">${q.questionType.replace(/_/g, ' ').toLowerCase()}</td>
-          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${q.scoreWeight || 1}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px;">${escapeBookHtml(q.category || "-")}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${escapeBookHtml(q.level || "-")}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center; text-transform: capitalize;">${escapeBookHtml(String(q.questionType || "").replace(/_/g, " ").toLowerCase())}</td>
+          <td style="border: 1px solid #cbd5e1; padding: 6px; text-align: center;">${escapeBookHtml(q.scoreWeight || 1)}</td>
         </tr>
       `;
     });
@@ -717,7 +758,7 @@ export const generateBookHtml = ({
             <div style="text-align: center; padding-bottom: 8px; margin-bottom: 16px; border-bottom: 4px solid black;">
                 <p style="font-weight: 900; letter-spacing: 0.2em; font-size: 10px; color: #475569; text-transform: uppercase; margin: 0 0 4px 0;">LAMPIRAN DOKUMEN</p>
                 <h1 style="font-family: serif; font-size: 20px; font-weight: 900; text-transform: uppercase; margin: 0;">KISI-KISI MATERI SOAL</h1>
-                <p style="font-size: 10px; text-transform: uppercase; font-weight: bold; margin: 4px 0 0 0; color: #64748b;">MODUL ${index + 1}: ${exam.config.subject || "UMUM"}</p>
+                <p style="font-size: 10px; text-transform: uppercase; font-weight: bold; margin: 4px 0 0 0; color: #64748b;">MODUL ${index + 1}: ${escapeBookHtml(exam.config.subject || "UMUM")}</p>
             </div>
             
             <table style="width: 100%; border-collapse: collapse; font-size: 10px; font-family: 'Inter', sans-serif; margin-bottom: 24px;">
@@ -752,7 +793,7 @@ export const generateBookHtml = ({
     <html lang="id">
     <head>
         <meta charset="UTF-8">
-        <title>${bookTitle} - Platform Ujian Cerdas</title>
+        <title>${escapeBookHtml(bookTitle)} - Platform Ujian Cerdas</title>
         <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
         <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.18.7/dist/katex.min.css">
         ${styleTags}
@@ -1014,10 +1055,10 @@ export const generateBookHtml = ({
                         </div>
 
                         <h1 style="font-family: serif; font-size: 26px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em; line-height: 1.25; max-width: 580px; margin: 0 0 10px 0; color: black; text-align: center;">
-                            ${bookTitle}
+                            ${escapeBookHtml(bookTitle)}
                         </h1>
                         <p style="font-size: 12.5px; font-weight: bold; color: #475569; letter-spacing: 0.1em; text-transform: uppercase; margin: 0 0 20px 0; text-align: center;">
-                            ${bookSubtitle}
+                            ${escapeBookHtml(bookSubtitle)}
                         </p>
 
                         <div style="width: 100%; max-width: 480px; border: 3px double black; padding: 14px 18px; background-color: white; text-align: left; box-sizing: border-box;">
@@ -1041,7 +1082,7 @@ export const generateBookHtml = ({
                                 <tr style="border: none; border-top: 1px solid #e2e8f0;">
                                     <td style="border: none; padding: 4px 0; text-transform: uppercase; color: #64748b; font-weight: bold;">Tahun Pelajaran</td>
                                     <td style="border: none; padding: 4px;">:</td>
-                                    <td style="border: none; padding: 4px 0; font-weight: bold;">${new Date().getFullYear()} / ${new Date().getFullYear() + 1}</td>
+                                    <td style="border: none; padding: 4px 0; font-weight: bold;">${getCurrentAcademicYearLabel()}</td>
                                 </tr>
                                 <tr style="border: none; border-top: 1px solid #e2e8f0;">
                                     <td style="border: none; padding: 5px 0; text-transform: uppercase; color: #64748b; font-weight: bold;">Hak Akses</td>

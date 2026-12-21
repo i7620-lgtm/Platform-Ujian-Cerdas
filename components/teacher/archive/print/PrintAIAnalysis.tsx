@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import type { Result, Exam } from "../../../../types";
 import { filterEvaluationSection } from "../archiveUtils";
-import Markdown from "react-markdown";
+import { isStudentSubmissionBlank } from "../archivePrintUtils";
+import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ClassPerformanceDistribution } from "../ClassPerformanceDistribution";
 import { hydrateMathInContainer } from "../../../../utils/mathRenderer";
@@ -68,7 +69,7 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({
     }
   }, [sanitizedContent]);
 
-  const markdownComponents = useMemo(
+  const markdownComponents = useMemo<Components>(
     () => ({
       table: ({ node: _node, ...props }: React.HTMLAttributes<HTMLTableElement> & { node?: unknown }) => (
         <div className="my-4 rounded-lg border border-slate-300 overflow-hidden bg-white avoid-break-inside">
@@ -129,9 +130,11 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({
           {...props}
         />
       ),
-      p: ({ node, children, ...props }: React.HTMLAttributes<HTMLParagraphElement> & { node?: { children?: Array<{ tagName?: string }> } }) => {
+      p: ({ node, children, ...props }) => {
+        const firstChild = node?.children?.[0];
         const isSubheading =
-          node?.children?.length === 1 && node?.children[0]?.tagName === "strong";
+          node?.children?.length === 1 &&
+          Boolean(firstChild && "tagName" in firstChild && firstChild.tagName === "strong");
         return (
           <p
             className={`avoid-break-inside mb-2 ${isSubheading ? "break-after-avoid font-bold" : ""}`}
@@ -176,6 +179,12 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({
     );
   };
 
+  const unattemptedCount = useMemo(
+    () => results.filter((r) => isStudentSubmissionBlank(r, exam.questions)).length,
+    [results, exam.questions],
+  );
+  const activeCount = Math.max(0, results.length - unattemptedCount);
+
   return (
     <div ref={containerRef} className="mb-6">
       {/* Header Badge matching ArchiveClassAnalysis */}
@@ -187,7 +196,9 @@ export const PrintAIAnalysis: React.FC<PrintAIAnalysisProps> = ({
           <div>
             <h3 className="font-extrabold text-sm text-slate-900 m-0">{title}</h3>
             <p className="text-[9pt] text-slate-600 m-0">
-              Menganalisis hasil belajar {results.length} siswa terdaftar
+              {unattemptedCount > 0
+                ? `Menganalisis hasil belajar ${activeCount} siswa mengerjakan (${unattemptedCount} siswa Tidak mengerjakan dihitung terpisah)`
+                : `Menganalisis hasil belajar ${results.length} siswa terdaftar`}
             </p>
           </div>
         </div>

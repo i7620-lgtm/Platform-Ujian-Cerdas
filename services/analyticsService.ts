@@ -25,24 +25,41 @@ export class AnalyticsService {
     let minDate: Date | null = null;
     let maxDate: Date | null = null;
 
+    const parseLocalDateBound = (dateStr: string, endOfDay: boolean): Date | null => {
+      const clean = dateStr.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+        const [y, m, d] = clean.split('-').map(Number);
+        return endOfDay
+          ? new Date(y, m - 1, d, 23, 59, 59, 999)
+          : new Date(y, m - 1, d, 0, 0, 0, 0);
+      }
+      const parsed = new Date(clean);
+      if (isNaN(parsed.getTime())) return null;
+      if (endOfDay) parsed.setHours(23, 59, 59, 999);
+      return parsed;
+    };
+
     if (filter.dateRange === 'this_month') {
-      minDate = new Date(now.getFullYear(), now.getMonth(), 1);
-      maxDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+      minDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+      maxDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
     } else if (filter.dateRange === 'last_month') {
-      minDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      maxDate = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
+      minDate = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
+      maxDate = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
     } else if (filter.dateRange === 'last_3_months') {
       minDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
       maxDate = now;
     } else if (filter.dateRange === 'this_year') {
-      minDate = new Date(now.getFullYear(), 0, 1);
-      maxDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59);
+      minDate = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+      maxDate = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
     } else if (filter.startDate) {
-      minDate = new Date(filter.startDate);
+      minDate = parseLocalDateBound(filter.startDate, false);
       if (filter.endDate) {
-        maxDate = new Date(`${filter.endDate}T23:59:59`);
+        maxDate = parseLocalDateBound(filter.endDate, true);
       }
     }
+
+    const normalizeSchoolName = (name?: string): string =>
+      (name || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
     // 3. Saring hasil berdasarkan Hak Akses Peran (RBAC)
     const roleFilteredResults = results.filter(res => {
@@ -61,9 +78,11 @@ export class AnalyticsService {
         }
       } else if (isAdminSekolah) {
         // ADMIN SEKOLAH: Hanya ujian dalam naungan sekolahnya
-        const studentSchool = res.student.schoolName || '';
-        const examSchool = exam?.authorSchool || '';
-        if (studentSchool !== profile.school && examSchool !== profile.school) {
+        const adminSchool = normalizeSchoolName(profile.school);
+        if (!adminSchool) return false;
+        const studentSchool = normalizeSchoolName(res.student.schoolName);
+        const examSchool = normalizeSchoolName(exam?.authorSchool);
+        if (studentSchool !== adminSchool && examSchool !== adminSchool) {
           return false;
         }
       }
@@ -92,17 +111,24 @@ export class AnalyticsService {
         const exam = examMap.get(res.examCode);
         const examConfig = exam?.config;
         const examDesc = (examConfig?.description || '').toLowerCase();
-        const regencyMatch = examDesc.includes(filter.regency.toLowerCase());
-        if (!regencyMatch && filter.regency !== 'Lainnya') {
-          // Boleh disesuaikan jika data profil guru menyertakan regency
+        const schoolInfo = `${res.student.schoolName || ''} ${exam?.authorSchool || ''}`.toLowerCase();
+        const targetRegency = filter.regency.trim().toLowerCase();
+        const regencyMatch = examDesc.includes(targetRegency) || schoolInfo.includes(targetRegency);
+        if (targetRegency === 'lainnya') {
+          if (examDesc && /kabupaten|kota|kab\./i.test(examDesc) && !examDesc.includes('lainnya')) {
+            return false;
+          }
+        } else if (!regencyMatch) {
+          return false;
         }
       }
 
       // Filter Sekolah
       if (filter.school && filter.school !== 'ALL') {
         const exam = examMap.get(res.examCode);
-        const matchStudentSchool = res.student.schoolName === filter.school;
-        const matchExamSchool = exam?.authorSchool === filter.school;
+        const targetSchool = normalizeSchoolName(filter.school);
+        const matchStudentSchool = normalizeSchoolName(res.student.schoolName) === targetSchool;
+        const matchExamSchool = normalizeSchoolName(exam?.authorSchool) === targetSchool;
         if (!matchStudentSchool && !matchExamSchool) return false;
       }
 
@@ -167,15 +193,14 @@ export class AnalyticsService {
       const exam = examMap.get(res.examCode);
       const answers = res.answers || {};
 
-      // 1. Hitung Soal yang Diselesaikan
-      let questionsAnsweredInSession = 0;
-      if (res.totalQuestions && res.totalQuestions > 0) {
-        // Hitung jawaban yang terisi
-        const answeredKeys = Object.keys(answers).filter(k => !k.startsWith('_'));
-        questionsAnsweredInSession = answeredKeys.length > 0 ? answeredKeys.length : res.totalQuestions;
-      } else {
-        questionsAnsweredInSession = Object.keys(answers).filter(k => !k.startsWith('_')).length;
-      }
+      // 1. Hitung Soal yang Benar-Benar Dijawab (jangan hitung lembar kosong sebagai terjawab penuh)
+      const answeredKeys = Object.entries(answers).filter(([k, val]) => {
+        if (k.startsWith('_')) return false;
+        if (val === undefined || val === null) return false;
+        const str = typeof val === 'string' ? val.trim() : JSON.stringify(val);
+        return str !== '' && str !== '[]' && str !== '{}';
+      });
+      const questionsAnsweredInSession = answeredKeys.length;
       totalQuestionsAnswered += questionsAnsweredInSession;
 
       // 2. Hitung Waktu yang Dihabiskan
@@ -183,10 +208,10 @@ export class AnalyticsService {
       if (typeof res.completionTime === 'number' && res.completionTime > 0) {
         durationSec = res.completionTime;
       } else if (answers['_duration']) {
-        const parsed = parseInt(answers['_duration']);
+        const parsed = parseInt(answers['_duration'], 10);
         if (!isNaN(parsed) && parsed > 0) durationSec = parsed;
       } else if (answers['_startTime'] && res.timestamp) {
-        const start = parseInt(answers['_startTime']);
+        const start = parseInt(answers['_startTime'], 10);
         if (!isNaN(start) && res.timestamp > start) {
           durationSec = Math.max(0, Math.round((res.timestamp - start) / 1000));
         }
@@ -196,7 +221,7 @@ export class AnalyticsService {
       // 3. Hitung Kuota / Bandwidth Riil via Performance API
       let bandwidthBytes = 0;
       if (answers['_bandwidthBytes']) {
-        const parsed = parseInt(answers['_bandwidthBytes']);
+        const parsed = parseInt(answers['_bandwidthBytes'], 10);
         if (!isNaN(parsed) && parsed > 0) bandwidthBytes = parsed;
       }
       if (bandwidthBytes === 0) {
@@ -209,7 +234,7 @@ export class AnalyticsService {
       // 4. Deteksi Pelanggaran Integritas
       let tabSwitches = 0;
       if (answers['_tabSwitches']) {
-        tabSwitches = parseInt(answers['_tabSwitches']) || 0;
+        tabSwitches = parseInt(answers['_tabSwitches'], 10) || 0;
       } else {
         tabSwitches = countIntegrityViolations(res.activityLog);
       }
@@ -252,7 +277,7 @@ export class AnalyticsService {
       // 7. Jam Puncak Pengerjaan (24 Hours Histogram)
       let hour = resDate.getHours();
       if (answers['_submissionHour']) {
-        const parsedHour = parseInt(answers['_submissionHour']);
+        const parsedHour = parseInt(answers['_submissionHour'], 10);
         if (!isNaN(parsedHour) && parsedHour >= 0 && parsedHour <= 23) {
           hour = parsedHour;
         }
@@ -266,10 +291,19 @@ export class AnalyticsService {
       const device = answers['_device'] || (os === 'Android' || os === 'iOS' ? 'mobile' : 'desktop');
       deviceCounts[device] = (deviceCounts[device] || 0) + 1;
 
-      // 9. Sebaran Wilayah / Daerah & Sekolah
+      // 9. Sebaran Wilayah / Daerah & Sekolah (ambil wilayah dari data ujian/siswa, bukan hardcoded milik viewer)
       const schoolName = res.student.schoolName || exam?.authorSchool || profile.school || 'Sekolah Umum';
-      const regency = profile.regency || 'Wilayah Terdaftar';
-      const regionKey = `${regency}::${schoolName}`;
+      const examDesc = (exam?.config?.description || '').trim();
+      const regencyMatch = examDesc.match(/(?:kabupaten|kab\.?|kota)\s+([a-zA-Z\s]{2,30})/i);
+      const derivedRegency = regencyMatch
+        ? regencyMatch[0].replace(/\s+/g, ' ').trim()
+        : '';
+      const studentRegency = String((res.student as unknown as Record<string, unknown>)?.regency || '').trim();
+      const regency =
+        derivedRegency ||
+        studentRegency ||
+        (profile.accountType === 'super_admin' ? 'Wilayah Terdaftar' : (profile.regency || 'Wilayah Terdaftar'));
+      const regionKey = JSON.stringify([regency, schoolName]);
 
       if (!regionMap[regionKey]) {
         regionMap[regionKey] = {
@@ -354,7 +388,7 @@ export class AnalyticsService {
     // Format Regional Distribution
     const regionalDistribution = Object.entries(regionMap)
       .map(([key, data]) => {
-        const [regency] = key.split('::');
+        const [regency] = JSON.parse(key) as [string, string];
         return {
           regency,
           schoolName: data.schoolName,
@@ -408,6 +442,14 @@ export class AnalyticsService {
       'Status Ujian'
     ];
 
+    const escapeCsvCell = (value: unknown): string => {
+      let str = String(value ?? '');
+      if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+      }
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
     const rows = results.map(r => {
       const exam = examMap.get(r.examCode);
       const answers = r.answers || {};
@@ -420,12 +462,12 @@ export class AnalyticsService {
       if (typeof r.completionTime === 'number' && r.completionTime > 0) {
         durationMin = Math.round(r.completionTime / 60);
       } else if (answers['_duration']) {
-        durationMin = Math.round(parseInt(answers['_duration']) / 60) || 0;
+        durationMin = Math.round(parseInt(answers['_duration'], 10) / 60) || 0;
       }
 
       let bandwidthKB = 0;
       if (answers['_bandwidthBytes']) {
-        bandwidthKB = Math.round(parseInt(answers['_bandwidthBytes']) / 1024) || 0;
+        bandwidthKB = Math.round(parseInt(answers['_bandwidthBytes'], 10) / 1024) || 0;
       } else {
         bandwidthKB = Math.round((45000 + ((r.totalQuestions || 10) * 1800)) / 1024);
       }
@@ -434,33 +476,33 @@ export class AnalyticsService {
       const device = answers['_device'] || 'mobile';
       let tabSwitches = 0;
       if (answers['_tabSwitches']) {
-        tabSwitches = parseInt(answers['_tabSwitches']) || 0;
+        tabSwitches = parseInt(answers['_tabSwitches'], 10) || 0;
       } else {
         tabSwitches = countIntegrityViolations(r.activityLog);
       }
 
       return [
-        r.id || '',
-        `"${dateStr}"`,
-        `"${timeStr}"`,
-        `"${r.examCode}"`,
-        `"${exam?.config?.subject || 'Ujian'}"`,
-        `"${r.student.fullName.replace(/"/g, '""')}"`,
-        `"${r.student.class}"`,
-        `"${(r.student.schoolName || exam?.authorSchool || '').replace(/"/g, '""')}"`,
+        escapeCsvCell(r.id ?? ''),
+        escapeCsvCell(dateStr),
+        escapeCsvCell(timeStr),
+        escapeCsvCell(r.examCode),
+        escapeCsvCell(exam?.config?.subject || 'Ujian'),
+        escapeCsvCell(r.student.fullName),
+        escapeCsvCell(r.student.class),
+        escapeCsvCell(r.student.schoolName || exam?.authorSchool || ''),
         Math.round(Number(r.score ?? 0)) || 0,
         Math.round(Number(r.correctAnswers ?? 0)) || 0,
         r.totalQuestions ?? 0,
         durationMin,
         bandwidthKB,
-        `"${os}"`,
-        `"${device}"`,
+        escapeCsvCell(os),
+        escapeCsvCell(device),
         tabSwitches,
-        `"${r.status || 'completed'}"`
+        escapeCsvCell(r.status || 'completed')
       ].join(',');
     });
 
-    return [headers.join(','), ...rows].join('\n');
+    return [headers.map(escapeCsvCell).join(','), ...rows].join('\n');
   }
 }
 

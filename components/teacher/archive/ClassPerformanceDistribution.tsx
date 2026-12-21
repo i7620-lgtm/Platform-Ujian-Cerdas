@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from "react";
 import type { Result } from "../../../types";
+import { isStudentSubmissionBlank } from "./archivePrintUtils";
 import {
   BarChart,
   Bar,
@@ -137,21 +138,23 @@ const HistogramTooltipContent: React.FC<{ data: any }> = ({ data }) => {
         <span className="font-bold text-slate-800 dark:text-slate-100">
           Rentang Skor: {data.displayRange}
         </span>
-        <span
-          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-            data.status === "BELOW"
-              ? "bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400"
+        {data.status && data.status !== "DEFAULT" && (
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+              data.status === "BELOW"
+                ? "bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400"
+                : data.status === "MIXED"
+                ? "bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400"
+                : "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400"
+            }`}
+          >
+            {data.status === "BELOW"
+              ? "Perlu Remedial"
               : data.status === "MIXED"
-              ? "bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400"
-              : "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400"
-          }`}
-        >
-          {data.status === "BELOW"
-            ? "Perlu Remedial"
-            : data.status === "MIXED"
-            ? "Transisi KKM"
-            : "Tuntas KKM"}
-        </span>
+              ? "Transisi KKM"
+              : "Tuntas KKM"}
+          </span>
+        )}
       </div>
 
       <div className="flex justify-between items-center text-slate-600 dark:text-slate-300">
@@ -195,21 +198,37 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
     class?: string;
   } | null>(null);
 
-  // Filter valid results with numerical scores
-  const validResults = useMemo(() => {
+  // Filter valid results with numerical scores and non-blank submissions
+  const isUnattempted = (r: Result) => isStudentSubmissionBlank(r);
+
+  const unattemptedResults = useMemo(() => {
+    return (results || []).filter(isUnattempted);
+  }, [results]);
+
+  const activeResults = useMemo(() => {
     return (results || []).filter(
-      (r) => r.score !== undefined && r.score !== null && !isNaN(Number(r.score))
+      (r) =>
+        r.score !== undefined &&
+        r.score !== null &&
+        !isNaN(Number(r.score)) &&
+        !isUnattempted(r),
     );
   }, [results]);
 
   const sortedResults = useMemo(() => {
-    return [...validResults].sort((a, b) => Number(a.score) - Number(b.score));
-  }, [validResults]);
+    return [...activeResults].sort((a, b) => Number(a.score) - Number(b.score));
+  }, [activeResults]);
 
   const scores = useMemo(
     () => sortedResults.map((r) => Math.round(Number(r.score)) || 0),
     [sortedResults]
   );
+
+  const hasKkm =
+    typeof kkm === "number" && kkm > 0
+      ? true
+      : typeof kkm === "string" && !isNaN(Number(kkm)) && Number(kkm) > 0;
+  const resolvedKkm = hasKkm ? Number(kkm) : undefined;
 
   // Comprehensive educational statistics
   const stats = useMemo(() => {
@@ -280,12 +299,15 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
         ? nonOutlierScores[nonOutlierScores.length - 1]
         : max;
 
-    const kkmVal = kkm ?? 75;
-    const passedCount = scores.filter((s) => s >= kkmVal).length;
-    const passRate = Math.round((passedCount / n) * 100) || 0;
+    const kkmVal = resolvedKkm;
+    const passedCount = kkmVal !== undefined ? scores.filter((s) => s >= kkmVal).length : undefined;
+    const passRate =
+      kkmVal !== undefined && n > 0 ? Math.round((passedCount! / n) * 100) : undefined;
 
     return {
       count: n,
+      unattemptedCount: unattemptedResults.length,
+      totalCount: (results || []).length,
       min,
       max,
       mean,
@@ -305,7 +327,7 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
       passedCount,
       passRate,
     };
-  }, [scores, sortedResults, kkm]);
+  }, [scores, sortedResults, resolvedKkm, unattemptedResults.length, results]);
 
   // 10-point educational histogram bins
   const histogramData = useMemo(() => {
@@ -336,8 +358,10 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
       const percentage = Math.round((count / stats.count) * 100) || 0;
 
       // Bar classification relative to KKM
-      let status: "BELOW" | "MIXED" | "PASSED";
-      if (b.max < kkmVal) {
+      let status: "BELOW" | "MIXED" | "PASSED" | "DEFAULT";
+      if (kkmVal === undefined) {
+        status = "DEFAULT";
+      } else if (b.max < kkmVal) {
         status = "BELOW";
       } else if (b.min < kkmVal && b.max >= kkmVal) {
         status = "MIXED";
@@ -363,8 +387,12 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
 
   if (!stats || stats.count === 0) {
     return (
-      <div className="bg-white dark:bg-slate-900 rounded-xl p-6 text-center border border-slate-200 dark:border-slate-800 text-slate-500 text-sm">
-        Belum ada data nilai ujian yang dapat divisualisasikan.
+      <div className="bg-white dark:bg-slate-900 rounded-xl p-6 text-center border border-slate-200 dark:border-slate-800 text-slate-500 text-sm space-y-1">
+        <p>
+          {unattemptedResults.length > 0
+            ? `Belum ada siswa yang mengerjakan soal (${unattemptedResults.length} siswa berstatus Tidak mengerjakan).`
+            : "Belum ada data nilai ujian yang dapat divisualisasikan."}
+        </p>
       </div>
     );
   }
@@ -391,7 +419,7 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
   const medianX = scoreToX(stats.median);
   const q3X = scoreToX(stats.q3);
   const meanX = scoreToX(stats.mean);
-  const kkmX = scoreToX(stats.kkmVal);
+  const kkmX = stats.kkmVal !== undefined ? scoreToX(stats.kkmVal) : 0;
 
   const renderStaticHistogramSvg = () => {
     const svgW = 680;
@@ -467,7 +495,8 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
           const barH = entry.count > 0 ? Math.max(3, (entry.count / yMax) * plotH) : 0;
           const by = padT + plotH - barH;
           let fillColor = "#10b981";
-          if (entry.status === "BELOW") fillColor = "#f43f5e";
+          if (entry.status === "DEFAULT") fillColor = "#6366f1";
+          else if (entry.status === "BELOW") fillColor = "#f43f5e";
           else if (entry.status === "MIXED") fillColor = "#6366f1";
 
           return (
@@ -551,6 +580,11 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
             Analisis kepadatan nilai melalui Histogram dan dispersi statistik melalui Box Plot (Kuartil &amp; Outlier).
           </p>
+          {stats.unattemptedCount > 0 && (
+            <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300 mt-1 tabular-nums">
+              Statistik dihitung dari {stats.count} siswa yang mengerjakan • {stats.unattemptedCount} siswa Tidak mengerjakan (di luar rata-rata, median &amp; sebaran).
+            </p>
+          )}
         </div>
 
         {/* View Mode Toggle (hidden in print/PDF) */}
@@ -693,16 +727,24 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
               : "p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-700/60 flex flex-col justify-between h-[96px]"
           }
         >
-          <div className={`${printMode ? "h-4 text-[9px]" : "h-6 text-[11px]"} flex items-center font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate`} title={`Ketuntasan Siswa (KKM ${stats.kkmVal})`}>
+          <div className={`${printMode ? "h-4 text-[9px]" : "h-6 text-[11px]"} flex items-center font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider truncate`} title={stats.kkmVal !== undefined ? `Ketuntasan Siswa (KKM ${stats.kkmVal})` : "Ketuntasan Siswa"}>
             Ketuntasan
           </div>
           <div className={`${printMode ? "h-6" : "h-8"} flex items-baseline my-0.5`}>
-            <span className={`${printMode ? "text-lg" : "text-xl"} font-black leading-none tabular-nums ${stats.passRate >= 75 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
-              {stats.passRate}%
-            </span>
+            {stats.kkmVal !== undefined && stats.passRate !== undefined ? (
+              <span className={`${printMode ? "text-lg" : "text-xl"} font-black leading-none tabular-nums ${stats.passRate >= 75 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+                {stats.passRate}%
+              </span>
+            ) : (
+              <span className={`${printMode ? "text-lg" : "text-xl"} font-bold text-slate-400 dark:text-slate-500 leading-none`}>
+                -
+              </span>
+            )}
           </div>
-          <div className={`h-4 flex items-center ${printMode ? "text-[9px]" : "text-[10px]"} text-slate-500 dark:text-slate-400 truncate tabular-nums`} title={`${stats.passedCount} dari ${stats.count} Siswa Tuntas (KKM ${stats.kkmVal})`}>
-            {stats.passedCount}/{stats.count} Tuntas (KKM {stats.kkmVal})
+          <div className={`h-4 flex items-center ${printMode ? "text-[9px]" : "text-[10px]"} text-slate-500 dark:text-slate-400 truncate tabular-nums`} title={stats.kkmVal !== undefined ? `${stats.passedCount} dari ${stats.count} Siswa Tuntas (KKM ${stats.kkmVal})` : "KKM Tidak Ditetapkan"}>
+            {stats.kkmVal !== undefined
+              ? `${stats.passedCount}/${stats.count} Tuntas (KKM ${stats.kkmVal})`
+              : "KKM Tidak Ditetapkan"}
           </div>
         </div>
 
@@ -739,26 +781,35 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
               </h5>
             </div>
             {/* Color Legend */}
-            <div className="flex items-center gap-4 text-xs">
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-sm bg-rose-500/80 inline-block"></span>
-                <span className="text-slate-600 dark:text-slate-300 text-[11px]">
-                  Di Bawah KKM (&lt;{stats.kkmVal})
-                </span>
+            {stats.kkmVal !== undefined ? (
+              <div className="flex items-center gap-4 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-rose-500/80 inline-block"></span>
+                  <span className="text-slate-600 dark:text-slate-300 text-[11px]">
+                    Di Bawah KKM (&lt;{stats.kkmVal})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-indigo-500/80 inline-block"></span>
+                  <span className="text-slate-600 dark:text-slate-300 text-[11px]">
+                    Rentang KKM ({stats.kkmVal})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-emerald-500/80 inline-block"></span>
+                  <span className="text-slate-600 dark:text-slate-300 text-[11px]">
+                    Tuntas KKM (&ge;{stats.kkmVal})
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
+            ) : (
+              <div className="flex items-center gap-2 text-xs">
                 <span className="w-3 h-3 rounded-sm bg-indigo-500/80 inline-block"></span>
-                <span className="text-slate-600 dark:text-slate-300 text-[11px]">
-                  Rentang KKM ({stats.kkmVal})
+                <span className="text-slate-500 dark:text-slate-400 text-[11px]">
+                  Sebaran Nilai Siswa (KKM Tidak Ditetapkan)
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-sm bg-emerald-500/80 inline-block"></span>
-                <span className="text-slate-600 dark:text-slate-300 text-[11px]">
-                  Tuntas KKM (&ge;{stats.kkmVal})
-                </span>
-              </div>
-            </div>
+            )}
           </div>
 
           {printMode ? (
@@ -809,11 +860,13 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
                     />
                     <Bar dataKey="count" radius={[6, 6, 0, 0]} isAnimationActive={false}>
                       {histogramData.map((entry, index) => {
-                        let fillColor = "#10b981"; // Emerald for passed
-                        if (entry.status === "BELOW") {
-                          fillColor = "#f43f5e"; // Rose for below KKM
+                        let fillColor = "#10b981";
+                        if (entry.status === "DEFAULT") {
+                          fillColor = "#6366f1";
+                        } else if (entry.status === "BELOW") {
+                          fillColor = "#f43f5e";
                         } else if (entry.status === "MIXED") {
-                          fillColor = "#6366f1"; // Indigo for mixed/KKM border
+                          fillColor = "#6366f1";
                         }
                         return <Cell key={`cell-${index}`} fill={fillColor} />;
                       })}
@@ -853,10 +906,12 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
                 <span className="w-2.5 h-2.5 rotate-45 bg-blue-600 inline-block"></span>
                 <span>Rata-rata ({stats.mean})</span>
               </div>
-              <div className="flex items-center gap-1">
-                <span className="w-3 h-0.5 border-t border-dashed border-rose-500 inline-block"></span>
-                <span>KKM ({stats.kkmVal})</span>
-              </div>
+              {stats.kkmVal !== undefined && (
+                <div className="flex items-center gap-1">
+                  <span className="w-3 h-0.5 border-t border-dashed border-rose-500 inline-block"></span>
+                  <span>KKM ({stats.kkmVal})</span>
+                </div>
+              )}
               <div className="flex items-center gap-1">
                 <span className="w-2.5 h-2.5 rounded-full bg-purple-600 ring-2 ring-purple-300 inline-block"></span>
                 <span>Outlier</span>
@@ -916,25 +971,29 @@ export const ClassPerformanceDistribution: React.FC<ClassPerformanceDistribution
                 />
 
                 {/* KKM Target Line */}
-                <line
-                  x1={kkmX}
-                  y1={12}
-                  x2={kkmX}
-                  y2={boxPlotSvgHeight - 22}
-                  stroke="#f43f5e"
-                  strokeWidth="1.5"
-                  strokeDasharray="4 3"
-                />
-                <text
-                  x={kkmX}
-                  y={10}
-                  textAnchor="middle"
-                  fontSize="9"
-                  fill="#f43f5e"
-                  fontWeight="bold"
-                >
-                  KKM {stats.kkmVal}
-                </text>
+                {stats.kkmVal !== undefined && (
+                  <>
+                    <line
+                      x1={kkmX}
+                      y1={12}
+                      x2={kkmX}
+                      y2={boxPlotSvgHeight - 22}
+                      stroke="#f43f5e"
+                      strokeWidth="1.5"
+                      strokeDasharray="4 3"
+                    />
+                    <text
+                      x={kkmX}
+                      y={10}
+                      textAnchor="middle"
+                      fontSize="9"
+                      fill="#f43f5e"
+                      fontWeight="bold"
+                    >
+                      KKM {stats.kkmVal}
+                    </text>
+                  </>
+                )}
 
                 {/* Left Whisker (whiskerMin to Q1) */}
                 <line

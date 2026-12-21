@@ -11,8 +11,105 @@
  * 3. RESULT: Luaran terstruktur, efisien, siap uji, dan optimal.
  */
 
-import type { Question, QuizConfig } from "../types.ts";
+import type { Question, QuestionType, QuizConfig } from "../types.ts";
 import { sanitizeQuestionFormatting } from "../components/teacher/formattingCleaner";
+
+const VALID_QUESTION_TYPES: ReadonlySet<QuestionType> = new Set([
+  "MULTIPLE_CHOICE",
+  "COMPLEX_MULTIPLE_CHOICE",
+  "TRUE_FALSE",
+  "MATCHING",
+  "ESSAY",
+  "FILL_IN_THE_BLANK",
+  "INFO",
+  "QUESTIONNAIRE",
+]);
+
+function normalizeQuestionType(
+  rawType: unknown,
+  question: Partial<Question>,
+): QuestionType {
+  if (typeof rawType === "string") {
+    const trimmed = rawType.trim();
+    const upper = trimmed.toUpperCase().replace(/[\s-]+/g, "_") as QuestionType;
+    if (VALID_QUESTION_TYPES.has(upper)) {
+      return upper;
+    }
+
+    const lower = trimmed.toLowerCase();
+    if (
+      lower === "pilihan ganda kompleks" ||
+      lower === "pg kompleks" ||
+      lower === "complex multiple choice"
+    ) {
+      return "COMPLEX_MULTIPLE_CHOICE";
+    }
+    if (
+      lower === "pilihan ganda" ||
+      lower === "pg" ||
+      lower === "multiple choice"
+    ) {
+      return "MULTIPLE_CHOICE";
+    }
+    if (
+      lower === "benar / salah" ||
+      lower === "benar/salah" ||
+      lower === "benar salah" ||
+      lower === "true/false" ||
+      lower === "true false"
+    ) {
+      return "TRUE_FALSE";
+    }
+    if (
+      lower === "menjodohkan" ||
+      lower === "jodohkan" ||
+      lower === "matching"
+    ) {
+      return "MATCHING";
+    }
+    if (
+      lower === "isian singkat" ||
+      lower === "isian" ||
+      lower === "fill in the blank"
+    ) {
+      return "FILL_IN_THE_BLANK";
+    }
+    if (
+      lower === "esai" ||
+      lower === "uraian" ||
+      lower === "uraian / esai" ||
+      lower === "essay"
+    ) {
+      return "ESSAY";
+    }
+    if (
+      lower === "info" ||
+      lower === "keterangan" ||
+      lower === "keterangan / info"
+    ) {
+      return "INFO";
+    }
+    if (
+      lower === "kuisioner" ||
+      lower === "kuesioner" ||
+      lower === "angket" ||
+      lower === "questionnaire"
+    ) {
+      return "QUESTIONNAIRE";
+    }
+  }
+
+  if (Array.isArray(question.trueFalseRows) && question.trueFalseRows.length > 0) {
+    return "TRUE_FALSE";
+  }
+  if (Array.isArray(question.matchingPairs) && question.matchingPairs.length > 0) {
+    return "MATCHING";
+  }
+  if (Array.isArray(question.options) && question.options.length > 0) {
+    return "MULTIPLE_CHOICE";
+  }
+  return "ESSAY";
+}
 
 export interface EducationalProfile {
   phase: "Fase A" | "Fase B" | "Fase C" | "Fase D" | "Fase E" | "Fase F" | "Umum";
@@ -265,18 +362,8 @@ export function validateAndReflectQuestions(questions: Question[]): Question[] {
       copy.id = `q-${Date.now()}-${idx + 1}`;
     }
 
-    // 2. Normalisasi Tipe Soal
-    if (!copy.questionType) {
-      if (Array.isArray(copy.options) && copy.options.length > 0) {
-        copy.questionType = "Pilihan Ganda";
-      } else if (Array.isArray(copy.trueFalseRows) && copy.trueFalseRows.length > 0) {
-        copy.questionType = "Benar / Salah";
-      } else if (Array.isArray(copy.matchingPairs) && copy.matchingPairs.length > 0) {
-        copy.questionType = "Menjodohkan";
-      } else {
-        copy.questionType = "Esai";
-      }
-    }
+    // 2. Normalisasi Tipe Soal ke enum QuestionType baku
+    copy.questionType = normalizeQuestionType(copy.questionType, copy);
 
     // 3. Normalisasi Options & Pilihan Ganda (Hapus prefix berulang A. B. C.)
     if (Array.isArray(copy.options) && copy.options.length > 0) {
@@ -289,28 +376,39 @@ export function validateAndReflectQuestions(questions: Question[]): Question[] {
       });
 
       // Refleksi Kunci Jawaban: Pastikan correctAnswer cocok persis dengan salah satu opsi
-      if (copy.questionType === "Pilihan Ganda" && copy.correctAnswer) {
+      if (copy.questionType === "MULTIPLE_CHOICE" && typeof copy.correctAnswer === "string" && copy.correctAnswer.trim()) {
         const keyText = copy.correctAnswer.trim();
-        // Jika kunci berupa "A. 12 cm" atau "B", ekstrak teksnya
-        const matchLetter = keyText.match(/^([A-Ea-e])[.):-]?\s*(.*)$/);
-        if (matchLetter) {
-          const letter = matchLetter[1].toUpperCase();
-          const rest = matchLetter[2].trim();
-          const letterIndex = letter.charCodeAt(0) - 65; // A -> 0, B -> 1
-          if (letterIndex >= 0 && letterIndex < copy.options.length) {
-            // Jika rest cocok dengan opsi, gunakan rest; jika rest kosong, gunakan opsi pada index tersebut
-            copy.correctAnswer = copy.options[letterIndex];
-          } else if (rest && copy.options.includes(rest)) {
-            copy.correctAnswer = rest;
-          }
+        const exactMatch = copy.options.find(
+          (opt) => opt.toLowerCase() === keyText.toLowerCase(),
+        );
+        if (exactMatch) {
+          copy.correctAnswer = exactMatch;
         } else {
-          // Cek apakah keyText ada di options
-          const exactMatch = copy.options.find(opt => opt.toLowerCase() === keyText.toLowerCase());
-          if (exactMatch) {
-            copy.correctAnswer = exactMatch;
+          // Hanya ekstrak huruf jika kunci murni huruf ("B") atau berawalan delimiter ("A. 12 cm", "B) Jakarta")
+          const singleLetterMatch = keyText.match(/^([A-Ea-e])$/);
+          const prefixedLetterMatch = keyText.match(/^([A-Ea-e])[.):-]\s*(.+)$/);
+          const letterMatch = singleLetterMatch || prefixedLetterMatch;
+          if (letterMatch) {
+            const letter = letterMatch[1].toUpperCase();
+            const rest = (letterMatch[2] || "").trim();
+            const letterIndex = letter.charCodeAt(0) - 65; // A -> 0, B -> 1
+            const restExact = rest
+              ? copy.options.find((opt) => opt.toLowerCase() === rest.toLowerCase())
+              : undefined;
+            if (restExact) {
+              copy.correctAnswer = restExact;
+            } else if (letterIndex >= 0 && letterIndex < copy.options.length) {
+              copy.correctAnswer = copy.options[letterIndex];
+            } else if (rest) {
+              copy.correctAnswer = rest;
+            }
           } else {
             // Jika tidak ada yang cocok persis, cek apakah kunci adalah substring dari salah satu opsi
-            const subMatch = copy.options.find(opt => opt.toLowerCase().includes(keyText.toLowerCase()) || keyText.toLowerCase().includes(opt.toLowerCase()));
+            const subMatch = copy.options.find(
+              (opt) =>
+                opt.toLowerCase().includes(keyText.toLowerCase()) ||
+                keyText.toLowerCase().includes(opt.toLowerCase()),
+            );
             if (subMatch) {
               copy.correctAnswer = subMatch;
             } else if (copy.options.length > 0) {

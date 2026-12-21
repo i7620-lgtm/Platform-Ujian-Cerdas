@@ -91,7 +91,7 @@ export async function generateArchivePromptPdf(
   pdf.setTextColor(230, 230, 255);
   pdf.text(
     toPdfSafeText(
-      `Mata Pelajaran: ${exam.config.subject || "Umum"} (${exam.config.jenjang || exam.config.classLevel || "SD/MI"}) • Sekolah: ${exam.authorSchool || "-"}`,
+      `Mata Pelajaran: ${exam.config.subject || "Umum"} (${exam.config.classLevel || (exam.config as { jenjang?: string }).jenjang || "SD/MI"}) • Sekolah: ${exam.authorSchool || "-"}`,
     ),
     margin + 5,
     y + 14

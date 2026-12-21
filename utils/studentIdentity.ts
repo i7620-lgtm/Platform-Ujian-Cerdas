@@ -69,7 +69,7 @@ export const stripClassCapacity = (
       }
     }
   } else {
-    const dashIndex = fullString.indexOf("-");
+    const dashIndex = fullString.lastIndexOf("-");
     if (!schoolName && dashIndex !== -1 && !fullString.startsWith("-")) {
       const before = fullString.substring(0, dashIndex).trim();
       const after = fullString.substring(dashIndex + 1).trim();
@@ -492,19 +492,15 @@ export const resolveAbsentInfo = (
     };
   }
 
-  let head = digits.slice(0, safeDigits);
-  if (/^0+$/.test(head)) {
-    head = digits.replace(/^0+/, "").slice(0, safeDigits);
-  }
-
-  const numVal = parseInt(head, 10);
-  const display = head.padStart(safeDigits, "0");
+  const significantDigits = digits.replace(/^0+/, "");
+  const numVal = parseInt(significantDigits, 10);
+  const display = significantDigits.padStart(safeDigits, "0");
 
   return {
     display,
     sortOrder: Number.isFinite(numVal) ? numVal : Number.MAX_SAFE_INTEGER - 1,
     rawText: raw,
-    isTruncated: digits.length > safeDigits || digits !== raw,
+    isTruncated: digits !== raw,
   };
 };
 
@@ -657,12 +653,16 @@ export const buildAbsentSelectOptions = (
     const sorted = [...filteredStudents].sort((a, b) => {
       const aVal = String(a.absent_number ?? a.absentNumber ?? "").trim();
       const bVal = String(b.absent_number ?? b.absentNumber ?? "").trim();
-      const numA = parseInt(aVal || "0", 10);
-      const numB = parseInt(bVal || "0", 10);
-      if (!isNaN(numA) && !isNaN(numB) && numA !== 0 && numB !== 0 && numA !== numB) {
-        return numA - numB;
+      const aIsDigits = /^\d+$/.test(aVal);
+      const bIsDigits = /^\d+$/.test(bVal);
+      if (aIsDigits && bIsDigits) {
+        const numA = parseInt(aVal, 10);
+        const numB = parseInt(bVal, 10);
+        if (numA !== numB) return numA - numB;
+      } else if (aIsDigits !== bIsDigits) {
+        return aIsDigits ? -1 : 1;
       }
-      return aVal.localeCompare(bVal);
+      return aVal.localeCompare(bVal, undefined, { numeric: true, sensitivity: "base" });
     });
 
     const seenValues = new Set<string>();
@@ -672,8 +672,9 @@ export const buildAbsentSelectOptions = (
       const raw = s.absent_number ?? s.absentNumber;
       if (raw == null) continue;
       const val = String(raw).trim();
-      if (!val || seenValues.has(val)) continue;
-      seenValues.add(val);
+      const dedupeKey = normalizeAbsentNumber(val) || val.toLowerCase();
+      if (!val || seenValues.has(dedupeKey)) continue;
+      seenValues.add(dedupeKey);
       options.push({
         value: val,
         label: val,

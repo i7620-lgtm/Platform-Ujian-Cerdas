@@ -914,7 +914,7 @@ export const sanitizeSvgElementInDom = (
           nameLower === "marker-end") &&
         /url\s*\(/i.test(val)
       ) {
-        const urlMatches = val.match(/url\s*\(\s*['"]?([^'")]+)['"]?\s*\)/gi) || [];
+        const urlMatches: string[] = val.match(/url\s*\(\s*['"]?([^'")]+)['"]?\s*\)/gi) || [];
         const hasUnsafeUrl = urlMatches.some((m) => {
           const inner = m.replace(/^url\s*\(\s*['"]?|['"]?\s*\)$/gi, "").trim();
           return !SAFE_INTERNAL_FRAGMENT_RE.test(inner);

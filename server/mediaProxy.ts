@@ -35,16 +35,36 @@ function isPrivateOrDisallowedIpv4(ip: string): boolean {
   return false;
 }
 
+function extractMappedIpv4FromIpv6(normalized: string): string | null {
+  const withoutZone = normalized.split("%")[0];
+  const mappedPrefixMatch = withoutZone.match(/^(?:::ffff:|(?:0{1,4}:){5}ffff:)(.+)$/i);
+  if (!mappedPrefixMatch) return null;
+
+  const tail = mappedPrefixMatch[1].trim();
+  if (net.isIPv4(tail)) {
+    return tail;
+  }
+
+  // Handle compressed/normalized hex form emitted by URL/DNS parsers (e.g. ::ffff:7f00:1, ::ffff:a9fe:a9fe)
+  const hexPair = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (hexPair) {
+    const high = parseInt(hexPair[1], 16);
+    const low = parseInt(hexPair[2], 16);
+    return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+  }
+
+  return null;
+}
+
 function isPrivateOrDisallowedIp(ip: string): boolean {
-  const normalized = ip.trim().toLowerCase();
+  const normalized = ip.trim().toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
   if (net.isIPv4(normalized)) {
     return isPrivateOrDisallowedIpv4(normalized);
   }
   if (net.isIPv6(normalized)) {
-    if (normalized.startsWith("::ffff:")) {
-      const mapped = normalized.slice(7);
-      if (net.isIPv4(mapped)) return isPrivateOrDisallowedIpv4(mapped);
-    }
+    const mappedIpv4 = extractMappedIpv4FromIpv6(normalized);
+    if (mappedIpv4) return isPrivateOrDisallowedIpv4(mappedIpv4);
+    if (normalized.startsWith("::ffff:")) return true; // Fail closed on unrecognized mapped forms
     if (normalized === "::" || normalized === "::1") return true;
     // fc00::/7 (Unique Local)
     if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true;
@@ -73,7 +93,8 @@ async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
     throw new Error("URL dengan kredensial tersemat tidak diizinkan.");
   }
 
-  const hostname = parsed.hostname.toLowerCase();
+  const rawHostname = parsed.hostname.toLowerCase();
+  const hostname = rawHostname.replace(/^\[|\]$/g, "");
   if (
     !hostname ||
     hostname === "localhost" ||
@@ -207,9 +228,8 @@ export async function fetchSafeExternalRasterImage(rawUrl: string): Promise<{
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
 
-    let response: globalThis.Response;
     try {
-      response = await fetch(currentUrl.toString(), {
+      const response = await fetch(currentUrl.toString(), {
         method: "GET",
         redirect: "manual",
         signal: controller.signal,
@@ -218,35 +238,35 @@ export async function fetchSafeExternalRasterImage(rawUrl: string): Promise<{
           "User-Agent": "UjianCerdas-MediaFetcher/1.0",
         },
       });
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location || hop === MAX_REDIRECTS) {
+          throw new Error("Pengalihan URL gambar ditolak.");
+        }
+        const nextResolved = new URL(location, currentUrl).toString();
+        currentUrl = await assertSafePublicUrl(nextResolved);
+        continue;
+      }
+
+      if (!response.ok) {
+        throw new Error(`Gagal mengunduh gambar (HTTP ${response.status}).`);
+      }
+
+      const buffer = await readLimitedBuffer(response, MAX_IMAGE_BYTES);
+      const mimeType = detectRasterImageMime(buffer);
+      if (!mimeType) {
+        throw new Error("Berkas eksternal bukan gambar raster yang valid atau berformat SVG terblokir.");
+      }
+
+      return {
+        dataUrl: `data:${mimeType};base64,${buffer.toString("base64")}`,
+        mimeType,
+        bytes: buffer.length,
+      };
     } finally {
       clearTimeout(timeout);
     }
-
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      if (!location || hop === MAX_REDIRECTS) {
-        throw new Error("Pengalihan URL gambar ditolak.");
-      }
-      const nextResolved = new URL(location, currentUrl).toString();
-      currentUrl = await assertSafePublicUrl(nextResolved);
-      continue;
-    }
-
-    if (!response.ok) {
-      throw new Error(`Gagal mengunduh gambar (HTTP ${response.status}).`);
-    }
-
-    const buffer = await readLimitedBuffer(response, MAX_IMAGE_BYTES);
-    const mimeType = detectRasterImageMime(buffer);
-    if (!mimeType) {
-      throw new Error("Berkas eksternal bukan gambar raster yang valid atau berformat SVG terblokir.");
-    }
-
-    return {
-      dataUrl: `data:${mimeType};base64,${buffer.toString("base64")}`,
-      mimeType,
-      bytes: buffer.length,
-    };
   }
 
   throw new Error("Gagal mengambil gambar eksternal.");

@@ -66,11 +66,21 @@ export const hasOnlyStubQuestions = (questions: unknown): boolean => {
   return questions.every((q) => isStubQuestion(q as Partial<Question>));
 };
 
+const INFO_QUESTION_TYPES = new Set(["INFO", "KETERANGAN", "INFORMASI"]);
+
+export const isInfoQuestionType = (q: unknown): boolean => {
+  if (!q || typeof q !== "object") return false;
+  const item = q as Partial<Question> & { type?: string };
+  const qType = String(item?.questionType || item?.type || "")
+    .toUpperCase()
+    .trim();
+  return INFO_QUESTION_TYPES.has(qType);
+};
+
 export const hasScorableExamQuestions = (questions: unknown): boolean => {
   if (!Array.isArray(questions) || questions.length === 0) return false;
   return questions.some((q) => {
     const item = q as Partial<Question> & { type?: string };
-    const qType = String(item?.questionType || item?.type || "").toUpperCase().trim();
-    return qType !== "INFO" && !isStubQuestion(item);
+    return !isInfoQuestionType(item) && !isStubQuestion(item);
   });
 };

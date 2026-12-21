@@ -37,47 +37,48 @@ interface TeacherProfileModalProps {
   onComplete: (updatedProfile: TeacherProfile) => void;
 }
 
-export const TeacherProfileModal: React.FC<TeacherProfileModalProps> = ({
-  isOpen,
+const TeacherProfileModalContent: React.FC<TeacherProfileModalProps> = ({
   onClose,
   profile,
   onComplete,
 }) => {
   // 1. Identitas Guru
-  const [fullName, setFullName] = useState("");
-  const [nip, setNip] = useState("");
-  const [nipType, setNipType] = useState<NipType>("NIP");
+  const [fullName, setFullName] = useState(
+    () => (profile.fullName === "Pengguna" ? "" : profile.fullName || ""),
+  );
+  const [nip, setNip] = useState(() => profile.nip || "");
+  const [nipType, setNipType] = useState<NipType>(() => profile.nipType || "NIP");
 
   // 2. Kepala Sekolah
-  const [headmasterName, setHeadmasterName] = useState("");
-  const [headmasterNip, setHeadmasterNip] = useState("");
-  const [headmasterNipType, setHeadmasterNipType] = useState<NipType>("NIP");
+  const [headmasterName, setHeadmasterName] = useState(() => profile.headmasterName || "");
+  const [headmasterNip, setHeadmasterNip] = useState(() => profile.headmasterNip || "");
+  const [headmasterNipType, setHeadmasterNipType] = useState<NipType>(() => profile.headmasterNipType || "NIP");
 
   // 3. Instansi Pendidikan & Kop Sekolah
-  const [school, setSchool] = useState("");
-  const [npsn, setNpsn] = useState("");
-  const [dinasPendidikan, setDinasPendidikan] = useState("");
-  const [alamatSekolah, setAlamatSekolah] = useState("");
-  const [desaKelurahan, setDesaKelurahan] = useState("");
-  const [kecamatan, setKecamatan] = useState("");
-  const [regency, setRegency] = useState("");
-  const [provinsi, setProvinsi] = useState("");
-  const [kodePos, setKodePos] = useState("");
-  const [emailSekolah, setEmailSekolah] = useState("");
-  const [teleponSekolah, setTeleponSekolah] = useState("");
-  const [websiteSekolah, setWebsiteSekolah] = useState("");
-  const [faksimile, setFaksimile] = useState("");
-  const [logoSekolahUrl, setLogoSekolahUrl] = useState("");
-  const [logoDinasUrl, setLogoDinasUrl] = useState("");
-  const [isAksaraBaliActive, setIsAksaraBaliActive] = useState<boolean>(true);
-  const [aksaraBaliPemda, setAksaraBaliPemda] = useState("");
-  const [aksaraBaliDinas, setAksaraBaliDinas] = useState("");
-  const [aksaraBaliSekolah, setAksaraBaliSekolah] = useState("");
-  const [aksaraBaliAlamat, setAksaraBaliAlamat] = useState("");
-  const [kopDividerStyle, setKopDividerStyle] = useState<"double" | "single" | "bold">("double");
+  const [school, setSchool] = useState(() => (profile.school === "-" ? "" : profile.school || ""));
+  const [npsn, setNpsn] = useState(() => profile.npsn || "");
+  const [dinasPendidikan, setDinasPendidikan] = useState(() => profile.dinasPendidikan || "DINAS PENDIDIKAN KEPEMUDAAN DAN OLAHRAGA");
+  const [alamatSekolah, setAlamatSekolah] = useState(() => profile.alamatSekolah || "");
+  const [desaKelurahan, setDesaKelurahan] = useState(() => profile.desaKelurahan || "");
+  const [kecamatan, setKecamatan] = useState(() => profile.kecamatan || "");
+  const [regency, setRegency] = useState(() => (profile.regency === "-" ? "" : profile.regency || ""));
+  const [provinsi, setProvinsi] = useState(() => profile.provinsi || "Bali");
+  const [kodePos, setKodePos] = useState(() => profile.kodePos || "");
+  const [emailSekolah, setEmailSekolah] = useState(() => profile.emailSekolah || "");
+  const [teleponSekolah, setTeleponSekolah] = useState(() => profile.teleponSekolah || "");
+  const [websiteSekolah, setWebsiteSekolah] = useState(() => profile.websiteSekolah || "");
+  const [faksimile, setFaksimile] = useState(() => profile.faksimile || "");
+  const [logoSekolahUrl, setLogoSekolahUrl] = useState(() => profile.logoSekolahUrl || "");
+  const [logoDinasUrl, setLogoDinasUrl] = useState(() => profile.logoDinasUrl || "");
+  const [isAksaraBaliActive, setIsAksaraBaliActive] = useState<boolean>(() => profile.isAksaraBaliActive ?? true);
+  const [aksaraBaliPemda, setAksaraBaliPemda] = useState(() => profile.aksaraBaliPemda || "");
+  const [aksaraBaliDinas, setAksaraBaliDinas] = useState(() => profile.aksaraBaliDinas || "");
+  const [aksaraBaliSekolah, setAksaraBaliSekolah] = useState(() => profile.aksaraBaliSekolah || "");
+  const [aksaraBaliAlamat, setAksaraBaliAlamat] = useState(() => profile.aksaraBaliAlamat || "");
+  const [kopDividerStyle, setKopDividerStyle] = useState<"double" | "single" | "bold">(() => profile.kopDividerStyle || "double");
 
   // 4. Kredensial Akun
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => profile.email || "");
   const [newPassword, setNewPassword] = useState("");
 
   // States
@@ -87,49 +88,6 @@ export const TeacherProfileModal: React.FC<TeacherProfileModalProps> = ({
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
   const bodyScrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (isOpen && profile) {
-      setFullName(profile.fullName === "Pengguna" ? "" : profile.fullName || "");
-      setNip(profile.nip || "");
-      setNipType(profile.nipType || "NIP");
-
-      setHeadmasterName(profile.headmasterName || "");
-      setHeadmasterNip(profile.headmasterNip || "");
-      setHeadmasterNipType(profile.headmasterNipType || "NIP");
-
-      setSchool(profile.school === "-" ? "" : profile.school || "");
-      setNpsn(profile.npsn || "");
-      setDinasPendidikan(profile.dinasPendidikan || "DINAS PENDIDIKAN KEPEMUDAAN DAN OLAHRAGA");
-      setAlamatSekolah(profile.alamatSekolah || "");
-      setDesaKelurahan(profile.desaKelurahan || "");
-      setKecamatan(profile.kecamatan || "");
-      setRegency(profile.regency === "-" ? "" : profile.regency || "");
-      setProvinsi(profile.provinsi || "Bali");
-      setKodePos(profile.kodePos || "");
-      setEmailSekolah(profile.emailSekolah || "");
-      setTeleponSekolah(profile.teleponSekolah || "");
-      setWebsiteSekolah(profile.websiteSekolah || "");
-      setFaksimile(profile.faksimile || "");
-      setLogoSekolahUrl(profile.logoSekolahUrl || "");
-      setLogoDinasUrl(profile.logoDinasUrl || "");
-      setIsAksaraBaliActive(profile.isAksaraBaliActive ?? true);
-      setAksaraBaliPemda(profile.aksaraBaliPemda || "");
-      setAksaraBaliDinas(profile.aksaraBaliDinas || "");
-      setAksaraBaliSekolah(profile.aksaraBaliSekolah || "");
-      setAksaraBaliAlamat(profile.aksaraBaliAlamat || "");
-      setKopDividerStyle(profile.kopDividerStyle || "double");
-
-      setEmail(profile.email || "");
-      setNewPassword("");
-      setError("");
-      setSuccessMsg("");
-      setIsLoading(false);
-      setUploadingLogo(null);
-    }
-  }, [isOpen, profile]);
-
-  if (!isOpen) return null;
 
   // Handle Cloudinary upload for logos with outer background transparency
   const handleUploadLogo = async (
@@ -907,4 +865,9 @@ export const TeacherProfileModal: React.FC<TeacherProfileModalProps> = ({
     </div>,
     document.body,
   );
+};
+
+export const TeacherProfileModal: React.FC<TeacherProfileModalProps> = (props) => {
+  if (!props.isOpen) return null;
+  return <TeacherProfileModalContent {...props} />;
 };

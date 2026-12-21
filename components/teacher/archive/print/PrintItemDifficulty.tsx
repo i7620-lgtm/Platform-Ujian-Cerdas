@@ -1,6 +1,7 @@
 import React from "react";
 import type { Exam, Result } from "../../../../types";
 import { evaluateQuestionAnswerStatus, isAnswerMatch, parseList, sanitizeHtml } from "../../examUtils";
+import { isStudentSubmissionBlank } from "../archivePrintUtils";
 import { renderMathInHtml } from "../../../../utils/mathRenderer";
 
 const renderPrintHtml = (raw?: string): string =>
@@ -31,6 +32,9 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
   questionAnalysisData,
   pageBreakBefore = false,
 }) => {
+  const activeResults = results.filter((r) => !isStudentSubmissionBlank(r, exam.questions));
+  const denominator = activeResults.length > 0 ? activeResults.length : results.length;
+
   return (
     <div className={`mb-4 ${pageBreakBefore ? "break-before-page pt-4" : "pt-2"}`}>
       <h3 className="font-bold text-sm uppercase tracking-wider mb-2 border-l-4 border-slate-800 pl-2 break-after-avoid">
@@ -84,8 +88,8 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
                   0,
                 );
                 const pct =
-                  results.length > 0
-                    ? Math.round((count / results.length) * 100)
+                  denominator > 0
+                    ? Math.round((count / denominator) * 100)
                     : 0;
                 const isCorrect =
                   (originalQ?.questionType === "MULTIPLE_CHOICE" &&
@@ -112,8 +116,8 @@ export const PrintItemDifficulty: React.FC<PrintItemDifficultyProps> = ({
                 .map(([ans, count]) => {
                   const numCount = count as number;
                   const pct =
-                    results.length > 0
-                      ? Math.round((numCount / results.length) * 100)
+                    denominator > 0
+                      ? Math.round((numCount / denominator) * 100)
                       : 0;
 
                   let displayAns = ans;

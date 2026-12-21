@@ -21,12 +21,30 @@ describe("School Self-Registration & Invitation Session Flow", () => {
 
   it("validates and normalizes registration request and rejects invalid date or time", () => {
     const config: ExamConfig = {
+      examMode: "UJIAN",
       subject: "Matematika",
+      classLevel: "12",
+      examType: "UH",
+      description: "Evaluasi",
+      date: "2026-12-01",
       startDate: "2026-12-01",
       endDate: "2026-12-10",
       startTime: "08:00",
       endTime: "10:00",
+      timeLimit: 60,
       timezone: "WITA",
+      allowRetakes: false,
+      detectBehavior: false,
+      autoSubmitInactive: false,
+      autoSaveInterval: 10,
+      shuffleQuestions: false,
+      shuffleAnswers: false,
+      continueWithPermission: false,
+      showResultToStudent: true,
+      showCorrectAnswer: false,
+      enablePublicStream: false,
+      disableRealtime: false,
+      trackLocation: false,
     };
 
     const emptySchool = validateAndNormalizeSchoolRegistration(
@@ -110,10 +128,10 @@ describe("School Self-Registration & Invitation Session Flow", () => {
       schoolName: "SMAN 1 Denpasar",
       classes: ["XII MIPA 1", "XII MIPA 2", "XII IPS 1"],
       students: [
-        { fullName: "Siswa 1", className: "XII MIPA 1", absentNumber: "1" },
-        { fullName: "Siswa 2", className: "XII MIPA 1", absentNumber: "2" },
-        { fullName: "Siswa 3", className: "XII MIPA 2", absentNumber: "1" },
-        { fullName: "Siswa 4", className: "XII IPS 1", absentNumber: "1" },
+        { schoolName: "SMAN 1 Denpasar", fullName: "Siswa 1", className: "XII MIPA 1", absentNumber: "1" },
+        { schoolName: "SMAN 1 Denpasar", fullName: "Siswa 2", className: "XII MIPA 1", absentNumber: "2" },
+        { schoolName: "SMAN 1 Denpasar", fullName: "Siswa 3", className: "XII MIPA 2", absentNumber: "1" },
+        { schoolName: "SMAN 1 Denpasar", fullName: "Siswa 4", className: "XII IPS 1", absentNumber: "1" },
       ],
       assignments: {
         "XII MIPA 1": {
@@ -217,7 +235,6 @@ describe("School Self-Registration & Invitation Session Flow", () => {
 
     // 4. Invitation view parsing must show exactly ONE session for SMAN 1 Denpasar
     const examSnapshot: Exam = {
-      id: "exam_1",
       code: "PHYS101",
       authorId: "teacher_1",
       authorSchool: "Pusat Ujian",
@@ -285,7 +302,6 @@ describe("School Self-Registration & Invitation Session Flow", () => {
     expect(merged.dailySessions.length).toBe(0);
 
     const examSnapshot: Exam = {
-      id: "exam_2",
       code: "BIO202",
       authorId: "teacher_1",
       config: merged as ExamConfig,
@@ -406,7 +422,7 @@ describe("School Self-Registration & Invitation Session Flow", () => {
     const summary = buildRegistrationReviewSummary({
       schoolName: "SMAN 4 Bandung",
       classes: ["XI MIPA 1"],
-      students: [{ fullName: "Andi", className: "XI MIPA 1", absentNumber: "1" }],
+      students: [{ schoolName: "SMAN 4 Bandung", fullName: "Andi", className: "XI MIPA 1", absentNumber: "1" }],
       assignments: {
         "XI MIPA 1": {
           mode: "existing",

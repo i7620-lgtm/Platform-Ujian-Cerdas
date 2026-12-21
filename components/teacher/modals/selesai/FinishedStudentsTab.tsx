@@ -88,9 +88,12 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
 
-  useEffect(() => {
+  const filterKey = `${selectedClass}_${searchQuery}`;
+  const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
+  if (filterKey !== prevFilterKey) {
+    setPrevFilterKey(filterKey);
     setCurrentPage(1);
-  }, [selectedClass, searchQuery]);
+  }
 
   const absentDigitResolver = useMemo(
     () =>
@@ -126,11 +129,9 @@ export const FinishedStudentsTab: React.FC<FinishedStudentsTabProps> = ({
   const totalPages = Math.max(1, Math.ceil(totalFilteredCount / PAGE_SIZE));
   const safeCurrentPage = Math.min(currentPage, totalPages);
 
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages);
-    }
-  }, [currentPage, totalPages]);
+  if (currentPage > totalPages) {
+    setCurrentPage(totalPages);
+  }
 
   const paginatedResults = useMemo(() => {
     const start = (safeCurrentPage - 1) * PAGE_SIZE;

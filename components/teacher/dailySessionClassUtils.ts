@@ -414,7 +414,7 @@ export const buildClonedExamConfig = <TConfig extends Record<string, any>>(
   sourceConfig: TConfig | null | undefined,
   localDate: string,
   localTomorrow: string,
-): Record<string, any> => {
+): TConfig => {
   const rawConfig = JSON.parse(JSON.stringify(sourceConfig || {}));
   delete rawConfig.code;
   delete rawConfig.examCode;
@@ -432,7 +432,7 @@ export const buildClonedExamConfig = <TConfig extends Record<string, any>>(
     registeredStudents: [],
     dailySessions: [],
     enableDailyWindow: false,
-  };
+  } as TConfig;
 };
 
 

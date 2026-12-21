@@ -1,4 +1,4 @@
-import type { ArchiveTab, Exam, Result } from "../../../types";
+import type { ArchiveTab, Exam, Question, Result } from "../../../types";
 import { hydrateMathInContainer } from "../../../utils/mathRenderer";
 import {
   compareClassNames,
@@ -6,8 +6,27 @@ import {
   normalizeClassToken,
 } from "../../../utils/studentIdentity";
 import { checkAnswerStatus, getCalculatedStats } from "./archiveUtils";
-import { analyzeQuestionTypePerformance, calculateAggregateStats } from "../examUtils";
+import {
+  analyzeQuestionTypePerformance,
+  calculateAggregateStats,
+  parseValidKkmValue,
+} from "../examUtils";
 import type { ClassAnalysisPrintItem } from "./print/PrintClassAnalysisTable";
+
+export const resolveStudentClassRaw = (
+  student:
+    | Result["student"]
+    | (Result["student"] & { className?: string; class_name?: string })
+    | null
+    | undefined,
+): string => {
+  if (!student) return "";
+  const legacy = student as Result["student"] & {
+    className?: string;
+    class_name?: string;
+  };
+  return String(student.class || legacy.className || legacy.class_name || "").trim();
+};
 
 export interface ArchivePrintTabMeta {
   tab: ArchiveTab;
@@ -66,6 +85,8 @@ export interface ArchiveStatsSnapshot {
   highestScore: number;
   lowestScore: number;
   totalStudents: number;
+  activeStudents?: number;
+  unattemptedStudents?: number;
   averageCompletionTime: number;
   categoryStats: { name: string; percentage: number }[];
   levelStats: { name: string; percentage: number }[];
@@ -174,7 +195,7 @@ export function extractArchiveClassOptions(results: Result[]): ArchiveClassOptio
   for (const r of results) {
     const schoolName = r.student.schoolName || "Tanpa Sekolah";
     const className =
-      extractCleanClassLabel(r.student.class || r.student.className, r.student.schoolName) ||
+      extractCleanClassLabel(resolveStudentClassRaw(r.student), r.student.schoolName) ||
       "Tanpa Kelas";
     const classToken = normalizeClassToken(className) || className.toLowerCase();
     const key = `${schoolName}___${classToken}`;
@@ -372,7 +393,7 @@ export function resolveActiveAiSubTabContext(params: {
     const className = match[2];
     const scopedResults = allResults.filter((r) => {
       const rSchool = r.student.schoolName || authorSchool || "ALL";
-      const rClass = String(r.student.class || r.student.className || "").trim();
+      const rClass = resolveStudentClassRaw(r.student);
       const matchSchool = schoolName === "ALL" || rSchool === schoolName;
       return matchSchool && rClass === className;
     });
@@ -399,26 +420,139 @@ export function resolveActiveAiSubTabContext(params: {
   };
 }
 
+export function isStudentSubmissionBlank(
+  result: Result,
+  scorableQuestions?: Question[],
+): boolean {
+  if (!result) return true;
+  const answers = result.answers;
+  if (!answers || typeof answers !== "object") return true;
+
+  if (scorableQuestions && scorableQuestions.length > 0) {
+    const scorable = scorableQuestions.filter(
+      (q) => q.questionType !== "INFO" && q.questionType !== "QUESTIONNAIRE",
+    );
+    if (scorable.length > 0) {
+      return scorable.every((q) => {
+        const val = answers[q.id];
+        if (val === undefined || val === null) return true;
+        const str = String(val).trim();
+        if (str === "" || str === "[]" || str === "{}") return true;
+        return false;
+      });
+    }
+  }
+
+  const keys = Object.keys(answers).filter((k) => !k.startsWith("_"));
+  if (keys.length === 0) return true;
+
+  return keys.every((k) => {
+    const val = answers[k];
+    if (val === undefined || val === null) return true;
+    const str = String(val).trim();
+    return str === "" || str === "[]" || str === "{}";
+  });
+}
+
+export function resolveParticipantSchoolLabel(
+  exam: Exam,
+  results: Result[],
+): string {
+  if (!results || results.length === 0) return "-";
+  const schools = Array.from(
+    new Set(
+      results
+        .map((r) => (r.student.schoolName || "").trim())
+        .filter((s) => s.length > 0 && s !== "-" && s.toLowerCase() !== "tanpa sekolah"),
+    ),
+  );
+  if (schools.length === 0) {
+    return exam.authorSchool || "-";
+  }
+  if (schools.length <= 3) {
+    return schools.join(", ");
+  }
+  return `${schools.slice(0, 3).join(", ")}, dkk. (${schools.length} Sekolah)`;
+}
+
+export function resolveClassSessionBreakdown(
+  results: Result[],
+): Array<{
+  className: string;
+  schoolName: string;
+  studentCount: number;
+  activeCount: number;
+  unattemptedCount: number;
+}> {
+  if (!results || results.length === 0) return [];
+  const classMap = new Map<
+    string,
+    {
+      className: string;
+      schoolName: string;
+      studentCount: number;
+      activeCount: number;
+      unattemptedCount: number;
+    }
+  >();
+
+  for (const r of results) {
+    const schoolName = r.student.schoolName || "Tanpa Sekolah";
+    const cleanLabel =
+      extractCleanClassLabel(resolveStudentClassRaw(r.student), schoolName) ||
+      "Tanpa Kelas";
+    const key = `${schoolName}___${cleanLabel}`;
+    const unattempted = isStudentSubmissionBlank(r);
+    const existing = classMap.get(key);
+    if (existing) {
+      existing.studentCount += 1;
+      if (unattempted) existing.unattemptedCount += 1;
+      else existing.activeCount += 1;
+    } else {
+      classMap.set(key, {
+        className: cleanLabel,
+        schoolName,
+        studentCount: 1,
+        activeCount: unattempted ? 0 : 1,
+        unattemptedCount: unattempted ? 1 : 0,
+      });
+    }
+  }
+
+  return Array.from(classMap.values()).sort((a, b) =>
+    compareClassNames(a.className, b.className, a.schoolName, b.schoolName),
+  );
+}
+
 export function buildArchiveStatsSnapshot(
   exam: Exam,
   targetResults: Result[],
   studentStatsMap?: StudentStatsMap,
 ): ArchiveStatsSnapshot {
+  const isUnattempted = (r: Result) => isStudentSubmissionBlank(r, exam.questions);
+  const activeResults = targetResults.filter((r) => !isUnattempted(r));
+  const unattemptedResults = targetResults.filter((r) => isUnattempted(r));
+
   const totalStudents = targetResults.length;
-  const scores = targetResults.map(
+  const activeStudents = activeResults.length;
+  const unattemptedStudents = unattemptedResults.length;
+
+  const kkmVal = parseValidKkmValue(exam.config?.kkm);
+
+  const activeScores = activeResults.map(
     (r) =>
       Math.round(
         Number(studentStatsMap?.get(r.student.studentId)?.score ?? r.score ?? 0),
       ) || 0,
   );
   const averageScore =
-    totalStudents > 0
-      ? Math.round(scores.reduce((acc, s) => acc + s, 0) / totalStudents) || 0
+    activeStudents > 0
+      ? Math.round(activeScores.reduce((acc, s) => acc + s, 0) / activeStudents) || 0
       : 0;
-  const highestScore = totalStudents > 0 ? Math.max(...scores) : 0;
-  const lowestScore = totalStudents > 0 ? Math.min(...scores) : 0;
+  const highestScore = activeStudents > 0 ? Math.max(...activeScores) : 0;
+  const lowestScore = activeStudents > 0 ? Math.min(...activeScores) : 0;
 
-  const validTimes = targetResults
+  const validTimes = activeResults
     .map((r) =>
       r.completionTime !== undefined && r.completionTime !== null
         ? r.completionTime
@@ -435,8 +569,14 @@ export function buildArchiveStatsSnapshot(
     new Set(targetResults.map((r) => r.student.schoolName || "Tanpa Sekolah")),
   ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
 
-  const { categoryStats, levelStats } = calculateAggregateStats(exam, targetResults);
-  const questionTypeStats = analyzeQuestionTypePerformance(exam, targetResults);
+  const { categoryStats, levelStats } = calculateAggregateStats(
+    exam,
+    activeResults.length > 0 ? activeResults : targetResults,
+  );
+  const questionTypeStats = analyzeQuestionTypePerformance(
+    exam,
+    activeResults.length > 0 ? activeResults : targetResults,
+  );
 
   const nonInfoQuestions = exam.questions.filter((q) => q.questionType !== "INFO");
   const questionAnalysisData = nonInfoQuestions.map((q) => {
@@ -454,7 +594,11 @@ export function buildArchiveStatsSnapshot(
     return {
       id: q.id,
       correctRate:
-        totalStudents > 0 ? Math.round((correctCount / totalStudents) * 100) : 0,
+        activeStudents > 0
+          ? Math.round((correctCount / activeStudents) * 100)
+          : totalStudents > 0
+            ? Math.round((correctCount / totalStudents) * 100)
+            : 0,
       distribution: answerCounts,
       options: q.questionType === "MULTIPLE_CHOICE" ? q.options : undefined,
     };
@@ -468,7 +612,7 @@ export function buildArchiveStatsSnapshot(
     const classMap = new Map<string, { label: string; rows: Result[] }>();
     for (const r of schoolResults) {
       const cleanLabel =
-        extractCleanClassLabel(r.student.class || r.student.className, r.student.schoolName) ||
+        extractCleanClassLabel(resolveStudentClassRaw(r.student), r.student.schoolName) ||
         "Tanpa Kelas";
       const tok = normalizeClassToken(cleanLabel) || cleanLabel.toLowerCase();
       const entry = classMap.get(tok);
@@ -484,41 +628,53 @@ export function buildArchiveStatsSnapshot(
     );
 
     for (const { label: className, rows: classResults } of sortedClasses) {
-      const classScores = classResults.map(
+      const activeClassResults = classResults.filter((r) => !isUnattempted(r));
+      const unattemptedClassCount = classResults.length - activeClassResults.length;
+      const classScores = activeClassResults.map(
         (r) =>
           Math.round(
             Number(studentStatsMap?.get(r.student.studentId)?.score ?? r.score ?? 0),
           ) || 0,
       );
-      const classTimes = classResults
+      const classTimes = activeClassResults
         .map((r) => studentStatsMap?.get(r.student.studentId)?.duration ?? (r.completionTime || 0))
         .filter((t) => t > 0);
       const avg =
-        classResults.length > 0
-          ? Math.round(classScores.reduce((a, b) => a + b, 0) / classResults.length) || 0
+        activeClassResults.length > 0
+          ? Math.round(classScores.reduce((a, b) => a + b, 0) / activeClassResults.length) || 0
           : 0;
       const avgTime =
         classTimes.length > 0
           ? Math.round(classTimes.reduce((a, b) => a + b, 0) / classTimes.length)
           : 0;
-      const min = classResults.length > 0 ? Math.min(...classScores) : 0;
-      const max = classResults.length > 0 ? Math.max(...classScores) : 0;
-      const kkm = exam.config.kkm || 75;
-      const passCount = classScores.filter((s) => s >= kkm).length;
+      const min = activeClassResults.length > 0 ? Math.min(...classScores) : 0;
+      const max = activeClassResults.length > 0 ? Math.max(...classScores) : 0;
+
+      const passCount =
+        kkmVal !== undefined
+          ? classScores.filter((s) => s >= kkmVal).length
+          : undefined;
       const passRate =
-        classResults.length > 0 ? Math.round((passCount / classResults.length) * 100) : 0;
+        kkmVal !== undefined && activeClassResults.length > 0
+          ? Math.round((passCount! / activeClassResults.length) * 100)
+          : undefined;
 
       classAnalysisData.push({
         schoolName,
         className,
         studentCount: classResults.length,
+        activeCount: activeClassResults.length,
+        unattemptedCount: unattemptedClassCount,
         averageScore: avg,
         averageTime: avgTime,
         lowestScore: min,
         highestScore: max,
         passRate,
         passCount,
-        questionTypeStats: analyzeQuestionTypePerformance(exam, classResults),
+        questionTypeStats: analyzeQuestionTypePerformance(
+          exam,
+          activeClassResults.length > 0 ? activeClassResults : classResults,
+        ),
       });
     }
   }
@@ -528,6 +684,8 @@ export function buildArchiveStatsSnapshot(
     highestScore,
     lowestScore,
     totalStudents,
+    activeStudents,
+    unattemptedStudents,
     averageCompletionTime,
     categoryStats,
     levelStats,
@@ -688,7 +846,7 @@ function resolveAiReportsForBundle(params: {
       const clsTok = normalizeClassToken(parsed.className) || parsed.className.toLowerCase();
       const scoped = bundleResults.filter((r) => {
         const rClean =
-          extractCleanClassLabel(r.student.class || r.student.className, r.student.schoolName) ||
+          extractCleanClassLabel(resolveStudentClassRaw(r.student), r.student.schoolName) ||
           "Tanpa Kelas";
         const rTok = normalizeClassToken(rClean) || rClean.toLowerCase();
         return rClean === parsed.className || rTok === clsTok;
@@ -961,7 +1119,7 @@ export function resolveArchivePrintBundles(params: {
       const classResults = allResults.filter((r) => {
         const rSchool = r.student.schoolName || "Tanpa Sekolah";
         const rClean =
-          extractCleanClassLabel(r.student.class || r.student.className, r.student.schoolName) ||
+          extractCleanClassLabel(resolveStudentClassRaw(r.student), r.student.schoolName) ||
           "Tanpa Kelas";
         const rTok = normalizeClassToken(rClean) || rClean.toLowerCase();
         return rSchool === clsOption.schoolName && rTok === clsOption.classToken;

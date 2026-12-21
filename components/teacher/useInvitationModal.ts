@@ -130,13 +130,32 @@ export const useInvitationModal = ({
               return r.json();
             })
             .catch(() => null),
-          supabase
-            .from("registered_students")
-            .select("school_name, class_name, student_name, absent_number")
-            .eq("exam_code", targetCode)
-            .limit(2500)
-            .then((res) => (Array.isArray(res.data) ? res.data : []))
-            .catch(() => []),
+          (async () => {
+            try {
+              const PAGE_SIZE = 1000;
+              const allRows: Array<{
+                school_name?: string | null;
+                class_name?: string | null;
+                student_name?: string | null;
+                absent_number?: string | null;
+              }> = [];
+              let from = 0;
+              while (true) {
+                const { data, error } = await supabase
+                  .from("registered_students")
+                  .select("school_name, class_name, student_name, absent_number")
+                  .eq("exam_code", targetCode)
+                  .range(from, from + PAGE_SIZE - 1);
+                if (error || !Array.isArray(data) || data.length === 0) break;
+                allRows.push(...data);
+                if (data.length < PAGE_SIZE) break;
+                from += data.length;
+              }
+              return allRows;
+            } catch {
+              return [];
+            }
+          })(),
         ]);
 
         let serverConfig: Record<string, any> | null =

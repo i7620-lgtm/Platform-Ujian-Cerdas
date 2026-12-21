@@ -283,7 +283,7 @@ describe("Exam Question Persistence, Archive Safety & Recovery", () => {
       correctAnswers: 10 + (i % 10),
       totalQuestions: 20,
       completionTime: 420,
-      timestamp: "2026-12-13T09:00:00.000Z",
+      timestamp: Date.parse("2026-12-13T09:00:00.000Z"),
     }));
 
     const calculatedScores = students33.map((r) => getCalculatedStats(r, brokenExam));
@@ -323,7 +323,7 @@ describe("Exam Question Persistence, Archive Safety & Recovery", () => {
         correctAnswers: 2,
         totalQuestions: 2,
         completionTime: 300,
-        timestamp: "2026-12-13T09:00:00.000Z",
+        timestamp: Date.parse("2026-12-13T09:00:00.000Z"),
       },
     ];
 

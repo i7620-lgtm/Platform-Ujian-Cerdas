@@ -81,11 +81,19 @@ const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
 };
 
 const BAR_CHART_MARGIN = { top: 30, right: 25, left: -10, bottom: 5 };
+const EMPTY_LABELS: string[] = [];
+const EMPTY_DATASETS: ChartData["datasets"] = [];
 
 export const ChartRenderer: React.FC<ChartRendererProps> = ({ data, isLightbox = false }) => {
   const { type, title } = data;
-  const labels = Array.isArray(data.labels) ? data.labels : [];
-  const datasets = Array.isArray(data.datasets) ? data.datasets : [];
+  const labels = React.useMemo(
+    () => (Array.isArray(data.labels) ? data.labels : EMPTY_LABELS),
+    [data.labels],
+  );
+  const datasets = React.useMemo(
+    () => (Array.isArray(data.datasets) ? data.datasets : EMPTY_DATASETS),
+    [data.datasets],
+  );
   const isMobile = useIsMobileViewport();
 
   const legendItems = React.useMemo(() => {

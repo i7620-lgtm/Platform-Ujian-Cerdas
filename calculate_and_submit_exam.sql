@@ -93,7 +93,12 @@ DECLARE
     v_img_opt TEXT;
     v_plain_ans TEXT;
     v_plain_opt TEXT;
-    v_idx INT;
+    v_plain_item TEXT;
+    v_ans_idx INT := -1;
+    v_opt_idx INT := -1;
+    v_scan_idx INT;
+    v_opt_len INT;
+    v_direct_idx INT;
 BEGIN
     IF ans IS NULL OR opt IS NULL OR TRIM(ans) = '' OR TRIM(opt) = '' THEN
         RETURN FALSE;
@@ -110,9 +115,9 @@ BEGIN
         RETURN TRUE;
     END IF;
 
-    -- Hapus prefix "A. ", "B) ", dsb.
-    v_strip_ans := TRIM(REGEXP_REPLACE(v_norm_ans, '^[A-Za-z0-9]+[\.\)]\s*', ''));
-    v_strip_opt := TRIM(REGEXP_REPLACE(v_norm_opt, '^[A-Za-z0-9]+[\.\)]\s*', ''));
+    -- Hapus prefix opsi "A. ", "B) ", "1. ", dsb. tanpa memotong angka desimal (mis. 1.5, 12.25)
+    v_strip_ans := TRIM(REGEXP_REPLACE(v_norm_ans, '^[A-Ea-e1-5](\.\s+|\)\s*)', ''));
+    v_strip_opt := TRIM(REGEXP_REPLACE(v_norm_opt, '^[A-Ea-e1-5](\.\s+|\)\s*)', ''));
     IF v_strip_ans = v_strip_opt AND LENGTH(v_strip_ans) > 0 THEN
         RETURN TRUE;
     END IF;
@@ -131,32 +136,71 @@ BEGIN
         RETURN TRUE;
     END IF;
 
-    -- Pemetaan huruf opsi (A-E) atau indeks (0-4) ke isi opsi sebenarnya
+    -- Pemetaan huruf opsi (A-E) atau indeks (0-4) ke isi opsi sebenarnya,
+    -- dengan prioritas pencocokan langsung ke teks opsi (cegah "2" pada opsi ["1","2","3","4"] dianggap indeks 2)
     IF opts IS NOT NULL AND jsonb_typeof(opts) = 'array' AND jsonb_array_length(opts) > 0 THEN
-        v_plain_ans := TRIM(REGEXP_REPLACE(ans, '<[^>]*>', '', 'g'));
-        v_idx := -1;
-        IF v_plain_ans ~ '^[A-Ea-e]$' THEN
-            v_idx := ASCII(UPPER(v_plain_ans)) - 65;
-        ELSIF v_plain_ans ~ '^[0-4]$' THEN
-            v_idx := v_plain_ans::INT;
+        v_opt_len := jsonb_array_length(opts);
+        v_plain_ans := TRIM(REGEXP_REPLACE(REGEXP_REPLACE(ans, '<[^>]*>', '', 'g'), '(&nbsp;|\u00A0)', ' ', 'gi'));
+        v_plain_opt := TRIM(REGEXP_REPLACE(REGEXP_REPLACE(opt, '<[^>]*>', '', 'g'), '(&nbsp;|\u00A0)', ' ', 'gi'));
+
+        IF v_plain_ans ~ '^[0-4]$' OR v_plain_ans ~ '^[A-Ea-e][\.\)]?$' THEN
+            v_direct_idx := -1;
+            FOR v_scan_idx IN 0 .. (v_opt_len - 1) LOOP
+                v_plain_item := TRIM(REGEXP_REPLACE(REGEXP_REPLACE(COALESCE(opts->>v_scan_idx, ''), '<[^>]*>', '', 'g'), '(&nbsp;|\u00A0)', ' ', 'gi'));
+                IF LOWER(v_plain_item) = LOWER(v_plain_ans) THEN
+                    v_direct_idx := v_scan_idx;
+                    EXIT;
+                END IF;
+            END LOOP;
+
+            IF v_direct_idx >= 0 THEN
+                v_ans_idx := v_direct_idx;
+            ELSIF v_plain_ans ~ '^[A-Ea-e][\.\)]?$' THEN
+                v_ans_idx := ASCII(UPPER(LEFT(v_plain_ans, 1))) - 65;
+            ELSIF v_plain_ans ~ '^[0-4]$' THEN
+                v_ans_idx := v_plain_ans::INT;
+            END IF;
+
+            IF v_ans_idx < 0 OR v_ans_idx >= v_opt_len THEN
+                v_ans_idx := -1;
+            END IF;
         END IF;
 
-        IF v_idx >= 0 AND v_idx < jsonb_array_length(opts) THEN
-            IF public._uc_answer_match(opts->>v_idx, opt, q_type, NULL) THEN
+        IF v_plain_opt ~ '^[0-4]$' OR v_plain_opt ~ '^[A-Ea-e][\.\)]?$' THEN
+            v_direct_idx := -1;
+            FOR v_scan_idx IN 0 .. (v_opt_len - 1) LOOP
+                v_plain_item := TRIM(REGEXP_REPLACE(REGEXP_REPLACE(COALESCE(opts->>v_scan_idx, ''), '<[^>]*>', '', 'g'), '(&nbsp;|\u00A0)', ' ', 'gi'));
+                IF LOWER(v_plain_item) = LOWER(v_plain_opt) THEN
+                    v_direct_idx := v_scan_idx;
+                    EXIT;
+                END IF;
+            END LOOP;
+
+            IF v_direct_idx >= 0 THEN
+                v_opt_idx := v_direct_idx;
+            ELSIF v_plain_opt ~ '^[A-Ea-e][\.\)]?$' THEN
+                v_opt_idx := ASCII(UPPER(LEFT(v_plain_opt, 1))) - 65;
+            ELSIF v_plain_opt ~ '^[0-4]$' THEN
+                v_opt_idx := v_plain_opt::INT;
+            END IF;
+
+            IF v_opt_idx < 0 OR v_opt_idx >= v_opt_len THEN
+                v_opt_idx := -1;
+            END IF;
+        END IF;
+
+        IF v_ans_idx >= 0 AND v_opt_idx >= 0 THEN
+            RETURN v_ans_idx = v_opt_idx;
+        END IF;
+
+        IF v_ans_idx >= 0 THEN
+            IF public._uc_answer_match(opts->>v_ans_idx, opt, q_type, NULL) THEN
                 RETURN TRUE;
             END IF;
         END IF;
 
-        v_plain_opt := TRIM(REGEXP_REPLACE(opt, '<[^>]*>', '', 'g'));
-        v_idx := -1;
-        IF v_plain_opt ~ '^[A-Ea-e]$' THEN
-            v_idx := ASCII(UPPER(v_plain_opt)) - 65;
-        ELSIF v_plain_opt ~ '^[0-4]$' THEN
-            v_idx := v_plain_opt::INT;
-        END IF;
-
-        IF v_idx >= 0 AND v_idx < jsonb_array_length(opts) THEN
-            IF public._uc_answer_match(ans, opts->>v_idx, q_type, NULL) THEN
+        IF v_opt_idx >= 0 THEN
+            IF public._uc_answer_match(ans, opts->>v_opt_idx, q_type, NULL) THEN
                 RETURN TRUE;
             END IF;
         END IF;
@@ -181,6 +225,10 @@ DECLARE
     v_items TEXT[] := ARRAY[]::TEXT[];
     v_res TEXT[] := ARRAY[]::TEXT[];
     v_idx INT;
+    v_scan_idx INT;
+    v_plain_token TEXT;
+    v_plain_opt TEXT;
+    v_direct_match BOOLEAN;
 BEGIN
     v_trimmed := TRIM(COALESCE(raw_text, ''));
     IF v_trimmed = '' THEN
@@ -217,15 +265,27 @@ BEGIN
         END IF;
 
         IF opts IS NOT NULL AND jsonb_typeof(opts) = 'array' AND jsonb_array_length(opts) > 0 THEN
-            IF v_item ~ '^[A-Ea-e]$' THEN
-                v_idx := ASCII(UPPER(v_item)) - 65;
-                IF v_idx >= 0 AND v_idx < jsonb_array_length(opts) THEN
-                    v_item := opts->>v_idx;
+            v_plain_token := TRIM(REGEXP_REPLACE(REGEXP_REPLACE(v_item, '<[^>]*>', '', 'g'), '(&nbsp;|\u00A0)', ' ', 'gi'));
+            v_direct_match := FALSE;
+            FOR v_scan_idx IN 0 .. (jsonb_array_length(opts) - 1) LOOP
+                v_plain_opt := TRIM(REGEXP_REPLACE(REGEXP_REPLACE(COALESCE(opts->>v_scan_idx, ''), '<[^>]*>', '', 'g'), '(&nbsp;|\u00A0)', ' ', 'gi'));
+                IF (opts->>v_scan_idx) = v_item OR LOWER(REGEXP_REPLACE(v_plain_opt, '\s+', ' ', 'g')) = LOWER(REGEXP_REPLACE(v_plain_token, '\s+', ' ', 'g')) THEN
+                    v_direct_match := TRUE;
+                    EXIT;
                 END IF;
-            ELSIF v_item ~ '^[0-4]$' THEN
-                v_idx := v_item::INT;
-                IF v_idx >= 0 AND v_idx < jsonb_array_length(opts) THEN
-                    v_item := opts->>v_idx;
+            END LOOP;
+
+            IF NOT v_direct_match THEN
+                IF v_plain_token ~ '^[A-Ea-e][\.\)]?$' THEN
+                    v_idx := ASCII(UPPER(LEFT(v_plain_token, 1))) - 65;
+                    IF v_idx >= 0 AND v_idx < jsonb_array_length(opts) THEN
+                        v_item := opts->>v_idx;
+                    END IF;
+                ELSIF v_plain_token ~ '^[0-4]$' THEN
+                    v_idx := v_plain_token::INT;
+                    IF v_idx >= 0 AND v_idx < jsonb_array_length(opts) THEN
+                        v_item := opts->>v_idx;
+                    END IF;
                 END IF;
             END IF;
         END IF;
@@ -244,6 +304,69 @@ DROP FUNCTION IF EXISTS public.calculate_and_submit_exam(
 DROP FUNCTION IF EXISTS public.calculate_and_submit_exam(
     TEXT, TEXT, TEXT, TEXT, TEXT, JSONB, TEXT, JSONB, JSONB, JSONB, UUID
 );
+
+-- ====================================================================
+-- Helper 4b: Parsing Boolean & Numerik Aman (bebas error casting)
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public._uc_parse_bool(raw_val TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_norm TEXT := LOWER(TRIM(COALESCE(raw_val, '')));
+BEGIN
+    IF v_norm IN ('true', 't', '1', 'yes', 'y', 'benar', 'b', 'ya') THEN
+        RETURN TRUE;
+    ELSIF v_norm IN ('false', 'f', '0', 'no', 'n', 'salah', 's', 'tidak') THEN
+        RETURN FALSE;
+    END IF;
+    RETURN NULL;
+END;
+$uc_func$;
+
+CREATE OR REPLACE FUNCTION public._uc_safe_numeric(
+    raw_val TEXT,
+    fallback_val NUMERIC DEFAULT 0
+)
+RETURNS NUMERIC
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_norm TEXT := TRIM(COALESCE(raw_val, ''));
+BEGIN
+    IF v_norm = '' THEN
+        RETURN fallback_val;
+    END IF;
+    RETURN v_norm::NUMERIC;
+EXCEPTION WHEN OTHERS THEN
+    RETURN fallback_val;
+END;
+$uc_func$;
+
+CREATE OR REPLACE FUNCTION public._uc_safe_int(
+    raw_val TEXT,
+    fallback_val INT DEFAULT 0
+)
+RETURNS INT
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_norm TEXT := TRIM(COALESCE(raw_val, ''));
+BEGIN
+    IF v_norm = '' THEN
+        RETURN fallback_val;
+    END IF;
+    RETURN ROUND(v_norm::NUMERIC)::INT;
+EXCEPTION WHEN OTHERS THEN
+    RETURN fallback_val;
+END;
+$uc_func$;
 
 -- ====================================================================
 -- Helper 5: Evaluasi Skor Ujian Terpadu (mendukung bobot kustom, Olimpiade, & _grade_*)
@@ -278,7 +401,7 @@ DECLARE
     v_empty_mult NUMERIC := 0;
 
     v_correct_count NUMERIC := 0;
-    v_wrong_count INT := 0;
+    v_wrong_count NUMERIC := 0;
     v_unanswered_count INT := 0;
     v_total_questions INT := 0;
     v_max_score NUMERIC := 0;
@@ -296,6 +419,7 @@ DECLARE
     v_student_list TEXT[];
     v_correct_list TEXT[];
     v_all_matched BOOLEAN;
+    v_all_keys_matched BOOLEAN;
     v_row JSONB;
     v_pair JSONB;
     v_ans_val TEXT;
@@ -307,11 +431,11 @@ DECLARE
     v_answers JSONB := COALESCE(p_answers, '{}'::jsonb);
 BEGIN
     IF p_config IS NOT NULL THEN
-        v_is_olympiad := COALESCE((p_config->>'isOlympiadMode')::BOOLEAN, FALSE);
+        v_is_olympiad := COALESCE(public._uc_parse_bool(p_config->>'isOlympiadMode'), FALSE);
         IF v_is_olympiad AND p_config->'olympiadScoring' IS NOT NULL THEN
-            v_correct_mult := COALESCE((p_config->'olympiadScoring'->>'correctMultiplier')::NUMERIC, 4);
-            v_wrong_mult := COALESCE((p_config->'olympiadScoring'->>'wrongMultiplier')::NUMERIC, -1);
-            v_empty_mult := COALESCE((p_config->'olympiadScoring'->>'emptyMultiplier')::NUMERIC, 0);
+            v_correct_mult := public._uc_safe_numeric(p_config->'olympiadScoring'->>'correctMultiplier', 4);
+            v_wrong_mult := public._uc_safe_numeric(p_config->'olympiadScoring'->>'wrongMultiplier', -1);
+            v_empty_mult := public._uc_safe_numeric(p_config->'olympiadScoring'->>'emptyMultiplier', 0);
         END IF;
     END IF;
 
@@ -324,10 +448,10 @@ BEGIN
 
         v_total_questions := v_total_questions + 1;
         v_q_id := v_question->>'id';
-        v_weight := COALESCE(NULLIF(v_question->>'scoreWeight', '')::NUMERIC, 1);
+        v_weight := public._uc_safe_numeric(v_question->>'scoreWeight', 1);
         IF v_weight <= 0 THEN v_weight := 1; END IF;
 
-        v_use_custom_weights := COALESCE((v_question->>'useCustomWeights')::BOOLEAN, FALSE);
+        v_use_custom_weights := COALESCE(public._uc_parse_bool(v_question->>'useCustomWeights'), FALSE);
         v_options := v_question->'options';
         v_opt_weights := v_question->'optionWeights';
         v_tf_rows := v_question->'trueFalseRows';
@@ -335,6 +459,30 @@ BEGIN
         v_correct_ans_text := COALESCE(v_question->>'correctAnswer', '');
         v_student_ans := TRIM(COALESCE(v_answers->>v_q_id, ''));
         v_manual_grade := v_answers->>('_grade_' || v_q_id);
+
+        IF v_q_type = 'TRUE_FALSE'
+           AND (v_tf_rows IS NULL OR jsonb_typeof(v_tf_rows) <> 'array' OR jsonb_array_length(v_tf_rows) = 0)
+           AND v_correct_ans_text <> '' THEN
+            BEGIN
+                IF jsonb_typeof(v_correct_ans_text::JSONB) = 'array' THEN
+                    v_tf_rows := v_correct_ans_text::JSONB;
+                END IF;
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END;
+        END IF;
+
+        IF v_q_type = 'MATCHING'
+           AND (v_match_pairs IS NULL OR jsonb_typeof(v_match_pairs) <> 'array' OR jsonb_array_length(v_match_pairs) = 0)
+           AND v_correct_ans_text <> '' THEN
+            BEGIN
+                IF jsonb_typeof(v_correct_ans_text::JSONB) = 'array' THEN
+                    v_match_pairs := v_correct_ans_text::JSONB;
+                END IF;
+            EXCEPTION WHEN OTHERS THEN
+                NULL;
+            END;
+        END IF;
 
         v_is_empty := FALSE;
         IF v_student_ans = '' THEN
@@ -359,39 +507,69 @@ BEGIN
             IF v_q_type = 'MULTIPLE_CHOICE' THEN
                 v_q_max := 0;
                 IF v_opt_weights IS NOT NULL AND jsonb_typeof(v_opt_weights) = 'array' AND jsonb_array_length(v_opt_weights) > 0 THEN
-                    SELECT COALESCE(MAX(val::NUMERIC), 0) INTO v_q_max
+                    SELECT COALESCE(MAX(public._uc_safe_numeric(val, 0)), 0) INTO v_q_max
                     FROM jsonb_array_elements_text(v_opt_weights) AS val;
                 ELSE
                     v_q_max := v_weight;
                 END IF;
                 v_max_score := v_max_score + v_q_max;
 
-                IF NOT v_is_empty AND v_options IS NOT NULL AND jsonb_typeof(v_options) = 'array' THEN
+                IF v_manual_grade IS NOT NULL AND v_manual_grade <> '' THEN
+                    IF v_manual_grade = 'CORRECT' THEN
+                        v_total_score := v_total_score + v_q_max;
+                        v_correct_count := v_correct_count + 1;
+                    ELSE
+                        v_wrong_count := v_wrong_count + 1;
+                    END IF;
+                ELSIF v_is_empty THEN
+                    v_unanswered_count := v_unanswered_count + 1;
+                ELSIF v_options IS NOT NULL AND jsonb_typeof(v_options) = 'array' THEN
+                    v_found := FALSE;
+                    v_q_score := 0;
                     v_arr_len := jsonb_array_length(v_options);
                     FOR v_idx IN 0 .. (v_arr_len - 1) LOOP
                         IF public._uc_answer_match(v_options->>v_idx, v_student_ans, v_q_type, v_options) THEN
-                            v_w := COALESCE((v_opt_weights->>v_idx)::NUMERIC, 0);
-                            v_total_score := v_total_score + v_w;
-                            IF v_w = v_q_max AND v_q_max > 0 THEN
-                                v_correct_count := v_correct_count + 1;
-                            ELSIF v_w > 0 AND v_q_max > 0 THEN
-                                v_correct_count := v_correct_count + (v_w / v_q_max);
-                            END IF;
+                            v_found := TRUE;
+                            v_q_score := public._uc_safe_numeric(v_opt_weights->>v_idx, 0);
                             EXIT;
                         END IF;
                     END LOOP;
+                    v_total_score := v_total_score + v_q_score;
+                    IF v_found AND v_q_max > 0 THEN
+                        IF v_q_score >= v_q_max THEN
+                            v_correct_count := v_correct_count + 1;
+                        ELSIF v_q_score > 0 THEN
+                            v_correct_count := v_correct_count + (v_q_score / v_q_max);
+                            v_wrong_count := v_wrong_count + (1 - (v_q_score / v_q_max));
+                        ELSE
+                            v_wrong_count := v_wrong_count + 1;
+                        END IF;
+                    ELSE
+                        v_wrong_count := v_wrong_count + 1;
+                    END IF;
+                ELSE
+                    v_wrong_count := v_wrong_count + 1;
                 END IF;
 
             ELSIF v_q_type = 'COMPLEX_MULTIPLE_CHOICE' THEN
                 v_q_max := 0;
                 IF v_opt_weights IS NOT NULL AND jsonb_typeof(v_opt_weights) = 'array' THEN
-                    SELECT COALESCE(SUM(CASE WHEN val::NUMERIC > 0 THEN val::NUMERIC ELSE 0 END), 0)
+                    SELECT COALESCE(SUM(CASE WHEN public._uc_safe_numeric(val, 0) > 0 THEN public._uc_safe_numeric(val, 0) ELSE 0 END), 0)
                     INTO v_q_max FROM jsonb_array_elements_text(v_opt_weights) AS val;
                 END IF;
                 IF v_q_max = 0 THEN v_q_max := v_weight; END IF;
                 v_max_score := v_max_score + v_q_max;
 
-                IF NOT v_is_empty AND v_options IS NOT NULL AND jsonb_typeof(v_options) = 'array' THEN
+                IF v_manual_grade IS NOT NULL AND v_manual_grade <> '' THEN
+                    IF v_manual_grade = 'CORRECT' THEN
+                        v_total_score := v_total_score + v_q_max;
+                        v_correct_count := v_correct_count + 1;
+                    ELSE
+                        v_wrong_count := v_wrong_count + 1;
+                    END IF;
+                ELSIF v_is_empty THEN
+                    v_unanswered_count := v_unanswered_count + 1;
+                ELSIF v_options IS NOT NULL AND jsonb_typeof(v_options) = 'array' THEN
                     v_student_list := public._uc_parse_list(v_student_ans, v_options);
                     v_q_score := 0;
                     v_arr_len := jsonb_array_length(v_options);
@@ -404,60 +582,89 @@ BEGIN
                             END IF;
                         END LOOP;
                         IF v_found THEN
-                            v_q_score := v_q_score + COALESCE((v_opt_weights->>v_idx)::NUMERIC, 0);
+                            v_q_score := v_q_score + public._uc_safe_numeric(v_opt_weights->>v_idx, 0);
                         END IF;
                     END LOOP;
                     v_total_score := v_total_score + v_q_score;
-                    IF v_q_score = v_q_max AND v_q_max > 0 THEN
+                    IF v_q_score >= v_q_max AND v_q_max > 0 THEN
                         v_correct_count := v_correct_count + 1;
                     ELSIF v_q_score > 0 AND v_q_max > 0 THEN
                         v_correct_count := v_correct_count + (v_q_score / v_q_max);
+                        v_wrong_count := v_wrong_count + (1 - (v_q_score / v_q_max));
+                    ELSE
+                        v_wrong_count := v_wrong_count + 1;
                     END IF;
+                ELSE
+                    v_wrong_count := v_wrong_count + 1;
                 END IF;
 
             ELSIF v_q_type = 'TRUE_FALSE' THEN
                 v_q_max := 0;
                 IF v_tf_rows IS NOT NULL AND jsonb_typeof(v_tf_rows) = 'array' THEN
-                    SELECT COALESCE(SUM(GREATEST(COALESCE((r->>'trueWeight')::NUMERIC, 0), COALESCE((r->>'falseWeight')::NUMERIC, 0))), 0)
+                    SELECT COALESCE(SUM(GREATEST(public._uc_safe_numeric(r->>'trueWeight', 0), public._uc_safe_numeric(r->>'falseWeight', 0))), 0)
                     INTO v_q_max FROM jsonb_array_elements(v_tf_rows) AS r;
                 END IF;
                 IF v_q_max = 0 THEN v_q_max := v_weight; END IF;
                 v_max_score := v_max_score + v_q_max;
 
-                IF NOT v_is_empty AND v_tf_rows IS NOT NULL AND jsonb_typeof(v_tf_rows) = 'array' THEN
+                IF v_manual_grade IS NOT NULL AND v_manual_grade <> '' THEN
+                    IF v_manual_grade = 'CORRECT' THEN
+                        v_total_score := v_total_score + v_q_max;
+                        v_correct_count := v_correct_count + 1;
+                    ELSE
+                        v_wrong_count := v_wrong_count + 1;
+                    END IF;
+                ELSIF v_is_empty THEN
+                    v_unanswered_count := v_unanswered_count + 1;
+                ELSIF v_tf_rows IS NOT NULL AND jsonb_typeof(v_tf_rows) = 'array' THEN
                     BEGIN
                         v_ans_obj := v_student_ans::JSONB;
                         v_q_score := 0;
                         v_arr_len := jsonb_array_length(v_tf_rows);
                         FOR v_idx IN 0 .. (v_arr_len - 1) LOOP
                             v_row := v_tf_rows->v_idx;
-                            v_ans_val := LOWER(COALESCE(v_ans_obj->>v_idx::TEXT, ''));
-                            IF v_ans_val = 'true' THEN
-                                v_q_score := v_q_score + COALESCE((v_row->>'trueWeight')::NUMERIC, 0);
-                            ELSIF v_ans_val = 'false' THEN
-                                v_q_score := v_q_score + COALESCE((v_row->>'falseWeight')::NUMERIC, 0);
+                            v_row_ans := public._uc_parse_bool(v_ans_obj->>v_idx::TEXT);
+                            IF v_row_ans IS TRUE THEN
+                                v_q_score := v_q_score + public._uc_safe_numeric(v_row->>'trueWeight', 0);
+                            ELSIF v_row_ans IS FALSE THEN
+                                v_q_score := v_q_score + public._uc_safe_numeric(v_row->>'falseWeight', 0);
                             END IF;
                         END LOOP;
                         v_total_score := v_total_score + v_q_score;
-                        IF v_q_score = v_q_max AND v_q_max > 0 THEN
+                        IF v_q_score >= v_q_max AND v_q_max > 0 THEN
                             v_correct_count := v_correct_count + 1;
                         ELSIF v_q_score > 0 AND v_q_max > 0 THEN
                             v_correct_count := v_correct_count + (v_q_score / v_q_max);
+                            v_wrong_count := v_wrong_count + (1 - (v_q_score / v_q_max));
+                        ELSE
+                            v_wrong_count := v_wrong_count + 1;
                         END IF;
-                    EXCEPTION WHEN OTHERS THEN NULL;
+                    EXCEPTION WHEN OTHERS THEN
+                        v_wrong_count := v_wrong_count + 1;
                     END;
+                ELSE
+                    v_wrong_count := v_wrong_count + 1;
                 END IF;
 
             ELSIF v_q_type = 'MATCHING' THEN
                 v_q_max := 0;
                 IF v_match_pairs IS NOT NULL AND jsonb_typeof(v_match_pairs) = 'array' THEN
-                    SELECT COALESCE(SUM(COALESCE((p->>'weight')::NUMERIC, 0)), 0)
+                    SELECT COALESCE(SUM(public._uc_safe_numeric(p->>'weight', 0)), 0)
                     INTO v_q_max FROM jsonb_array_elements(v_match_pairs) AS p;
                 END IF;
                 IF v_q_max = 0 THEN v_q_max := v_weight; END IF;
                 v_max_score := v_max_score + v_q_max;
 
-                IF NOT v_is_empty AND v_match_pairs IS NOT NULL AND jsonb_typeof(v_match_pairs) = 'array' THEN
+                IF v_manual_grade IS NOT NULL AND v_manual_grade <> '' THEN
+                    IF v_manual_grade = 'CORRECT' THEN
+                        v_total_score := v_total_score + v_q_max;
+                        v_correct_count := v_correct_count + 1;
+                    ELSE
+                        v_wrong_count := v_wrong_count + 1;
+                    END IF;
+                ELSIF v_is_empty THEN
+                    v_unanswered_count := v_unanswered_count + 1;
+                ELSIF v_match_pairs IS NOT NULL AND jsonb_typeof(v_match_pairs) = 'array' THEN
                     BEGIN
                         v_ans_obj := v_student_ans::JSONB;
                         v_q_score := 0;
@@ -465,17 +672,23 @@ BEGIN
                         FOR v_idx IN 0 .. (v_arr_len - 1) LOOP
                             v_pair := v_match_pairs->v_idx;
                             IF v_ans_obj ? v_idx::TEXT AND public._uc_answer_match(v_pair->>'right', v_ans_obj->>v_idx::TEXT, v_q_type, NULL) THEN
-                                v_q_score := v_q_score + COALESCE((v_pair->>'weight')::NUMERIC, 0);
+                                v_q_score := v_q_score + public._uc_safe_numeric(v_pair->>'weight', 0);
                             END IF;
                         END LOOP;
                         v_total_score := v_total_score + v_q_score;
-                        IF v_q_score = v_q_max AND v_q_max > 0 THEN
+                        IF v_q_score >= v_q_max AND v_q_max > 0 THEN
                             v_correct_count := v_correct_count + 1;
                         ELSIF v_q_score > 0 AND v_q_max > 0 THEN
                             v_correct_count := v_correct_count + (v_q_score / v_q_max);
+                            v_wrong_count := v_wrong_count + (1 - (v_q_score / v_q_max));
+                        ELSE
+                            v_wrong_count := v_wrong_count + 1;
                         END IF;
-                    EXCEPTION WHEN OTHERS THEN NULL;
+                    EXCEPTION WHEN OTHERS THEN
+                        v_wrong_count := v_wrong_count + 1;
                     END;
+                ELSE
+                    v_wrong_count := v_wrong_count + 1;
                 END IF;
 
             ELSE
@@ -540,7 +753,7 @@ BEGIN
             v_student_list := public._uc_parse_list(v_student_ans, v_options);
             v_correct_list := public._uc_parse_list(v_correct_ans_text, v_options);
             IF COALESCE(array_length(v_student_list, 1), 0) > 0
-               AND COALESCE(array_length(v_student_list, 1), 0) = COALESCE(array_length(v_correct_list, 1), 0) THEN
+               AND COALESCE(array_length(v_correct_list, 1), 0) > 0 THEN
                 v_all_matched := TRUE;
                 FOREACH v_item_s IN ARRAY v_student_list LOOP
                     v_found := FALSE;
@@ -555,7 +768,27 @@ BEGIN
                         EXIT;
                     END IF;
                 END LOOP;
+
+                v_all_keys_matched := TRUE;
                 IF v_all_matched THEN
+                    FOREACH v_item_c IN ARRAY v_correct_list LOOP
+                        v_found := FALSE;
+                        FOREACH v_item_s IN ARRAY v_student_list LOOP
+                            IF public._uc_answer_match(v_item_s, v_item_c, v_q_type, v_options) THEN
+                                v_found := TRUE;
+                                EXIT;
+                            END IF;
+                        END LOOP;
+                        IF NOT v_found THEN
+                            v_all_keys_matched := FALSE;
+                            EXIT;
+                        END IF;
+                    END LOOP;
+                ELSE
+                    v_all_keys_matched := FALSE;
+                END IF;
+
+                IF v_all_matched AND v_all_keys_matched THEN
                     v_is_correct := TRUE;
                 END IF;
             END IF;
@@ -571,9 +804,8 @@ BEGIN
                             v_all_matched := FALSE;
                             EXIT;
                         END IF;
-                        v_row_ans := COALESCE((v_tf_rows->v_idx->>'answer')::BOOLEAN, FALSE);
-                        v_ans_val := LOWER(COALESCE(v_ans_obj->>v_idx::TEXT, ''));
-                        IF (v_row_ans AND v_ans_val <> 'true') OR (NOT v_row_ans AND v_ans_val <> 'false') THEN
+                        v_row_ans := COALESCE(public._uc_parse_bool(v_tf_rows->v_idx->>'answer'), FALSE);
+                        IF public._uc_parse_bool(v_ans_obj->>v_idx::TEXT) IS DISTINCT FROM v_row_ans THEN
                             v_all_matched := FALSE;
                             EXIT;
                         END IF;
@@ -635,7 +867,7 @@ BEGIN
     RETURN jsonb_build_object(
         'score', ROUND(v_final_score)::INT,
         'correct_answers', ROUND(v_correct_count)::INT,
-        'wrong_answers', v_wrong_count,
+        'wrong_answers', ROUND(v_wrong_count)::INT,
         'unanswered_questions', v_unanswered_count,
         'total_questions', v_total_questions,
         'max_score', ROUND(v_max_score)::INT,
@@ -731,44 +963,67 @@ DECLARE
     v_item_c TEXT;
     v_found BOOLEAN;
     v_w NUMERIC;
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_exam_code TEXT;
 BEGIN
     PERFORM set_config('app.trusted_rpc', '1', true);
 
-    SELECT * INTO v_exam FROM public.exams WHERE code = p_exam_code LIMIT 1;
+    IF v_clean_code = '' THEN
+        RAISE EXCEPTION 'EXAM_NOT_FOUND: Kode ujian wajib diisi';
+    END IF;
+
+    SELECT * INTO v_exam
+    FROM public.exams
+    WHERE code = v_clean_code OR UPPER(TRIM(code)) = v_clean_code
+    LIMIT 1;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'EXAM_NOT_FOUND: Ujian dengan kode % tidak ditemukan', p_exam_code;
     END IF;
 
+    v_exam_code := v_exam.code;
     v_is_author := (auth.uid() IS NOT NULL AND v_exam.author_id = auth.uid());
 
-    -- Ambil data result sebelumnya jika sudah ada (berdasarkan p_result_id atau pasangan exam_code + student_id)
+    -- Serialisasi akses per pasangan (exam_code, student_id) dalam transaksi untuk cegah duplikasi / race condition
+    PERFORM pg_advisory_xact_lock(
+        hashtext(COALESCE(v_exam_code, '') || '::' || COALESCE(p_student_id, ''))
+    );
+
+    -- Ambil data result sebelumnya jika sudah ada (wajib cocok dengan exam_code + student_id untuk cegah IDOR)
     IF v_result_id IS NOT NULL THEN
         SELECT id, answers, status, activity_log, score, correct_answers, total_questions
         INTO v_result_id, v_existing_answers, v_existing_status, v_existing_log, v_existing_score, v_existing_correct, v_existing_total
         FROM public.results
         WHERE id = v_result_id
-        LIMIT 1;
+          AND (exam_code = v_exam_code OR UPPER(TRIM(exam_code)) = v_clean_code)
+          AND student_id = p_student_id
+        LIMIT 1
+        FOR UPDATE;
     END IF;
 
     IF v_result_id IS NULL THEN
         SELECT id, answers, status, activity_log, score, correct_answers, total_questions
         INTO v_result_id, v_existing_answers, v_existing_status, v_existing_log, v_existing_score, v_existing_correct, v_existing_total
         FROM public.results
-        WHERE exam_code = p_exam_code AND student_id = p_student_id
-        LIMIT 1;
+        WHERE (exam_code = v_exam_code OR UPPER(TRIM(exam_code)) = v_clean_code)
+          AND student_id = p_student_id
+        ORDER BY updated_at DESC NULLS LAST, id DESC
+        LIMIT 1
+        FOR UPDATE;
     END IF;
 
     IF v_exam.config IS NOT NULL THEN
-        v_is_olympiad := COALESCE((v_exam.config->>'isOlympiadMode')::BOOLEAN, FALSE);
+        v_is_olympiad := COALESCE(public._uc_parse_bool(v_exam.config->>'isOlympiadMode'), FALSE);
         IF v_is_olympiad AND v_exam.config->'olympiadScoring' IS NOT NULL THEN
-            v_correct_mult := COALESCE((v_exam.config->'olympiadScoring'->>'correctMultiplier')::NUMERIC, 4);
-            v_wrong_mult := COALESCE((v_exam.config->'olympiadScoring'->>'wrongMultiplier')::NUMERIC, -1);
-            v_empty_mult := COALESCE((v_exam.config->'olympiadScoring'->>'emptyMultiplier')::NUMERIC, 0);
+            v_correct_mult := public._uc_safe_numeric(v_exam.config->'olympiadScoring'->>'correctMultiplier', 4);
+            v_wrong_mult := public._uc_safe_numeric(v_exam.config->'olympiadScoring'->>'wrongMultiplier', -1);
+            v_empty_mult := public._uc_safe_numeric(v_exam.config->'olympiadScoring'->>'emptyMultiplier', 0);
         END IF;
     END IF;
 
-    -- Proteksi logika lama: cegah auto-save / in_progress menimpa ujian yang sudah completed atau force_closed
-    IF v_existing_status IN ('completed', 'force_closed') AND p_status = 'in_progress' THEN
+    -- Proteksi: cegah auto-save / pemanggil non-author menimpa hasil yang sudah completed atau force_closed
+    IF v_existing_status IN ('completed', 'force_closed') AND (
+        p_status = 'in_progress' OR NOT v_is_author
+    ) THEN
         RETURN jsonb_build_object(
             'id', v_result_id,
             'score', COALESCE(v_existing_score, 0),
@@ -857,42 +1112,72 @@ BEGIN
             device_id = COALESCE(v_device_id, device_id),
             unlock_token = CASE WHEN p_status IN ('force_closed', 'completed') THEN NULL ELSE unlock_token END,
             updated_at = NOW()
-        WHERE id = v_result_id;
+        WHERE id = v_result_id
+          AND (exam_code = v_exam_code OR UPPER(TRIM(exam_code)) = v_clean_code)
+          AND student_id = p_student_id
+          AND (v_is_author OR status NOT IN ('completed', 'force_closed'));
     ELSE
-        INSERT INTO public.results (
-            exam_code,
-            student_id,
-            student_name,
-            class_name,
-            answers,
-            status,
-            activity_log,
-            score,
-            correct_answers,
-            total_questions,
-            location,
-            device_info,
-            device_id,
-            unlock_token,
-            updated_at
-        ) VALUES (
-            p_exam_code,
-            p_student_id,
-            p_student_name,
-            v_class_full,
-            v_answers,
-            p_status,
-            v_activity_log_arr,
-            ROUND(v_final_score)::INT,
-            ROUND(v_correct_count)::INT,
-            v_total_questions,
-            p_location,
-            p_device_info,
-            v_device_id,
-            NULL,
-            NOW()
-        )
-        RETURNING id INTO v_result_id;
+        BEGIN
+            INSERT INTO public.results (
+                exam_code,
+                student_id,
+                student_name,
+                class_name,
+                answers,
+                status,
+                activity_log,
+                score,
+                correct_answers,
+                total_questions,
+                location,
+                device_info,
+                device_id,
+                unlock_token,
+                updated_at
+            ) VALUES (
+                v_exam_code,
+                p_student_id,
+                p_student_name,
+                v_class_full,
+                v_answers,
+                p_status,
+                v_activity_log_arr,
+                ROUND(v_final_score)::INT,
+                ROUND(v_correct_count)::INT,
+                v_total_questions,
+                p_location,
+                p_device_info,
+                v_device_id,
+                NULL,
+                NOW()
+            )
+            RETURNING id INTO v_result_id;
+        EXCEPTION WHEN unique_violation THEN
+            SELECT id INTO v_result_id
+            FROM public.results
+            WHERE (exam_code = v_exam_code OR UPPER(TRIM(exam_code)) = v_clean_code)
+              AND student_id = p_student_id
+            ORDER BY updated_at DESC NULLS LAST, id DESC
+            LIMIT 1
+            FOR UPDATE;
+
+            IF v_result_id IS NOT NULL THEN
+                UPDATE public.results SET
+                    score = ROUND(v_final_score)::INT,
+                    correct_answers = ROUND(v_correct_count)::INT,
+                    total_questions = v_total_questions,
+                    answers = v_answers,
+                    status = p_status,
+                    activity_log = v_activity_log_arr,
+                    location = COALESCE(p_location, location),
+                    device_info = COALESCE(p_device_info, device_info),
+                    device_id = COALESCE(v_device_id, device_id),
+                    unlock_token = CASE WHEN p_status IN ('force_closed', 'completed') THEN NULL ELSE unlock_token END,
+                    updated_at = NOW()
+                WHERE id = v_result_id
+                  AND (v_is_author OR status NOT IN ('completed', 'force_closed'));
+            END IF;
+        END;
     END IF;
 
     RETURN jsonb_build_object(
@@ -1001,15 +1286,20 @@ DECLARE
     v_caller_role TEXT;
     v_caller_school TEXT;
     v_clean_token TEXT;
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
 BEGIN
     IF auth.role() = 'service_role' OR current_user IN ('postgres', 'supabase_admin') THEN
         RETURN TRUE;
     END IF;
 
+    IF v_clean_code = '' THEN
+        RETURN FALSE;
+    END IF;
+
     SELECT author_id, school, config
     INTO v_exam
     FROM public.exams
-    WHERE code = p_exam_code
+    WHERE code = v_clean_code OR UPPER(TRIM(code)) = v_clean_code
     LIMIT 1;
 
     IF NOT FOUND THEN
@@ -1071,8 +1361,13 @@ SET search_path = public
 AS $uc_func$
 DECLARE
     v_token TEXT;
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
 BEGIN
-    IF NOT public._uc_is_authorized_proctor_or_teacher(p_exam_code, p_proctor_token) THEN
+    IF v_clean_code = '' THEN
+        RAISE EXCEPTION 'EXAM_CODE_REQUIRED: Kode ujian wajib diisi.';
+    END IF;
+
+    IF NOT public._uc_is_authorized_proctor_or_teacher(v_clean_code, p_proctor_token) THEN
         RAISE EXCEPTION 'UNAUTHORIZED: Anda tidak memiliki izin membuat token akses.' USING ERRCODE = '42501';
     END IF;
 
@@ -1083,7 +1378,7 @@ BEGIN
     UPDATE public.results
     SET unlock_token = v_token,
         updated_at = NOW()
-    WHERE exam_code = p_exam_code
+    WHERE (exam_code = v_clean_code OR UPPER(TRIM(exam_code)) = v_clean_code)
       AND student_id = p_student_id;
 
     IF NOT FOUND THEN
@@ -1116,16 +1411,17 @@ DECLARE
     v_new_dev TEXT;
     v_answers JSONB;
     v_log TEXT[];
+    v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
 BEGIN
     v_clean_token := TRIM(COALESCE(p_token, ''));
-    IF v_clean_token !~ '^\d{4}$' THEN
+    IF v_clean_code = '' OR v_clean_token !~ '^\d{4}$' THEN
         RETURN jsonb_build_object('success', FALSE);
     END IF;
 
     SELECT id, unlock_token, activity_log, answers
     INTO v_row
     FROM public.results
-    WHERE exam_code = p_exam_code
+    WHERE (exam_code = v_clean_code OR UPPER(TRIM(exam_code)) = v_clean_code)
       AND student_id = p_student_id
     LIMIT 1;
 
@@ -1417,6 +1713,34 @@ BEGIN
     END IF;
 
     IF TG_OP = 'UPDATE' THEN
+        -- Sesi yang sudah selesai atau ditutup paksa bersifat final bagi klien non-guru/non-RPC
+        IF OLD.status IN ('force_closed', 'completed') THEN
+            IF NEW.status = 'in_progress' THEN
+                RAISE EXCEPTION 'UNLOCK_REQUIRES_SERVER_RPC: Pembukaan kunci sesi harus melalui verifikasi token server.' USING ERRCODE = '42501';
+            END IF;
+            IF OLD.status = 'force_closed' AND NEW.status IS DISTINCT FROM 'force_closed' THEN
+                RAISE EXCEPTION 'SESSION_LOCKED: Status sesi yang sudah ditutup tidak dapat diubah klien.' USING ERRCODE = '42501';
+            END IF;
+            IF OLD.status = 'completed' AND NEW.status IS DISTINCT FROM 'completed' THEN
+                RAISE EXCEPTION 'SESSION_FINALIZED: Status sesi yang sudah selesai tidak dapat diubah klien.' USING ERRCODE = '42501';
+            END IF;
+
+            NEW.exam_code := OLD.exam_code;
+            NEW.student_id := OLD.student_id;
+            NEW.student_name := OLD.student_name;
+            NEW.class_name := OLD.class_name;
+            NEW.status := OLD.status;
+            NEW.score := OLD.score;
+            NEW.correct_answers := OLD.correct_answers;
+            NEW.total_questions := OLD.total_questions;
+            NEW.unlock_token := OLD.unlock_token;
+            NEW.device_id := OLD.device_id;
+            NEW.answers := OLD.answers;
+            NEW.activity_log := OLD.activity_log;
+            NEW.location := OLD.location;
+            RETURN NEW;
+        END IF;
+
         -- Pertahankan koreksi manual guru (_grade_*) yang sudah ada di server
         IF OLD.answers IS NOT NULL AND jsonb_typeof(OLD.answers) = 'object' THEN
             FOR v_kv IN SELECT * FROM jsonb_each(OLD.answers) LOOP
@@ -1426,10 +1750,13 @@ BEGIN
             END LOOP;
         END IF;
 
-        IF OLD.status IN ('force_closed', 'completed') AND NEW.status = 'in_progress' THEN
-            RAISE EXCEPTION 'UNLOCK_REQUIRES_SERVER_RPC: Pembukaan kunci sesi harus melalui verifikasi token server.' USING ERRCODE = '42501';
+        -- Cegah pengambilalihan kunci perangkat tunggal lewat UPDATE langsung
+        IF OLD.device_id IS NOT NULL AND BTRIM(OLD.device_id) <> '' THEN
+            NEW.device_id := OLD.device_id;
         END IF;
 
+        NEW.exam_code := OLD.exam_code;
+        NEW.student_id := OLD.student_id;
         NEW.score := OLD.score;
         NEW.correct_answers := OLD.correct_answers;
         NEW.total_questions := OLD.total_questions;
@@ -1557,7 +1884,7 @@ BEGIN
 
     v_config := COALESCE(v_exam.config, '{}'::jsonb);
 
-    IF v_exam.status IN ('DRAFT', 'closed') OR COALESCE((v_config->>'isFinished')::BOOLEAN, FALSE) THEN
+    IF v_exam.status IN ('DRAFT', 'closed') OR COALESCE(public._uc_parse_bool(v_config->>'isFinished'), FALSE) THEN
         RAISE EXCEPTION 'EXAM_CLOSED_OR_DRAFT: Ujian sedang draf atau sudah ditutup sehingga tidak menerima pendaftaran.';
     END IF;
 
@@ -1783,7 +2110,7 @@ BEGIN
                        AND COALESCE(v_sess->>'date', '') = COALESCE(v_s_date, '')
                        AND COALESCE(v_sess->>'startTime', '') = v_s_start
                        AND COALESCE(v_sess->>'endTime', '') = v_s_end
-                       AND COALESCE((v_sess->>'isGeneral')::BOOLEAN, FALSE) = FALSE THEN
+                       AND COALESCE(public._uc_parse_bool(v_sess->>'isGeneral'), FALSE) = FALSE THEN
                         v_found_idx := v_idx;
                         EXIT;
                     END IF;
@@ -1820,7 +2147,7 @@ BEGIN
         END IF;
     END LOOP;
 
-    v_next_version := COALESCE((v_config->>'version')::INT, 1) + 1;
+    v_next_version := public._uc_safe_int(v_config->>'version', 1) + 1;
 
     v_updated_config := v_config
         || jsonb_build_object('targetClasses', to_jsonb(v_existing_targets))
@@ -1829,7 +2156,7 @@ BEGIN
         || jsonb_build_object('version', v_next_version)
         || jsonb_build_object(
             'enableDailyWindow',
-            CASE WHEN jsonb_array_length(v_existing_sessions) > 0 THEN TRUE ELSE COALESCE((v_config->>'enableDailyWindow')::BOOLEAN, FALSE) END
+            CASE WHEN jsonb_array_length(v_existing_sessions) > 0 THEN TRUE ELSE COALESCE(public._uc_parse_bool(v_config->>'enableDailyWindow'), FALSE) END
         );
 
     UPDATE public.exams
@@ -1885,11 +2212,11 @@ BEGIN
         SELECT * FROM jsonb_array_elements(COALESCE(v_exam.questions, '[]'::jsonb))
     LOOP
         v_idx := v_idx + 1;
-        IF COALESCE(v_q->>'questionType', '') <> 'INFO' THEN
+        IF UPPER(TRIM(COALESCE(v_q->>'questionType', v_q->>'type', ''))) NOT IN ('INFO', 'KETERANGAN', 'INFORMASI') THEN
             v_items := v_items || jsonb_build_array(
                 jsonb_build_object(
                     'id', COALESCE(NULLIF(v_q->>'id', ''), 'kisi_' || v_idx::TEXT),
-                    'questionType', COALESCE(NULLIF(v_q->>'questionType', ''), 'MULTIPLE_CHOICE'),
+                    'questionType', COALESCE(NULLIF(TRIM(v_q->>'questionType'), ''), NULLIF(TRIM(v_q->>'type'), ''), 'MULTIPLE_CHOICE'),
                     'level', COALESCE(v_q->>'level', ''),
                     'category', COALESCE(v_q->>'category', ''),
                     'kisiKisi', COALESCE(v_q->>'kisiKisi', '')
@@ -1902,7 +2229,7 @@ BEGIN
         'success', TRUE,
         'code', v_exam.code,
         'status', v_exam.status,
-        'version', COALESCE((v_exam.config->>'version')::INT, 1),
+        'version', public._uc_safe_int(v_exam.config->>'version', 1),
         'subject', COALESCE(v_exam.config->>'subject', ''),
         'items', v_items
     );
@@ -2013,6 +2340,10 @@ DECLARE
     v_match TEXT[];
     v_hh INT;
     v_mm INT;
+    v_raw_hh INT;
+    v_raw_mm INT;
+    v_total_mins INT;
+    v_days_add INT := 0;
     v_sec TEXT;
     v_iso_ts TIMESTAMPTZ := NULL;
     v_local_ts TIMESTAMPTZ := NULL;
@@ -2033,18 +2364,29 @@ BEGIN
 
     v_match := REGEXP_MATCH(v_time_clean, '^(\d{1,2}):(\d{2})');
     IF v_match IS NOT NULL AND array_length(v_match, 1) >= 2 THEN
-        v_hh := LEAST(23, GREATEST(0, v_match[1]::INT));
-        v_mm := LEAST(59, GREATEST(0, v_match[2]::INT));
-        v_sec := CASE WHEN p_is_end THEN '59' ELSE '00' END;
+        v_raw_hh := GREATEST(0, v_match[1]::INT);
+        v_raw_mm := LEAST(59, GREATEST(0, v_match[2]::INT));
+        IF v_raw_hh = 24 AND v_raw_mm = 0 AND p_is_end THEN
+            v_hh := 23;
+            v_mm := 59;
+            v_sec := '59';
+            v_days_add := 0;
+        ELSE
+            v_total_mins := (v_raw_hh * 60) + v_raw_mm;
+            v_days_add := v_total_mins / 1440;
+            v_hh := (v_total_mins % 1440) / 60;
+            v_mm := (v_total_mins % 1440) % 60;
+            v_sec := CASE WHEN p_is_end THEN '59' ELSE '00' END;
+        END IF;
         v_date_part := LEFT(v_raw_date, 10);
         IF v_date_part ~ '^\d{4}-\d{2}-\d{2}$' THEN
             BEGIN
-                v_local_ts := (
+                v_local_ts := ((
                     v_date_part || ' ' ||
                     LPAD(v_hh::TEXT, 2, '0') || ':' ||
                     LPAD(v_mm::TEXT, 2, '0') || ':' ||
                     v_sec || v_offset
-                )::TIMESTAMPTZ;
+                )::TIMESTAMPTZ) + (v_days_add * INTERVAL '1 day');
             EXCEPTION WHEN OTHERS THEN
                 v_local_ts := NULL;
             END;
@@ -2099,7 +2441,7 @@ BEGIN
         v_time_limit_min := v_raw_limit::NUMERIC;
     END IF;
 
-    v_allow_overtime := (v_time_limit_min > 0) AND COALESCE((p_config->>'allowOvertime')::BOOLEAN, FALSE);
+    v_allow_overtime := (v_time_limit_min > 0) AND COALESCE(public._uc_parse_bool(p_config->>'allowOvertime'), FALSE);
 
     IF v_raw_start ~ '^\d{10,16}$' THEN
         v_start_ms := v_raw_start::NUMERIC;
@@ -2136,10 +2478,7 @@ AS $uc_func$
 DECLARE
     v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
     v_safe_limit INT := GREATEST(1, LEAST(COALESCE(p_limit, 200), 1000));
-    v_scan_limit INT := GREATEST(200, v_safe_limit * 5);
     v_row RECORD;
-    v_is_finished BOOLEAN;
-    v_deadline TIMESTAMPTZ;
     v_eval JSONB;
     v_log TEXT[];
     v_scanned_count INT := 0;
@@ -2165,37 +2504,37 @@ BEGIN
         WHERE r.status = 'in_progress'
           AND e.status <> 'DRAFT'
           AND (v_clean_code = '' OR UPPER(TRIM(e.code)) = v_clean_code)
+          AND (
+              e.status = 'closed'
+              OR COALESCE(public._uc_parse_bool(e.config->>'isFinished'), FALSE)
+              -- Tambahkan masa tenggang 2 menit agar tidak berbenturan dengan auto-submit sisi klien
+              OR NOW() > (public._uc_compute_student_deadline(e.config, COALESCE(r.answers, '{}'::jsonb)) + INTERVAL '2 minutes')
+          )
         ORDER BY r.updated_at ASC
-        LIMIT v_scan_limit
+        LIMIT v_safe_limit
         FOR UPDATE OF r SKIP LOCKED
     LOOP
         v_scanned_count := v_scanned_count + 1;
-        v_is_finished := (v_row.exam_status = 'closed') OR COALESCE((v_row.config->>'isFinished')::BOOLEAN, FALSE);
-        v_deadline := public._uc_compute_student_deadline(v_row.config, COALESCE(v_row.answers, '{}'::jsonb));
+        v_eval := public._uc_compute_exam_score(
+            v_row.questions,
+            v_row.config,
+            COALESCE(v_row.answers, '{}'::jsonb)
+        );
+        v_log := COALESCE(v_row.activity_log, ARRAY[]::TEXT[]) ||
+            ('[' || to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'HH24:MI:SS') || '] Dikumpulkan & dinilai otomatis oleh server (waktu ujian habis)');
 
-        -- Tambahkan masa tenggang 2 menit agar tidak berbenturan dengan auto-submit sisi klien
-        IF v_is_finished OR (v_deadline IS NOT NULL AND NOW() > (v_deadline + INTERVAL '2 minutes')) THEN
-            v_eval := public._uc_compute_exam_score(
-                v_row.questions,
-                v_row.config,
-                COALESCE(v_row.answers, '{}'::jsonb)
-            );
-            v_log := COALESCE(v_row.activity_log, ARRAY[]::TEXT[]) ||
-                ('[' || to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'HH24:MI:SS') || '] Dikumpulkan & dinilai otomatis oleh server (waktu ujian habis)');
+        UPDATE public.results
+        SET status = 'completed',
+            score = COALESCE((v_eval->>'score')::INT, 0),
+            correct_answers = COALESCE((v_eval->>'correct_answers')::INT, 0),
+            total_questions = COALESCE((v_eval->>'total_questions')::INT, 0),
+            unlock_token = NULL,
+            activity_log = v_log,
+            updated_at = NOW()
+        WHERE id = v_row.id;
 
-            UPDATE public.results
-            SET status = 'completed',
-                score = COALESCE((v_eval->>'score')::INT, 0),
-                correct_answers = COALESCE((v_eval->>'correct_answers')::INT, 0),
-                total_questions = COALESCE((v_eval->>'total_questions')::INT, 0),
-                unlock_token = NULL,
-                activity_log = v_log,
-                updated_at = NOW()
-            WHERE id = v_row.id;
-
-            v_finalized_count := v_finalized_count + 1;
-            EXIT WHEN v_finalized_count >= v_safe_limit;
-        END IF;
+        v_finalized_count := v_finalized_count + 1;
+        EXIT WHEN v_finalized_count >= v_safe_limit;
     END LOOP;
 
     RETURN jsonb_build_object(

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { mergeSupplementalSchoolDataIntoConfig } from './schoolRegistrationCore.ts';
 import {
@@ -176,6 +177,9 @@ export function invalidateExamCache(rawCode: string) {
   for (const k of Array.from(memoryKisiKisiCache.keys())) {
     if (k.startsWith(prefix)) memoryKisiKisiCache.delete(k);
   }
+  for (const k of Array.from(memorySolutionsCache.keys())) {
+    if (k.startsWith(prefix)) memorySolutionsCache.delete(k);
+  }
 }
 
 export function sanitizeConfigForStudent(config: any, status?: string): Record<string, any> {
@@ -205,14 +209,21 @@ export function stripAnswersFromQuestion<T extends Record<string, any>>(q: T): T
     sanitizedQ.options = [...sanitizedQ.options];
   }
 
-  // STRICT FAILSAFE: Delete correct answers and detailed solution steps from student package
+  // STRICT FAILSAFE: Delete correct answers, explanations, grading weights, and author prompts from student package
   delete sanitizedQ.correctAnswer;
+  delete sanitizedQ.explanation;
   delete sanitizedQ.solutionSteps;
+  delete sanitizedQ.correctAnswerChart;
+  delete sanitizedQ.optionWeights;
+  delete sanitizedQ.imagePrompt;
+  delete sanitizedQ.svgPrompt;
 
   if (Array.isArray(sanitizedQ.trueFalseRows)) {
     sanitizedQ.trueFalseRows = sanitizedQ.trueFalseRows.map((row: any) => {
-      const newRow = { ...row };
+      const newRow = row && typeof row === 'object' ? { ...row } : {};
       delete newRow.answer;
+      delete newRow.trueWeight;
+      delete newRow.falseWeight;
       return newRow;
     });
   }
@@ -223,7 +234,7 @@ export function stripAnswersFromQuestion<T extends Record<string, any>>(q: T): T
       rightChart: p?.rightChart,
     }));
     for (let i = rightList.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = crypto.randomInt(0, i + 1);
       [rightList[i], rightList[j]] = [rightList[j], rightList[i]];
     }
 
@@ -232,7 +243,6 @@ export function stripAnswersFromQuestion<T extends Record<string, any>>(q: T): T
       leftChart: pair?.leftChart,
       right: rightList[idx]?.right,
       rightChart: rightList[idx]?.rightChart,
-      weight: pair?.weight,
     }));
   }
 
@@ -547,7 +557,10 @@ export async function getExamMetaBundle(
     error = retryRes.error;
   }
 
-  if (error || !data) {
+  if (error) {
+    return { success: false as const, status: 503, error: 'DATABASE_UNAVAILABLE' };
+  }
+  if (!data) {
     return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
   }
 
@@ -656,7 +669,14 @@ export async function getStudentQuestionBundle(
     error = retryRes.error;
   }
 
-  if (error || !data) {
+  if (error) {
+    return {
+      success: false as const,
+      status: 503,
+      error: 'DATABASE_UNAVAILABLE',
+    };
+  }
+  if (!data) {
     return {
       success: false as const,
       status: 404,
@@ -716,7 +736,17 @@ export async function getStudentQuestionBundle(
       MAX_BUNDLE_CACHE_SIZE,
       BUNDLE_CACHE_TTL_MS
     );
-    setBoundedCache(memoryMetaCache, `${code}:std`, bundleEntry, MAX_META_CACHE_SIZE, META_CACHE_TTL_MS);
+    const metaEntry: CachedMetaBundle = {
+      code: bundleEntry.code,
+      authorId: bundleEntry.authorId,
+      authorName: bundleEntry.authorName,
+      authorSchool: bundleEntry.authorSchool,
+      status: bundleEntry.status,
+      version: bundleEntry.version,
+      config: bundleEntry.config,
+      timestamp: bundleEntry.timestamp,
+    };
+    setBoundedCache(memoryMetaCache, `${code}:std`, metaEntry, MAX_META_CACHE_SIZE, META_CACHE_TTL_MS);
   }
 
   return {
@@ -768,7 +798,17 @@ export function storeWarmBundleInMemory(rawCode: string, rawBundle: any) {
   setBoundedCache(memoryBundleCache, `${code}:latest:std`, entry, MAX_BUNDLE_CACHE_SIZE, BUNDLE_CACHE_TTL_MS);
   setBoundedCache(memoryBundleCache, `${code}:${version}:std`, entry, MAX_BUNDLE_CACHE_SIZE, BUNDLE_CACHE_TTL_MS);
   setBoundedCache(memoryBundleCache, `${code}:v${version}:std`, entry, MAX_BUNDLE_CACHE_SIZE, BUNDLE_CACHE_TTL_MS);
-  setBoundedCache(memoryMetaCache, `${code}:std`, entry, MAX_META_CACHE_SIZE, META_CACHE_TTL_MS);
+  const metaEntry: CachedMetaBundle = {
+    code: entry.code,
+    authorId: entry.authorId,
+    authorName: entry.authorName,
+    authorSchool: entry.authorSchool,
+    status: entry.status,
+    version: entry.version,
+    config: entry.config,
+    timestamp: entry.timestamp,
+  };
+  setBoundedCache(memoryMetaCache, `${code}:std`, metaEntry, MAX_META_CACHE_SIZE, META_CACHE_TTL_MS);
 
   return entry;
 }
@@ -804,7 +844,11 @@ export async function getAuthorizedExamSolutions(
     examError = retryRes.error;
   }
 
-  if (examError || !exam) {
+  if (examError) {
+    return { success: false as const, status: 503, error: 'EXAM_LOOKUP_FAILED' };
+  }
+
+  if (!exam) {
     return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
   }
 
@@ -815,11 +859,13 @@ export async function getAuthorizedExamSolutions(
 
   let isAuthorized = false;
 
-  if (studentId === 'monitor' && config.enablePublicStream) {
-    isAuthorized = true;
-  } else if (proctorToken && Array.isArray(config.collaborators)) {
+  const trimmedProctorToken = String(proctorToken || '').trim();
+  if (trimmedProctorToken && Array.isArray(config.collaborators)) {
     const isProctor = config.collaborators.some(
-      (c: any) => c.token === proctorToken && (c.role === 'editor' || c.role === 'viewer')
+      (c: any) =>
+        Boolean(c?.token) &&
+        String(c.token).trim() === trimmedProctorToken &&
+        (c.role === 'editor' || c.role === 'viewer')
     );
     if (isProctor) isAuthorized = true;
   }
@@ -833,12 +879,16 @@ export async function getAuthorizedExamSolutions(
       };
     }
 
-    const { data: result } = await db
+    const { data: result, error: resultError } = await db
       .from('results')
       .select('id, status, device_id, answers')
       .eq('exam_code', code)
       .eq('student_id', studentId)
       .maybeSingle();
+
+    if (resultError) {
+      return { success: false as const, status: 503, error: 'RESULT_LOOKUP_FAILED' };
+    }
 
     if (result && (result.status === 'completed' || result.status === 'force_closed')) {
       const dbDeviceId = String(
@@ -891,7 +941,11 @@ export async function getAuthorizedExamSolutions(
     .eq('code', code)
     .maybeSingle();
 
-  if (qErr || !qRow) {
+  if (qErr) {
+    return { success: false as const, status: 503, error: 'EXAM_SOLUTIONS_LOOKUP_FAILED' };
+  }
+
+  if (!qRow) {
     return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
   }
 
@@ -946,7 +1000,7 @@ export async function handleExamMetaRequest(params: {
 
   if (!meta.success) {
     return {
-      status: meta.status || 500,
+      status: typeof meta.status === 'number' ? meta.status : 500,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       body: meta,
     };
@@ -1004,7 +1058,7 @@ export async function handleExamKisiKisiRequest(params: {
 
   if (!kisi.success) {
     return {
-      status: kisi.status || 500,
+      status: typeof kisi.status === 'number' ? kisi.status : 500,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       body: kisi,
     };
@@ -1077,7 +1131,7 @@ export async function handleExamTestRequest(params: {
 
   if (!bundle.success) {
     return {
-      status: bundle.status || 500,
+      status: typeof bundle.status === 'number' ? bundle.status : 500,
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       body: bundle,
     };
@@ -1173,11 +1227,22 @@ export async function handleExamSolutionsRequest(params: {
   };
 }
 
+function isValidInternalWarmSecret(bearerToken?: string): boolean {
+  const configuredSecret = String(process.env.CRON_SECRET || '').trim();
+  const provided = String(bearerToken || '').trim();
+  if (!configuredSecret || !provided) return false;
+  const expectedHash = crypto.createHash('sha256').update(configuredSecret).digest();
+  const providedHash = crypto.createHash('sha256').update(provided).digest();
+  return crypto.timingSafeEqual(expectedHash, providedHash);
+}
+
 export async function handleExamWarmRequest(params: {
   code: string;
   versionNum?: number;
   method?: string;
   examBundle?: any;
+  bearerToken?: string;
+  proctorToken?: string;
 }): Promise<ExamContentHttpResult> {
   const code = String(params.code || '').trim().toUpperCase();
   const baseHeaders: Record<string, string> = {
@@ -1198,6 +1263,53 @@ export async function handleExamWarmRequest(params: {
     params.examBundle &&
     Array.isArray(params.examBundle.questions)
   ) {
+    const hasInternalSecret = isValidInternalWarmSecret(params.bearerToken);
+    if (!hasInternalSecret) {
+      const bearerToken = String(params.bearerToken || '').trim();
+      const proctorToken = String(params.proctorToken || '').trim();
+      if (!bearerToken && !proctorToken) {
+        return {
+          status: 401,
+          headers: baseHeaders,
+          body: {
+            success: false,
+            warmed: false,
+            error: 'UNAUTHORIZED_WARM_PUSH_REQUIRED',
+          },
+        };
+      }
+      const { verifyTeacherWriteAccess } = await import('./tursoServerCore.ts');
+      const auth = await verifyTeacherWriteAccess({
+        code,
+        bearerToken,
+        proctorToken,
+      });
+      if (auth.ok === false) {
+        return {
+          status: auth.status,
+          headers: baseHeaders,
+          body: {
+            success: false,
+            warmed: false,
+            error: auth.error,
+          },
+        };
+      }
+    }
+
+    const bundleCode = String(params.examBundle?.code || '').trim().toUpperCase();
+    if (bundleCode && bundleCode !== code) {
+      return {
+        status: 400,
+        headers: baseHeaders,
+        body: {
+          success: false,
+          warmed: false,
+          error: 'EXAM_BUNDLE_CODE_MISMATCH',
+        },
+      };
+    }
+
     const stored = storeWarmBundleInMemory(code, params.examBundle);
     if (stored) {
       return {
@@ -1216,7 +1328,7 @@ export async function handleExamWarmRequest(params: {
   const bundle = await getStudentQuestionBundle(code, params.versionNum);
   if (!bundle.success) {
     return {
-      status: bundle.status || 500,
+      status: typeof bundle.status === 'number' ? bundle.status : 500,
       headers: baseHeaders,
       body: bundle,
     };

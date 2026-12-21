@@ -7,6 +7,8 @@
  * Menjamin 100% ketersediaan analisis tanpa pernah memunculkan error atau timeout.
  */
 
+export type TierDistributionEntry = number | { count?: number; percentage?: number; students?: string[] };
+
 export interface MacroItem {
   school?: string;
   region?: string;
@@ -19,10 +21,10 @@ export interface MacroItem {
   participants?: number;
   passing_rate?: number;
   tier_distribution?: {
-    perlu_bimbingan?: number;
-    dasar?: number;
-    cakap?: number;
-    mahir?: number;
+    perlu_bimbingan?: TierDistributionEntry;
+    dasar?: TierDistributionEntry;
+    cakap?: TierDistributionEntry;
+    mahir?: TierDistributionEntry;
     [key: string]: any;
   };
   weakness_count?: number;
@@ -52,27 +54,64 @@ export interface QuestionItem {
   kritis?: boolean;
 }
 
+function extractJsonArrayAfterHeader<T>(prompt: string, headerRegex: RegExp): T[] {
+  const match = headerRegex.exec(prompt);
+  if (!match) return [];
+  const startSearchIdx = match.index + match[0].length;
+  const openIdx = prompt.indexOf("[", startSearchIdx);
+  if (openIdx === -1) return [];
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = openIdx; i < prompt.length; i++) {
+    const ch = prompt[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "[") {
+      depth++;
+    } else if (ch === "]") {
+      depth--;
+      if (depth === 0) {
+        const candidate = prompt.slice(openIdx, i + 1);
+        try {
+          const parsed = JSON.parse(candidate);
+          return Array.isArray(parsed) ? (parsed as T[]) : [];
+        } catch {
+          return [];
+        }
+      }
+    }
+  }
+  return [];
+}
+
+function extractTierCount(entry: TierDistributionEntry | undefined): number {
+  if (typeof entry === "number" && Number.isFinite(entry)) return entry;
+  if (entry && typeof entry === "object" && typeof entry.count === "number" && Number.isFinite(entry.count)) {
+    return entry.count;
+  }
+  return 0;
+}
+
 export function generateDeterministicDiagnosticReport(prompt: string): string {
-  let macroList: MacroItem[] = [];
-  let questionList: QuestionItem[] = [];
-
-  try {
-    const macroMatch = prompt.match(/INPUT DATA MAKRO[^\\[]*(\\[[\\s\\S]*?\\])\\s*(?:\\n|\\r|DAFTAR|EXAM)/i);
-    if (macroMatch) {
-      macroList = JSON.parse(macroMatch[1]);
-    }
-  } catch (_e) {
-    // Ignore parsing issues
-  }
-
-  try {
-    const qMatch = prompt.match(/(?:DAFTAR BUTIR SOAL|EXAM QUESTIONS)[^\\[]*(\\[[\\s\\S]*?\\])\\s*(?:\\n|\\r|\\{|TASK|OUTPUT)/i);
-    if (qMatch) {
-      questionList = JSON.parse(qMatch[1]);
-    }
-  } catch (_e) {
-    // Ignore parsing issues
-  }
+  const macroList = extractJsonArrayAfterHeader<MacroItem>(prompt, /INPUT DATA MAKRO/i);
+  const questionList = extractJsonArrayAfterHeader<QuestionItem>(
+    prompt,
+    /(?:DAFTAR BUTIR SOAL|EXAM QUESTIONS)/i,
+  );
 
   const primaryMacro = macroList[0] || {};
   const subject = primaryMacro.subject || "Hasil Asesmen";
@@ -85,10 +124,10 @@ export function generateDeterministicDiagnosticReport(prompt: string): string {
   const passingRate = primaryMacro.passing_rate ?? 0;
   const tier = primaryMacro.tier_distribution || {};
 
-  const perluBimbinganCount = tier.perlu_bimbingan ?? 0;
-  const dasarCount = tier.dasar ?? 0;
-  const cakapCount = tier.cakap ?? 0;
-  const mahirCount = tier.mahir ?? 0;
+  const perluBimbinganCount = extractTierCount(tier.perlu_bimbingan);
+  const dasarCount = extractTierCount(tier.dasar);
+  const cakapCount = extractTierCount(tier.cakap);
+  const mahirCount = extractTierCount(tier.mahir);
 
   // Filter butir soal kritis
   const criticalQuestions = questionList.filter(q => {

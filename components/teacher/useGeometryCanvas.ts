@@ -39,13 +39,15 @@ export function useGeometryCanvas() {
     null,
   );
 
-  // Temp references for interactive rotation math
+  // Temp references for interactive rotation math & avoiding duplicate undo snapshots
   const dragStartCoords = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const initialElementAngle = useRef<number>(0);
   const initialElementPosition = useRef<{ tx: number; ty: number }>({
     tx: 0,
     ty: 0,
   });
+  const latestElementsRef = useRef<CanvasElement[]>(elements);
+  const interactionMutatedRef = useRef<boolean>(false);
 
   // History undo/redo wrappers
   const pushState = useCallback(
@@ -53,6 +55,7 @@ export function useGeometryCanvas() {
       const nextHistory = history.slice(0, historyIndex + 1);
       setHistory([...nextHistory, newElements]);
       setHistoryIndex(nextHistory.length);
+      latestElementsRef.current = newElements;
       setElements(newElements);
     },
     [history, historyIndex],
@@ -62,6 +65,7 @@ export function useGeometryCanvas() {
     if (historyIndex > 0) {
       const prevIndex = historyIndex - 1;
       setHistoryIndex(prevIndex);
+      latestElementsRef.current = history[prevIndex];
       setElements(history[prevIndex]);
     }
   }, [history, historyIndex]);
@@ -70,6 +74,7 @@ export function useGeometryCanvas() {
     if (historyIndex < history.length - 1) {
       const nextIndex = historyIndex + 1;
       setHistoryIndex(nextIndex);
+      latestElementsRef.current = history[nextIndex];
       setElements(history[nextIndex]);
     }
   }, [history, historyIndex]);
@@ -184,6 +189,7 @@ export function useGeometryCanvas() {
   const handleCanvasMouseDown = useCallback(
     (x: number, y: number) => {
       setIsDrawing(true);
+      interactionMutatedRef.current = false;
       dragStartCoords.current = { x, y };
 
       if (currentTool === "pencil") {
@@ -195,8 +201,13 @@ export function useGeometryCanvas() {
           color: strokeColor,
           strokeWidth,
         };
+        interactionMutatedRef.current = true;
         setActiveElementId(id);
-        setElements((prev) => [...prev, newElem]);
+        setElements((prev) => {
+          const next = [...prev, newElem];
+          latestElementsRef.current = next;
+          return next;
+        });
       } else if (currentTool === "arrow") {
         const id = `arrow-${Date.now()}`;
         const newElem: CanvasElement = {
@@ -210,8 +221,13 @@ export function useGeometryCanvas() {
           strokeWidth,
           label: "0 cm",
         };
+        interactionMutatedRef.current = true;
         setActiveElementId(id);
-        setElements((prev) => [...prev, newElem]);
+        setElements((prev) => {
+          const next = [...prev, newElem];
+          latestElementsRef.current = next;
+          return next;
+        });
       } else if (currentTool === "rotate" || currentTool === "pan") {
         // Find clicked element
         // Simple proximity lookup: presets or arrows
@@ -251,17 +267,21 @@ export function useGeometryCanvas() {
       if (!isDrawing) return;
 
       if (currentTool === "pencil" && activeElementId) {
-        setElements((prev) =>
-          prev.map((elem) => {
+        interactionMutatedRef.current = true;
+        setElements((prev) => {
+          const next = prev.map((elem) => {
             if (elem.id === activeElementId && elem.points) {
               return { ...elem, points: [...elem.points, { x, y }] };
             }
             return elem;
-          }),
-        );
+          });
+          latestElementsRef.current = next;
+          return next;
+        });
       } else if (currentTool === "arrow" && activeElementId) {
-        setElements((prev) =>
-          prev.map((elem) => {
+        interactionMutatedRef.current = true;
+        setElements((prev) => {
+          const next = prev.map((elem) => {
             if (elem.id === activeElementId) {
               const dist = calculateDistance(elem.x1 ?? 0, elem.y1 ?? 0, x, y);
               // Map distance roughly to simulated coordinate scales
@@ -274,14 +294,18 @@ export function useGeometryCanvas() {
               };
             }
             return elem;
-          }),
-        );
+          });
+          latestElementsRef.current = next;
+          return next;
+        });
       } else if (selectedElementId) {
         const dx = x - dragStartCoords.current.x;
         const dy = y - dragStartCoords.current.y;
+        if (dx === 0 && dy === 0) return;
 
-        setElements((prev) =>
-          prev.map((elem) => {
+        interactionMutatedRef.current = true;
+        setElements((prev) => {
+          const next = prev.map((elem) => {
             if (elem.id === selectedElementId) {
               if (currentTool === "pan") {
                 return {
@@ -309,19 +333,25 @@ export function useGeometryCanvas() {
               }
             }
             return elem;
-          }),
-        );
+          });
+          latestElementsRef.current = next;
+          return next;
+        });
       }
     },
     [isDrawing, currentTool, activeElementId, selectedElementId],
   );
 
-  // End drawing state
+  // End drawing state — only record undo snapshot if canvas elements actually changed
   const handleCanvasMouseUp = useCallback(() => {
+    const didMutate = interactionMutatedRef.current;
+    interactionMutatedRef.current = false;
     setIsDrawing(false);
     setActiveElementId(null);
-    pushState(elements);
-  }, [elements, pushState]);
+    if (didMutate) {
+      pushState(latestElementsRef.current);
+    }
+  }, [pushState]);
 
   return {
     elements,

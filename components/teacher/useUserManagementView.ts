@@ -1,8 +1,19 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { UserProfile, AccountType } from "../../types";
 import { storageService } from "../../services/storage";
 import { supabase } from "../../lib/supabase";
 import { showAlertModal, showToast } from "../../stores/feedbackStore";
+
+export function extractExamCodeFromArchiveName(archName: string): string {
+  const safeName = String(archName || "");
+  const matchMeta = safeName.match(/^(.*?)_meta_/);
+  const matchSimple = safeName.match(/^(.*?)_\d+\.json$/);
+  return matchMeta
+    ? matchMeta[1]
+    : matchSimple
+      ? matchSimple[1]
+      : safeName.split("_")[0];
+}
 
 export const useUserManagementView = () => {
   const [users, setUsers] = useState<any[]>([]);
@@ -12,30 +23,47 @@ export const useUserManagementView = () => {
   const [newSchool, setNewSchool] = useState("");
   const [isPremium, setIsPremium] = useState(false);
 
-  useEffect(() => {
-    fetchUsers();
-  }, []);
-
-  const fetchUsers = async () => {
-    setIsLoading(true);
+  const fetchUsers = useCallback(async () => {
     try {
       // 1. Fetch Users
       const data = await storageService.getAllUsers();
 
+      const fetchAllPages = async (
+        table: "exams" | "results" | "exam_summaries",
+        columns: string,
+      ) => {
+        const PAGE_SIZE = 1000;
+        const allRows: Record<string, any>[] = [];
+        let from = 0;
+        while (true) {
+          const { data: pageRows, error: pageErr } = await supabase
+            .from(table)
+            .select(columns)
+            .range(from, from + PAGE_SIZE - 1);
+          if (pageErr || !Array.isArray(pageRows) || pageRows.length === 0) {
+            break;
+          }
+          allRows.push(...(pageRows as Record<string, any>[]));
+          if (pageRows.length < PAGE_SIZE) break;
+          from += pageRows.length;
+        }
+        return allRows;
+      };
+
       // 2. Fetch Exams (we need to know author_id, config)
-      const { data: examsData } = await supabase
-        .from("exams")
-        .select("code, author_id, questions, config");
+      const examsData = await fetchAllPages(
+        "exams",
+        "code, author_id, questions, config",
+      );
 
       // 3. Fetch Results
-      const { data: resultsData } = await supabase
-        .from("results")
-        .select("exam_code, student_id, updated_at");
+      const resultsData = await fetchAllPages(
+        "results",
+        "exam_code, student_id, updated_at",
+      );
 
       // 4. Summaries
-      const { data: summariesData } = await supabase
-        .from("exam_summaries")
-        .select("*");
+      const summariesData = await fetchAllPages("exam_summaries", "*");
 
       // 5. Cloud Archives (to cover any files missing from exam_summaries)
       const cloudArchives = await storageService.getArchivedList();
@@ -104,14 +132,8 @@ export const useUserManagementView = () => {
 
         // 2. Fallback to Cloud Archives if summary is wiped or has fewer participants
         userCloudArchives.forEach((arch: any) => {
-          const matchMeta = arch.name.match(/^(.*?)_meta_/);
-          const matchSimple = arch.name.match(/^(.*?)_\d+\\.json$/);
           // the code was previously truncated to 30 chars during upload
-          const code = matchMeta
-            ? matchMeta[1]
-            : matchSimple
-              ? matchSimple[1]
-              : arch.name.split("_")[0];
+          const code = extractExamCodeFromArchiveName(arch.name);
 
           // Since upload truncated it to 30, we must find the original code from userExamCodes if it was truncated
           const originalCode =
@@ -203,7 +225,19 @@ export const useUserManagementView = () => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) {
+        void fetchUsers();
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [fetchUsers]);
 
   const handleEditClick = (user: UserProfile) => {
     setEditingUser(user);
@@ -222,7 +256,8 @@ export const useUserManagementView = () => {
         isPremium,
       );
       setEditingUser(null);
-      fetchUsers();
+      setIsLoading(true);
+      await fetchUsers();
       showToast("Pengguna berhasil diperbarui.", "success");
     } catch (e) {
       console.error(e);

@@ -214,6 +214,20 @@ export const generateGeometrySVG = (
   labels = normalizeLabels(labels);
   shape = normalizeShapeName(shape);
 
+  const escapeSvgText = (raw: string): string =>
+    raw
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  const sanitizeSvgColor = (raw: string, fallback: string): string => {
+    const trimmed = String(raw || "").trim();
+    return /^[#a-zA-Z0-9(),.\s%-]+$/.test(trimmed) ? trimmed : fallback;
+  };
+  fillColor = sanitizeSvgColor(fillColor, "#f1f5f9");
+  strokeColor = sanitizeSvgColor(strokeColor, "#1e293b");
+
   const shouldShowVertices =
     showVertices ||
     Boolean(labels.showVertices) ||
@@ -242,7 +256,7 @@ export const generateGeometrySVG = (
     // Strip unnecessary prefix like "t = ", "p = ", "l = ", "t_limas = ", "t_atap = ", "s = " if present
     str = str.replace(/^[a-zA-Z0-9_]+\s*=\s*/, "").trim();
     const fontSize = isAngle ? 11 : 12;
-    return `<text x="${Math.round(x)}" y="${Math.round(y)}" fill="${strokeColor}" font-size="${fontSize}" font-weight="700" font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" dominant-baseline="central" style="paint-order: stroke fill; stroke: #ffffff; stroke-width: 2.5px; stroke-linejoin: round;">${str}</text>`;
+    return `<text x="${Math.round(x)}" y="${Math.round(y)}" fill="${strokeColor}" font-size="${fontSize}" font-weight="700" font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" dominant-baseline="central" style="paint-order: stroke fill; stroke: #ffffff; stroke-width: 2.5px; stroke-linejoin: round;">${escapeSvgText(str)}</text>`;
   };
 
   const formatDim = (_prefix: string, val: string | number | undefined) => {
@@ -275,7 +289,7 @@ export const generateGeometrySVG = (
         case "bottom-left": ox = -11; oy = 11; break;
         case "bottom-right": ox = 11; oy = 11; break;
       }
-      out += `<text x="${Math.round(x + ox)}" y="${Math.round(y + oy)}" fill="${strokeColor}" font-size="11.5" font-weight="800" font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" dominant-baseline="central" style="paint-order: stroke fill; stroke: #ffffff; stroke-width: 3px; stroke-linejoin: round;">${letter}</text>`;
+      out += `<text x="${Math.round(x + ox)}" y="${Math.round(y + oy)}" fill="${strokeColor}" font-size="11.5" font-weight="800" font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" dominant-baseline="central" style="paint-order: stroke fill; stroke: #ffffff; stroke-width: 3px; stroke-linejoin: round;">${escapeSvgText(String(letter))}</text>`;
     }
     return out;
   };

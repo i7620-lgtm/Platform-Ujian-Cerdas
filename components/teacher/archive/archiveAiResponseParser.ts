@@ -366,6 +366,7 @@ export function parseAiBatchResponse(
           ...targetStats.tierDasar,
           ...targetStats.tierCakap,
           ...targetStats.tierMahir,
+          ...(targetStats.unattemptedRoster || []),
         ];
         cleanContent = cleanAlienStudentsFromClassReport(cleanContent, allowedNames);
       }
@@ -424,6 +425,7 @@ export function parseAiBatchResponse(
         ...targetStats.tierDasar,
         ...targetStats.tierCakap,
         ...targetStats.tierMahir,
+        ...(targetStats.unattemptedRoster || []),
       ];
       singleClean = cleanAlienStudentsFromClassReport(singleClean, allowedNames);
     }

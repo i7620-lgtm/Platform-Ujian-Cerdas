@@ -857,16 +857,17 @@ Berdasarkan grafik fungsi kuadrat di atas, koordinat titik puncak (titik balik m
     }
 
     if (qType === "MATCHING") {
+      const matchingPairs: NonNullable<Question["matchingPairs"]> = [
+        { left: "Persamaan sumbu simetri", right: "$x = 1$" },
+        { left: "Koordinat titik puncak", right: "$(1, -4)$" },
+        { left: "Titik potong sumbu Y", right: "$(0, -3)$" },
+      ];
       return {
         id,
         questionType: "MATCHING",
         questionText: `<p>${quadLead}</p>${CHART_PLACEHOLDER_HTML}<p>Pasangkanlah karakteristik grafik fungsi kuadrat $f(x) = x^2 - 2x - 3$ berikut dengan nilai/persamaan yang tepat:</p>`,
         options: [],
-        matchingPairs: [
-          { leftText: "Persamaan sumbu simetri", rightText: "$x = 1$" },
-          { leftText: "Koordinat titik puncak", rightText: "$(1, -4)$" },
-          { leftText: "Titik potong sumbu Y", rightText: "$(0, -3)$" }
-        ],
+        matchingPairs,
         correctAnswer: "Persamaan sumbu simetri -> $x = 1$, Koordinat titik puncak -> $(1, -4)$, Titik potong sumbu Y -> $(0, -3)$",
         scoreWeight: 2,
         chartData: includeImages ? quadChartData : undefined,
@@ -1015,16 +1016,17 @@ Diketahui segitiga ABC memiliki alas pada garis horizontal dari titik $A(1, 1)$ 
   }
 
   if (qType === "MATCHING") {
+    const matchingPairs: NonNullable<Question["matchingPairs"]> = [
+      { left: "Panjang alas (AB)", right: "4 satuan" },
+      { left: "Tinggi segitiga", right: "4 satuan" },
+      { left: "Luas segitiga ABC", right: "8 satuan luas" },
+    ];
     return {
       id,
       questionType: "MATCHING",
       questionText: `<p>${questionLead}</p>${CHART_PLACEHOLDER_HTML}<p>Pasangkanlah unsur geometri segitiga ABC pada bidang kartesius berikut dengan nilai ukuran yang tepat:</p>`,
       options: [],
-      matchingPairs: [
-        { leftText: "Panjang alas (AB)", rightText: "4 satuan" },
-        { leftText: "Tinggi segitiga", rightText: "4 satuan" },
-        { leftText: "Luas segitiga ABC", rightText: "8 satuan luas" }
-      ],
+      matchingPairs,
       correctAnswer: "1-A, 2-B, 3-C",
       scoreWeight: 2,
       chartData: includeImages ? chartData : undefined,

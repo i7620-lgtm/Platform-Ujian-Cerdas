@@ -85,7 +85,11 @@ describe("Schedule Access Control & Indonesian Timezones", () => {
 
   it("evaluates NOT_STARTED_GLOBAL, OPEN, FINISHED_GLOBAL, and daily class sessions", () => {
     const config: ExamConfig = {
+      examMode: "UJIAN",
       subject: "IPA",
+      classLevel: "8",
+      examType: "UH",
+      description: "Evaluasi",
       date: "2026-11-26",
       startDate: "2026-11-26",
       endDate: "2026-11-26",
@@ -93,6 +97,18 @@ describe("Schedule Access Control & Indonesian Timezones", () => {
       endTime: "15:00",
       timezone: "WIB",
       timeLimit: 60,
+      allowRetakes: false,
+      detectBehavior: false,
+      autoSubmitInactive: false,
+      autoSaveInterval: 10,
+      shuffleQuestions: false,
+      shuffleAnswers: false,
+      continueWithPermission: false,
+      showResultToStudent: true,
+      showCorrectAnswer: false,
+      enablePublicStream: false,
+      disableRealtime: false,
+      trackLocation: false,
       enableDailyWindow: true,
       dailySessions: [
         {
@@ -241,12 +257,29 @@ describe("Schedule Access Control & Indonesian Timezones", () => {
   it("computes exam deadlines and overtime resume eligibility accurately", () => {
     const startMs = toAbsoluteUtcTimestamp("2026-11-26", "11:40", "WIB", false);
     const strictConfig: ExamConfig = {
+      examMode: "UJIAN",
       subject: "IPS",
+      classLevel: "8",
+      examType: "UH",
+      description: "Evaluasi",
       date: "2026-11-26",
       endDate: "2026-11-26",
+      startTime: "08:00",
       endTime: "12:00",
       timezone: "WIB",
       timeLimit: 60,
+      allowRetakes: false,
+      detectBehavior: false,
+      autoSubmitInactive: false,
+      autoSaveInterval: 10,
+      shuffleQuestions: false,
+      shuffleAnswers: false,
+      continueWithPermission: false,
+      showResultToStudent: true,
+      showCorrectAnswer: false,
+      enablePublicStream: false,
+      disableRealtime: false,
+      trackLocation: false,
       allowOvertime: false,
     };
 

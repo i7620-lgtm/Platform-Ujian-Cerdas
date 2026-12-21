@@ -512,7 +512,7 @@ export async function fetchAndDecryptTursoExamBundle(
   }
 }
 
-async function buildTeacherAuthHeaders(proctorToken?: string): Promise<Record<string, string>> {
+export async function buildTeacherAuthHeaders(proctorToken?: string): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };

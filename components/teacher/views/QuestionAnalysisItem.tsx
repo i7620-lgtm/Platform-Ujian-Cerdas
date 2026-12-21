@@ -817,21 +817,27 @@ export const QuestionAnalysisItem: React.FC<{
                             className="[&_p]:inline [&_br]:hidden dark:text-slate-300 option-content [&_img]:max-h-24 [&_img]:max-w-full [&_img]:object-contain [&_img]:rounded [&_img]:inline-block"
                             dangerouslySetInnerHTML={{ __html: sanitizeHtml(opt || "") }}
                           ></div>
-                          {q.optionImages?.[i] && (
-                            <div className="mt-1">
-                              <img
-                                src={q.optionImages[i]!}
-                                alt={`Gambar Opsi ${String.fromCharCode(65 + i)}`}
-                                className="max-h-20 sm:max-h-24 max-w-full object-contain rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 cursor-pointer hover:opacity-95"
-                                loading="lazy"
-                                referrerPolicy="no-referrer"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  window.open(q.optionImages![i]!, "_blank");
-                                }}
-                              />
-                            </div>
-                          )}
+                          {(() => {
+                            const safeOptionImg = q.optionImages?.[i]
+                              ? getSafeImageUrl(q.optionImages[i]!)
+                              : null;
+                            if (!safeOptionImg) return null;
+                            return (
+                              <div className="mt-1">
+                                <img
+                                  src={safeOptionImg}
+                                  alt={`Gambar Opsi ${String.fromCharCode(65 + i)}`}
+                                  className="max-h-20 sm:max-h-24 max-w-full object-contain rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 cursor-pointer hover:opacity-95"
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    window.open(safeOptionImg, "_blank", "noopener,noreferrer");
+                                  }}
+                                />
+                              </div>
+                            );
+                          })()}
                         </div>
                         <span className="font-bold text-slate-600 dark:text-slate-300 shrink-0 ml-2">
                           {count} Siswa ({percentage}%)

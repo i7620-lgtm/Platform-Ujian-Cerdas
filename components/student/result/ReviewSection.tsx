@@ -1,6 +1,11 @@
 import React, { useState } from "react";
 import type { Exam, Result, ChartData, Scene3DSpec } from "../../../types";
-import { isAnswerMatch, parseList, normalize, sanitizeHtml } from "../../teacher/examUtils";
+import {
+  evaluateQuestionAnswerStatus,
+  parseFlexibleBool,
+  parseList,
+  sanitizeHtml,
+} from "../../teacher/examUtils";
 import { ChartRenderer } from "../../ChartRenderer";
 import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
 import { Scene3DViewer } from "../../Scene3DViewer";
@@ -118,30 +123,15 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
           const manualGrade = result.answers?.[`_grade_${q.id}`];
 
           let isAnsweredByStudent = rawStudentAns.trim().length > 0;
-          let isCorrect = false;
+          let isCorrect =
+            showKeys && evaluateQuestionAnswerStatus(q, result.answers) === "CORRECT";
 
           let displayStudentAns = studentAns;
           let displayCorrectAns = correctAns;
 
-          if (
-            q.questionType === "MULTIPLE_CHOICE" ||
-            q.questionType === "FILL_IN_THE_BLANK"
-          ) {
-            isCorrect = showKeys && isAnswerMatch(correctAns, rawStudentAns, q.questionType, q.options);
-          } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
+          if (q.questionType === "COMPLEX_MULTIPLE_CHOICE") {
             const parsedStudent = parseList(rawStudentAns, q.options);
             isAnsweredByStudent = parsedStudent.length > 0;
-            const sSet = new Set(
-              parsedStudent.map((a) => normalize(a, q.questionType)),
-            );
-            const cSet = new Set(
-              parseList(correctAns, q.options).map((a) => normalize(a, q.questionType)),
-            );
-            isCorrect =
-              showKeys &&
-              sSet.size === cSet.size &&
-              sSet.size > 0 &&
-              [...sSet].every((x) => cSet.has(x));
             try {
               parsedStudent.sort(
                 (a, b) =>
@@ -171,77 +161,85 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
             q.questionType === "TRUE_FALSE" ||
             q.questionType === "MATCHING"
           ) {
-            isCorrect = false;
-            try {
-              if (q.questionType === "TRUE_FALSE") {
-                const unwrapParagraph = (t: string) =>
-                  (t || "").replace(/^\s*<p[^>]*>/i, "").replace(/<\/p>\s*$/i, "").trim();
+            const unwrapParagraph = (t: string) =>
+              (t || "").replace(/^\s*<p[^>]*>/i, "").replace(/<\/p>\s*$/i, "").trim();
+
+            if (q.questionType === "TRUE_FALSE") {
+              let tfRows = q.trueFalseRows;
+              if ((!tfRows || tfRows.length === 0) && q.correctAnswer) {
+                try {
+                  const parsedKey = JSON.parse(q.correctAnswer);
+                  if (Array.isArray(parsedKey)) tfRows = parsedKey;
+                } catch {
+                  /* ignore */
+                }
+              }
+              const trueLabel = (q.categoryLabels && q.categoryLabels[0]) || "Benar";
+              const falseLabel = (q.categoryLabels && q.categoryLabels[1]) || "Salah";
+              displayCorrectAns =
+                tfRows
+                  ?.map(
+                    (r) =>
+                      `• ${unwrapParagraph(r.text)}: <strong>${r.answer ? trueLabel : falseLabel}</strong>`,
+                  )
+                  .join("<br/>") || correctAns;
+              try {
                 const ansObj = rawStudentAns ? JSON.parse(rawStudentAns) : {};
-                isAnsweredByStudent = Boolean(ansObj && typeof ansObj === "object" && Object.keys(ansObj).length > 0);
-                const trueLabel = (q.categoryLabels && q.categoryLabels[0]) || "Benar";
-                const falseLabel = (q.categoryLabels && q.categoryLabels[1]) || "Salah";
-                isCorrect =
-                  showKeys &&
-                  (q.trueFalseRows?.every(
-                    (row, i) => ansObj[i] !== undefined && ansObj[i] === row.answer,
-                  ) ?? false);
+                isAnsweredByStudent = Boolean(
+                  ansObj &&
+                    typeof ansObj === "object" &&
+                    (Array.isArray(ansObj)
+                      ? ansObj.length > 0
+                      : Object.keys(ansObj).length > 0),
+                );
                 displayStudentAns =
-                  q.trueFalseRows
+                  tfRows
                     ?.map((r, i) => {
+                      const boolVal = parseFlexibleBool(ansObj[i]);
                       const valLabel =
-                        ansObj[i] === true
+                        boolVal === true
                           ? trueLabel
-                          : ansObj[i] === false
+                          : boolVal === false
                             ? falseLabel
                             : "-";
                       return `• ${unwrapParagraph(r.text)}: <strong>${valLabel}</strong>`;
                     })
                     .join("<br/>") || studentAns;
-                displayCorrectAns =
-                  q.trueFalseRows
-                    ?.map(
-                      (r) =>
-                        `• ${unwrapParagraph(r.text)}: <strong>${r.answer ? trueLabel : falseLabel}</strong>`,
-                    )
-                    .join("<br/>") || correctAns;
-              } else {
+              } catch {
+                /* keep raw studentAns */
+              }
+            } else {
+              let pairs = q.matchingPairs;
+              if ((!pairs || pairs.length === 0) && q.correctAnswer) {
+                try {
+                  const parsedKey = JSON.parse(q.correctAnswer);
+                  if (Array.isArray(parsedKey)) pairs = parsedKey;
+                } catch {
+                  /* ignore */
+                }
+              }
+              displayCorrectAns =
+                pairs
+                  ?.map((p) => `• ${p.left} → <strong>${p.right}</strong>`)
+                  .join("<br/>") || correctAns;
+              try {
                 const ansObj = rawStudentAns ? JSON.parse(rawStudentAns) : {};
-                isAnsweredByStudent = Boolean(ansObj && typeof ansObj === "object" && Object.keys(ansObj).length > 0);
-                isCorrect =
-                  showKeys &&
-                  (q.matchingPairs?.every((pair, i) =>
-                    isAnswerMatch(pair.right, ansObj[i], q.questionType),
-                  ) ?? false);
+                isAnsweredByStudent = Boolean(
+                  ansObj &&
+                    typeof ansObj === "object" &&
+                    (Array.isArray(ansObj)
+                      ? ansObj.length > 0
+                      : Object.keys(ansObj).length > 0),
+                );
                 displayStudentAns =
-                  q.matchingPairs
+                  pairs
                     ?.map(
                       (p, i) =>
                         `• ${p.left} → <strong>${ansObj[i] || "-"}</strong>`,
                     )
                     .join("<br/>") || studentAns;
-                displayCorrectAns =
-                  q.matchingPairs
-                    ?.map((p) => `• ${p.left} → <strong>${p.right}</strong>`)
-                    .join("<br/>") || correctAns;
-              }
-            } catch {
-              if (q.questionType === "TRUE_FALSE") {
-                const unwrapParagraph = (t: string) =>
-                  (t || "").replace(/^\s*<p[^>]*>/i, "").replace(/<\/p>\s*$/i, "").trim();
-                const trueLabel = (q.categoryLabels && q.categoryLabels[0]) || "Benar";
-                const falseLabel = (q.categoryLabels && q.categoryLabels[1]) || "Salah";
-                displayCorrectAns =
-                  q.trueFalseRows
-                    ?.map(
-                      (r) =>
-                        `• ${unwrapParagraph(r.text)}: <strong>${r.answer ? trueLabel : falseLabel}</strong>`,
-                    )
-                    .join("<br/>") || correctAns;
-              } else if (q.questionType === "MATCHING") {
-                displayCorrectAns =
-                  q.matchingPairs
-                    ?.map((p) => `• ${p.left} → <strong>${p.right}</strong>`)
-                    .join("<br/>") || correctAns;
+              } catch {
+                /* keep raw studentAns */
               }
             }
           }

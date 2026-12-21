@@ -1,5 +1,6 @@
 import React, { useId, useRef } from "react";
 import { openVisualLightbox } from "../../utils/lightboxUtils";
+import { compileSafeMathExpression } from "../../utils/safeMathEval";
 import { ChartData, ChartPoint } from "../../types";
 
 const COLORS = [
@@ -47,12 +48,14 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
   const xRange = config.xMax - config.xMin || 1;
   const yRange = config.yMax - config.yMin || 1;
 
-  // Origin coords in SVG
-  const originX = padding + (Math.abs(config.xMin) / xRange) * graphW;
-  const originY = h - padding - (Math.abs(config.yMin) / yRange) * graphH;
-
   const mapX = (x: number) => padding + ((x - config.xMin) / xRange) * graphW;
   const mapY = (y: number) => h - padding - ((y - config.yMin) / yRange) * graphH;
+
+  // Origin coords in SVG (clamped inside plotting area when 0 lies outside min/max)
+  const originX = Math.min(w - padding, Math.max(padding, mapX(0)));
+  const originY = Math.min(h - padding, Math.max(padding, mapY(0)));
+  const showOriginZero =
+    config.xMin <= 0 && config.xMax >= 0 && config.yMin <= 0 && config.yMax >= 0;
 
   // Tick generation
   const xTicks: number[] = [];
@@ -284,16 +287,18 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
             )}
 
             {/* Origin (0,0) label */}
-            <text
-              x={originX - 5}
-              y={originY + 12}
-              fontSize="9.5"
-              textAnchor="end"
-              fill="#475569"
-              fontWeight="600"
-            >
-              0
-            </text>
+            {showOriginZero && (
+              <text
+                x={originX - 5}
+                y={originY + 12}
+                fontSize="9.5"
+                textAnchor="end"
+                fill="#475569"
+                fontWeight="600"
+              >
+                0
+              </text>
+            )}
           </g>
         )}
 
@@ -376,69 +381,34 @@ export const CartesianChart: React.FC<{ data: ChartData; className?: string; isL
             const step = (endX - startX) / totalSteps;
 
             let prevY: number | null = null;
+            const calc = compileSafeMathExpression(ds.functionStr);
 
-            for (let x = startX; x <= endX + step * 0.5; x += step) {
-              try {
-                let fStr = ds.functionStr.toLowerCase().replace(/\s+/g, "");
-                if (fStr.startsWith("y=")) fStr = fStr.substring(2);
-                else if (fStr.startsWith("f(x)=")) fStr = fStr.substring(5);
-                else if (fStr.endsWith("=0")) fStr = fStr.substring(0, fStr.length - 2);
-                else if (fStr.startsWith("0=")) fStr = fStr.substring(2);
-                else if (fStr.endsWith("=y")) fStr = fStr.substring(0, fStr.length - 2);
+            if (calc) {
+              for (let x = startX; x <= endX + step * 0.5; x += step) {
+                try {
+                  const y = Number(calc(x));
 
-                // Basic substitutions: 2x -> 2*x, x^2 -> x**2, (x+1)(x-1) -> (x+1)*(x-1)
-                let f = fStr
-                  .replace(/(\d+)x/g, "$1*x")
-                  .replace(/x(\d+)/g, "x*$1")
-                  .replace(/\)\(/g, ")*(")
-                  .replace(/(\d+)\(/g, "$1*(")
-                  .replace(/\)(x|\d+)/g, ")*$1")
-                  .replace(/\^/g, "**");
+                  // Check bounds & asymptotes
+                  const isOutOfFarBounds = isNaN(y) || !isFinite(y) || Math.abs(y) > Math.max(Math.abs(config.yMax), Math.abs(config.yMin)) * 4;
+                  const isAsymptoteJump = prevY !== null && Math.abs(y - prevY) > yRange * 0.8 && ((y > 0 && prevY < 0) || (y < 0 && prevY > 0));
 
-                const mathFuncs = [
-                  "sin",
-                  "cos",
-                  "tan",
-                  "asin",
-                  "acos",
-                  "atan",
-                  "sqrt",
-                  "cbrt",
-                  "abs",
-                  "log10",
-                  "log",
-                  "exp",
-                ];
-                mathFuncs.forEach((mf) => {
-                  f = f.split(mf).join(`Math.${mf}`);
-                  f = f.split(`Math.Math.${mf}`).join(`Math.${mf}`);
-                });
-                f = f.replace(/\bpi\b/g, "Math.PI").replace(/\be\b/g, "Math.E");
-
-                // Evaluate safely
-                const calc = new Function("x", `"use strict"; return (${f});`);
-                const y = Number(calc(x));
-
-                // Check bounds & asymptotes
-                const isOutOfFarBounds = isNaN(y) || !isFinite(y) || Math.abs(y) > Math.max(Math.abs(config.yMax), Math.abs(config.yMin)) * 4;
-                const isAsymptoteJump = prevY !== null && Math.abs(y - prevY) > yRange * 0.8 && ((y > 0 && prevY < 0) || (y < 0 && prevY > 0));
-
-                if (isOutOfFarBounds || isAsymptoteJump) {
+                  if (isOutOfFarBounds || isAsymptoteJump) {
+                    if (currentSegment.length > 1) {
+                      segments.push(currentSegment);
+                    }
+                    currentSegment = [];
+                    prevY = null;
+                  } else {
+                    currentSegment.push({ x, y });
+                    prevY = y;
+                  }
+                } catch {
                   if (currentSegment.length > 1) {
                     segments.push(currentSegment);
                   }
                   currentSegment = [];
                   prevY = null;
-                } else {
-                  currentSegment.push({ x, y });
-                  prevY = y;
                 }
-              } catch {
-                if (currentSegment.length > 1) {
-                  segments.push(currentSegment);
-                }
-                currentSegment = [];
-                prevY = null;
               }
             }
 

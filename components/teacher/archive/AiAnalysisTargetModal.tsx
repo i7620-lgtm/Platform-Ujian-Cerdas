@@ -19,25 +19,16 @@ interface AiAnalysisTargetModalProps {
   hasExistingAnalyses?: boolean;
 }
 
-export const AiAnalysisTargetModal: React.FC<AiAnalysisTargetModalProps> = ({
-  isOpen,
+const AiAnalysisTargetModalContent: React.FC<AiAnalysisTargetModalProps> = ({
   onClose,
   targets,
   onStart,
   hasExistingAnalyses = false,
 }) => {
-  // By default, select all targets
+  // By default, select all targets on modal mount
   const [selectedKeys, setSelectedKeys] = useState<string[]>(() =>
     targets.map((t) => t.key),
   );
-
-  React.useEffect(() => {
-    if (isOpen) {
-      setSelectedKeys(targets.map((t) => t.key));
-    }
-  }, [isOpen, targets]);
-
-  if (!isOpen) return null;
 
   const toggleTarget = (key: string) => {
     setSelectedKeys((prev) =>
@@ -188,4 +179,9 @@ export const AiAnalysisTargetModal: React.FC<AiAnalysisTargetModalProps> = ({
     </div>,
     document.body,
   );
+};
+
+export const AiAnalysisTargetModal: React.FC<AiAnalysisTargetModalProps> = (props) => {
+  if (!props.isOpen) return null;
+  return <AiAnalysisTargetModalContent {...props} />;
 };

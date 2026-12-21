@@ -177,18 +177,22 @@ describe("Archive & Exam Deletion Integrity", () => {
     vi.spyOn(supabase, "from").mockReturnValue({
       select: () => ({
         eq: () => ({
-          order: vi.fn().mockResolvedValue({
-            data: [
-              {
-                code: "ACTIVE1",
-                author_id: "teacher-1",
-                school: "SD Negeri 2 Padangsambian",
-                config: makeExam("ACTIVE1", "PUBLISHED").config,
-                status: "PUBLISHED",
-                created_at: "2026-12-10T00:00:00.000Z",
-              },
-            ],
-            error: null,
+          order: () => ({
+            order: () => ({
+              range: vi.fn().mockResolvedValue({
+                data: [
+                  {
+                    code: "ACTIVE1",
+                    author_id: "teacher-1",
+                    school: "SD Negeri 2 Padangsambian",
+                    config: makeExam("ACTIVE1", "PUBLISHED").config,
+                    status: "PUBLISHED",
+                    created_at: "2026-12-10T00:00:00.000Z",
+                  },
+                ],
+                error: null,
+              }),
+            }),
           }),
         }),
       }),

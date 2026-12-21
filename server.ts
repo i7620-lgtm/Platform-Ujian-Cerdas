@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import express from "express";
 import path from "path";
 import cors from "cors";
@@ -38,7 +39,21 @@ async function startServer() {
   // API Routes
   app.get("/api/health", async (req, res) => {
     const checkTurso = req.query.check === "turso";
-    const turso = await getTursoServerDiagnostics({ ping: checkTurso }).catch(() => null);
+    const configuredCronSecret = String(process.env.CRON_SECRET || "").trim();
+    const providedToken = extractBearerToken(req.headers);
+    const isAuthorizedDiag =
+      Boolean(configuredCronSecret) &&
+      Boolean(providedToken) &&
+      crypto.timingSafeEqual(
+        crypto.createHash("sha256").update(configuredCronSecret).digest(),
+        crypto.createHash("sha256").update(providedToken).digest()
+      );
+
+    const turso =
+      checkTurso && isAuthorizedDiag
+        ? await getTursoServerDiagnostics({ ping: true }).catch(() => null)
+        : null;
+
     res.json({
       status: "ok",
       port: PORT,
@@ -169,11 +184,16 @@ async function startServer() {
       const parsedVersion = req.query.v ? parseInt(req.query.v as string, 10) : NaN;
       const versionNum = Number.isFinite(parsedVersion) ? parsedVersion : undefined;
 
+      const bearerToken = extractBearerToken(req.headers);
+      const proctorToken = (req.headers["x-proctor-token"] as string) || (req.query.token as string) || "";
+
       const result = await handleExamWarmRequest({
         code,
         versionNum,
         method: req.method,
         examBundle: req.body?.examBundle,
+        bearerToken,
+        proctorToken,
       });
       return sendExamContentResponse(res, result);
     } catch (error: any) {

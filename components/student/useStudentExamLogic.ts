@@ -19,6 +19,39 @@ import {
   shouldRefreshStartTimeOnStart,
 } from "../../utils/examSessionGuard";
 
+export const sortSubItemAnswerObject = (
+  parsed: Record<string, unknown>,
+): Record<string, unknown> => {
+  const sortedObj: Record<string, unknown> = {};
+  const numericKeys: Array<{ raw: string; num: number }> = [];
+  const otherKeys: string[] = [];
+
+  for (const raw of Object.keys(parsed)) {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const num = Number(trimmed);
+      if (Number.isFinite(num)) {
+        numericKeys.push({ raw, num });
+        continue;
+      }
+    }
+    otherKeys.push(raw);
+  }
+
+  numericKeys
+    .sort((a, b) => a.num - b.num)
+    .forEach(({ raw }) => {
+      sortedObj[raw] = parsed[raw];
+    });
+  otherKeys
+    .sort((a, b) => a.localeCompare(b))
+    .forEach((raw) => {
+      sortedObj[raw] = parsed[raw];
+    });
+
+  return sortedObj;
+};
+
 export interface ExamDialogState {
   isOpen: boolean;
   variant: "confirm" | "info" | "warning" | "error";
@@ -184,17 +217,22 @@ export const useStudentExamLogic = ({
   const lastSyncedSignatureRef = useRef<string>(
     getQuestionAnswersSignature(initialData?.answers)
   );
-  const lastServerSyncAtRef = useRef<number>(Date.now());
+  const lastServerSyncAtRef = useRef<number>(0);
   const isStateLoadedRef = useRef<boolean>(false);
   const studentResultIdRef = useRef<number | undefined>(student.resultId ?? initialData?.id);
   const isAutoSavingRef = useRef(false);
+  const autoSaveFailureCountRef = useRef(0);
+  const nextAutoSaveRetryAtRef = useRef(0);
   const dirtyVersionRef = useRef(0);
   const lastSyncedDirtyVersionRef = useRef(0);
   const localSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingLastQRef = useRef<string | null>(null);
-  const perQuestionAnswerCacheRef = useRef<
-    Map<string, { raw: string; qRef: Question; answered: boolean }>
-  >(new Map());
+
+  useEffect(() => {
+    if (lastServerSyncAtRef.current === 0) {
+      lastServerSyncAtRef.current = Date.now();
+    }
+  }, []);
 
   useEffect(() => {
     const nextId = student.resultId ?? initialData?.id;
@@ -439,7 +477,7 @@ export const useStudentExamLogic = ({
 
       await executeSubmit(status);
     },
-    [activeExam.questions, activeExam.config?.isOlympiadMode, executeSubmit, isAnswered],
+    [activeExam.questions, activeExam.config, executeSubmit, isAnswered],
   );
 
   const triggerTeacherForceStop = useCallback(
@@ -973,19 +1011,10 @@ export const useStudentExamLogic = ({
                 ) {
                   try {
                     const parsed = JSON.parse(loadedAnswers[qId]);
-                    if (typeof parsed === "object" && !Array.isArray(parsed)) {
-                      const sortedObj: Record<number, string | boolean | number> =
-                        {};
-                      Object.keys(parsed)
-                        .map(Number)
-                        .sort((a, b) => a - b)
-                        .forEach(
-                          (k) =>
-                            (sortedObj[k] = (
-                              parsed as Record<number, string | boolean | number>
-                            )[k]),
-                        );
-                      loadedAnswers[qId] = JSON.stringify(sortedObj);
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                      loadedAnswers[qId] = JSON.stringify(
+                        sortSubItemAnswerObject(parsed as Record<string, unknown>),
+                      );
                     }
                   } catch {
                     /* ignore */
@@ -1019,6 +1048,13 @@ export const useStudentExamLogic = ({
             }
             setAnswers(loadedAnswers);
             answersRef.current = loadedAnswers;
+            if (
+              student.class !== "PREVIEW" &&
+              !student.studentId.includes("PREVIEW") &&
+              hasQuestionAnswers(loadedAnswers)
+            ) {
+              setShowConfigIntro(false);
+            }
             if (localData.logs) logRef.current = localData.logs;
             const serverSig = initialData?.id
               ? getQuestionAnswersSignature(initialData.answers)
@@ -1060,19 +1096,10 @@ export const useStudentExamLogic = ({
                 ) {
                   try {
                     const parsed = JSON.parse(loadedAnswers[qId]);
-                    if (typeof parsed === "object" && !Array.isArray(parsed)) {
-                      const sortedObj: Record<number, string | boolean | number> =
-                        {};
-                      Object.keys(parsed)
-                        .map(Number)
-                        .sort((a, b) => a - b)
-                        .forEach(
-                          (k) =>
-                            (sortedObj[k] = (
-                              parsed as Record<number, string | boolean | number>
-                            )[k]),
-                        );
-                      loadedAnswers[qId] = JSON.stringify(sortedObj);
+                    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                      loadedAnswers[qId] = JSON.stringify(
+                        sortSubItemAnswerObject(parsed as Record<string, unknown>),
+                      );
                     }
                   } catch {
                     /* ignore */
@@ -1113,7 +1140,7 @@ export const useStudentExamLogic = ({
       await loadPromiseRef.current;
     };
     loadState();
-  }, [STORAGE_KEY, CACHED_EXAM_KEY, initialData, exam, activeExam.questions, student.fullName]);
+  }, [STORAGE_KEY, CACHED_EXAM_KEY, initialData, exam, activeExam.questions, student.class, student.fullName, student.studentId]);
 
   useEffect(() => {
     isSubmittingRef.current = isSubmitting;
@@ -1156,9 +1183,26 @@ export const useStudentExamLogic = ({
       const cooldownMs = isLastFivePercent ? 20000 : baseCooldownMs;
 
       // Strict minimum cooldown wait (60s normal / 20s last 5%) before sending changes
-      if (Date.now() - lastServerSyncAtRef.current < cooldownMs) {
+      if (
+        lastServerSyncAtRef.current > 0 &&
+        Date.now() - lastServerSyncAtRef.current < cooldownMs
+      ) {
         return;
       }
+
+      // Exponential backoff after failed attempts so server is never hammered every 2s
+      if (Date.now() < nextAutoSaveRetryAtRef.current) {
+        return;
+      }
+
+      const scheduleAutoSaveBackoff = () => {
+        autoSaveFailureCountRef.current = Math.min(autoSaveFailureCountRef.current + 1, 6);
+        const backoffMs = Math.min(
+          cooldownMs,
+          5000 * Math.pow(2, autoSaveFailureCountRef.current - 1),
+        );
+        nextAutoSaveRetryAtRef.current = Date.now() + backoffMs;
+      };
 
       isAutoSavingRef.current = true;
       const syncAttemptVersion = currentDirtyVersion;
@@ -1180,6 +1224,8 @@ export const useStudentExamLogic = ({
         }
 
         if (res.ok) {
+          autoSaveFailureCountRef.current = 0;
+          nextAutoSaveRetryAtRef.current = 0;
           lastSyncedDirtyVersionRef.current = syncAttemptVersion;
           lastSyncedSignatureRef.current = getQuestionAnswersSignature(payloadSnapshot);
           lastServerSyncAtRef.current = Date.now();
@@ -1209,7 +1255,11 @@ export const useStudentExamLogic = ({
               // ignore
             }
           }
+        } else {
+          scheduleAutoSaveBackoff();
         }
+      } catch {
+        scheduleAutoSaveBackoff();
       } finally {
         isAutoSavingRef.current = false;
       }
@@ -1368,19 +1418,11 @@ export const useStudentExamLogic = ({
   );
 
   const answeredMap = useMemo(() => {
-    const cache = perQuestionAnswerCacheRef.current;
     const nextMap: Record<string, boolean> = {};
     for (const q of activeExam.questions) {
       if (q.questionType === "INFO") continue;
       const raw = answers[q.id] || "";
-      const hit = cache.get(q.id);
-      if (hit && hit.raw === raw && hit.qRef === q) {
-        nextMap[q.id] = hit.answered;
-      } else {
-        const answered = isQuestionValueAnswered(q, raw);
-        cache.set(q.id, { raw, qRef: q, answered });
-        nextMap[q.id] = answered;
-      }
+      nextMap[q.id] = isQuestionValueAnswered(q, raw);
     }
     return nextMap;
   }, [activeExam.questions, answers]);
@@ -1416,10 +1458,24 @@ export const useStudentExamLogic = ({
       /(?:<p[^>]*>(?:\s|&nbsp;|<br\s*\/?>)*<\/p>\s*|<br\s*\/?>\s*)+$/gi,
       "",
     );
-    cleaned = cleaned.replace(
-      /<img /g,
-      '<img loading="lazy" class="rounded-lg shadow-sm bg-white border border-slate-200 dark:border-slate-600 max-w-full max-h-[50vh] object-contain h-auto" ',
-    );
+    const imgClass =
+      "rounded-lg shadow-sm bg-white border border-slate-200 dark:border-slate-600 max-w-full max-h-[50vh] object-contain h-auto";
+    cleaned = cleaned.replace(/<img\b([^>]*)>/gi, (_full, attrs: string) => {
+      let nextAttrs = attrs;
+      if (!/\bloading\s*=/i.test(nextAttrs)) {
+        nextAttrs = ` loading="lazy"${nextAttrs}`;
+      }
+      if (/\bclass\s*=\s*(["'])(.*?)\1/i.test(nextAttrs)) {
+        nextAttrs = nextAttrs.replace(
+          /\bclass\s*=\s*(["'])(.*?)\1/i,
+          (_m, quote: string, existing: string) =>
+            `class=${quote}${existing.trim() ? `${existing.trim()} ` : ""}${imgClass}${quote}`,
+        );
+      } else {
+        nextAttrs = ` class="${imgClass}"${nextAttrs}`;
+      }
+      return `<img${nextAttrs}>`;
+    });
     cleaned = cleaned.replace(
       /<video(?![^>]*\bpreload=)/gi,
       '<video preload="metadata"',
@@ -1437,17 +1493,19 @@ export const useStudentExamLogic = ({
     return cleaned;
   }, []);
 
+  const canUseOvertimeGrace = useMemo(() => {
+    const mode = (activeExam.config.examMode || "UJIAN").trim().toUpperCase();
+    return (
+      mode !== "PR" &&
+      student.class !== "PREVIEW" &&
+      isOvertimeAllowedForExam(activeExam.config)
+    );
+  }, [activeExam.config, student.class]);
+
   // Activate Grace Period info banner ONLY when teacher enabled "Izinkan Kerja Lewat Waktu"
   // AND current time has passed either the daily session end time or global exam end time
   useEffect(() => {
-    const mode = (activeExam.config.examMode || "UJIAN").trim().toUpperCase();
-    if (
-      mode === "PR" ||
-      student.class === "PREVIEW" ||
-      !isOvertimeAllowedForExam(activeExam.config)
-    ) {
-      setIsSessionGracePeriodActive(false);
-      setSessionEndTime("");
+    if (!canUseOvertimeGrace) {
       return;
     }
 
@@ -1483,7 +1541,7 @@ export const useStudentExamLogic = ({
     checkOvertimeGrace();
     const interval = setInterval(checkOvertimeGrace, 3000);
     return () => clearInterval(interval);
-  }, [activeExam.config, student.class, student.schoolName, initialData?.timestamp]);
+  }, [canUseOvertimeGrace, activeExam.config, student.class, student.schoolName, initialData?.timestamp]);
 
   return {
     formatTime,
@@ -1513,8 +1571,8 @@ export const useStudentExamLogic = ({
     handleAnswerChange,
     scrollToQuestion,
     answersRef,
-    isSessionGracePeriodActive,
-    sessionEndTime,
+    isSessionGracePeriodActive: canUseOvertimeGrace && isSessionGracePeriodActive,
+    sessionEndTime: canUseOvertimeGrace ? sessionEndTime : "",
     examDialog,
     closeExamDialog,
     confirmExamDialog,

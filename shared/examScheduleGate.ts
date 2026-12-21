@@ -31,26 +31,43 @@ function normalizeDateStr(rawDate?: unknown): string {
   return '';
 }
 
-function parseTimeParts(rawTime?: unknown): { hh: string; mm: string; minutes: number } {
+function parseTimeParts(rawTime?: unknown): {
+  hh: string;
+  mm: string;
+  minutes: number;
+  isEndOfDay: boolean;
+} {
   const trimmed = String(rawTime || '00:00').trim();
   const [hStr, mStr] = trimmed.split(':');
-  const h = Math.max(0, Math.min(23, parseInt(hStr || '0', 10) || 0));
-  const m = Math.max(0, Math.min(59, parseInt(mStr || '0', 10) || 0));
+  const rawH = parseInt(hStr || '0', 10);
+  const rawM = parseInt(mStr || '0', 10);
+  if (rawH === 24 && (!Number.isFinite(rawM) || rawM === 0)) {
+    return {
+      hh: '00',
+      mm: '00',
+      minutes: 24 * 60,
+      isEndOfDay: true,
+    };
+  }
+  const h = Math.max(0, Math.min(23, Number.isFinite(rawH) ? rawH : 0));
+  const m = Math.max(0, Math.min(59, Number.isFinite(rawM) ? rawM : 0));
   return {
     hh: String(h).padStart(2, '0'),
     mm: String(m).padStart(2, '0'),
     minutes: h * 60 + m,
+    isEndOfDay: false,
   };
 }
 
 function toUtcTimestampMs(dateStr: string, timeStr: unknown, tz: unknown): number | null {
   const cleanDate = normalizeDateStr(dateStr);
   if (!cleanDate) return null;
-  const { hh, mm } = parseTimeParts(timeStr);
+  const { hh, mm, isEndOfDay } = parseTimeParts(timeStr);
   const offsetHours = getTzOffsetHours(tz);
   const offsetStr = `+${String(offsetHours).padStart(2, '0')}:00`;
   const ms = Date.parse(`${cleanDate}T${hh}:${mm}:00${offsetStr}`);
-  return Number.isFinite(ms) ? ms : null;
+  if (!Number.isFinite(ms)) return null;
+  return isEndOfDay ? ms + 24 * 60 * 60 * 1000 : ms;
 }
 
 /**

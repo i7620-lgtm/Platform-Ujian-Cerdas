@@ -24,6 +24,8 @@ export interface CartesianConfig {
   yStep: number;
   showGrid?: boolean;
   showAxisNumbers?: boolean;
+  showProjections?: boolean;
+  showCoordinates?: boolean;
   xLabel?: string;
   yLabel?: string;
 }
@@ -45,6 +47,8 @@ export interface ChartDataset {
   fill?: boolean;
   fillColor?: string;
   isPolygon?: boolean;
+  shapeType?: string;
+  closed?: boolean;
   lineStyle?: 'solid' | 'dashed' | 'dotted';
   lineWidth?: number;
   showArrows?: boolean;
@@ -227,6 +231,7 @@ export interface Question {
   categoryLabels?: [string, string] | string[]; // Label pilihan untuk soal kategori (misal: ["Benar", "Salah"], ["Sesuai", "Tidak Sesuai"]), default: ["Benar", "Salah"]
 
   // Kuisioner / Angket (Non-Skor)
+  isReflective?: boolean;
   questionnaireFormat?: 'scale' | 'rating' | 'choice' | 'text';
   scaleMin?: number;
   scaleMax?: number;
@@ -343,7 +348,7 @@ export interface Exam {
   config: ExamConfig;
   isSynced?: boolean; 
   createdAt?: string; 
-  status?: 'DRAFT' | 'PUBLISHED';
+  status?: 'DRAFT' | 'PUBLISHED' | 'closed';
   version?: number; 
 }
 
@@ -498,7 +503,7 @@ export interface ExamTelemetry {
 }
 
 export interface AnalyticsFilter {
-  dateRange: 'this_month' | 'last_month' | 'last_3_months' | 'this_year' | 'all';
+  dateRange: 'this_month' | 'last_month' | 'last_3_months' | 'this_year' | 'all' | 'custom';
   startDate?: string;
   endDate?: string;
   classLevel?: string;

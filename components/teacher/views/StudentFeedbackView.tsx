@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useCallback, useEffect, useState, useMemo } from "react";
 import { supabase } from "../../../lib/supabase";
 import {
   StarIcon,
@@ -27,12 +27,7 @@ export const StudentFeedbackView: React.FC = () => {
   const [starFilter, setStarFilter] = useState<number | "ALL">("ALL");
   const [selectedSchool, setSelectedSchool] = useState<string>("ALL");
 
-  useEffect(() => {
-    fetchFeedbacks();
-  }, []);
-
-  const fetchFeedbacks = async () => {
-    setIsLoading(true);
+  const fetchFeedbacks = useCallback(async () => {
     try {
       // 1. Ambil dari Supabase
       const { data, error } = await supabase
@@ -73,7 +68,24 @@ export const StudentFeedbackView: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) {
+        void fetchFeedbacks();
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [fetchFeedbacks]);
+
+  const handleRefresh = useCallback(() => {
+    setIsLoading(true);
+    void fetchFeedbacks();
+  }, [fetchFeedbacks]);
 
   // List unik sekolah
   const uniqueSchools = useMemo(() => {
@@ -178,7 +190,7 @@ export const StudentFeedbackView: React.FC = () => {
           />
           <button
             type="button"
-            onClick={fetchFeedbacks}
+            onClick={handleRefresh}
             disabled={isLoading}
             aria-label="Segarkan Data"
             title="Segarkan Data"

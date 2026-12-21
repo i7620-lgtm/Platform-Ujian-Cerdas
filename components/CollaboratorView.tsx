@@ -135,6 +135,7 @@ export const CollaboratorView: React.FC<CollaboratorViewProps> = ({
           onCancel={onExit}
           generatedCode={exam.code}
           onReset={() => {}}
+          teacherSchoolName={exam.authorSchool}
         />
       </main>
     </div>

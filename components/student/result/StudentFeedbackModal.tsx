@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { StarIcon, CheckCircleIcon, XMarkIcon } from "../../Icons";
 import { supabase } from "../../../lib/supabase";
 
@@ -39,19 +39,38 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const autoCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeRating = hoverRating || rating;
+
+  const clearAutoCloseTimer = useCallback(() => {
+    if (autoCloseTimerRef.current !== null) {
+      clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    clearAutoCloseTimer();
+    onClose();
+  }, [clearAutoCloseTimer, onClose]);
+
+  useEffect(() => {
+    return () => {
+      clearAutoCloseTimer();
+    };
+  }, [clearAutoCloseTimer]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        handleClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [handleClose]);
 
   const toggleTag = (tag: string) => {
     setSelectedTags((prev) =>
@@ -118,7 +137,9 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
     setIsSubmitted(true);
 
     // Auto-close after 1.6s
-    setTimeout(() => {
+    clearAutoCloseTimer();
+    autoCloseTimerRef.current = setTimeout(() => {
+      autoCloseTimerRef.current = null;
       onClose();
     }, 1600);
   };
@@ -137,7 +158,7 @@ export const StudentFeedbackModal: React.FC<StudentFeedbackModalProps> = ({
       >
         {/* Tombol Tutup / Skip */}
         <button
-          onClick={onClose}
+          onClick={handleClose}
           type="button"
           aria-label="Tutup"
           className="absolute top-4 right-4 p-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"

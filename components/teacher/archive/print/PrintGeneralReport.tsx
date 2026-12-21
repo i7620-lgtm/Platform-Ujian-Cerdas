@@ -1,5 +1,6 @@
 import React from "react";
 import { formatDuration, getCalculatedStats } from "../archiveUtils";
+import { isStudentSubmissionBlank } from "../archivePrintUtils";
 import type { Result, Exam } from "../../../../types";
 
 interface PrintGeneralReportProps {
@@ -7,6 +8,8 @@ interface PrintGeneralReportProps {
   highestScore: number;
   lowestScore: number;
   totalStudents: number;
+  activeStudents?: number;
+  unattemptedStudents?: number;
   averageCompletionTime: number;
   categoryStats: { name: string; percentage: number }[];
   levelStats: { name: string; percentage: number }[];
@@ -21,6 +24,8 @@ export const PrintGeneralReport: React.FC<PrintGeneralReportProps> = ({
   highestScore,
   lowestScore,
   totalStudents,
+  activeStudents,
+  unattemptedStudents,
   averageCompletionTime,
   categoryStats,
   levelStats,
@@ -29,6 +34,15 @@ export const PrintGeneralReport: React.FC<PrintGeneralReportProps> = ({
   results,
   exam,
 }) => {
+  const derivedUnattempted = results.filter((r) =>
+    isStudentSubmissionBlank(r, exam.questions),
+  ).length;
+  const resolvedUnattempted =
+    typeof unattemptedStudents === "number" ? unattemptedStudents : derivedUnattempted;
+  const resolvedActive =
+    typeof activeStudents === "number"
+      ? activeStudents
+      : Math.max(0, totalStudents - resolvedUnattempted);
   return (
       <div className="mb-8 avoid-break-inside">
         <h3 className="font-bold text-sm uppercase tracking-wider mb-3 border-l-4 border-slate-800 pl-2 break-after-avoid">
@@ -70,6 +84,11 @@ export const PrintGeneralReport: React.FC<PrintGeneralReportProps> = ({
               Partisipan
             </p>
             <p className="text-lg font-black text-blue-700">{totalStudents}</p>
+            {resolvedUnattempted > 0 && (
+              <p className="text-[8px] font-semibold text-slate-500 mt-0.5 tabular-nums">
+                {resolvedActive} Mengerjakan • {resolvedUnattempted} Tdk Mengerjakan
+              </p>
+            )}
           </div>
         </div>
 
@@ -108,30 +127,43 @@ export const PrintGeneralReport: React.FC<PrintGeneralReportProps> = ({
                     (r) => (r.student.schoolName || "Tanpa Sekolah") === school,
                   );
                   if (schoolResults.length === 0) return null;
-                  const scores = schoolResults.map(
+                  const activeSchoolResults = schoolResults.filter(
+                    (r) => !isStudentSubmissionBlank(r, exam.questions),
+                  );
+                  const unattemptedSchoolCount =
+                    schoolResults.length - activeSchoolResults.length;
+                  const scores = activeSchoolResults.map(
                     (r) => Math.round(Number(getCalculatedStats(r, exam).score ?? 0)) || 0,
                   );
-                  const times = schoolResults
+                  const times = activeSchoolResults
                     .map((r) => getCalculatedStats(r, exam).duration)
                     .filter((t) => t > 0);
-                  const avg = Math.round(
-                    scores.reduce((a, b) => a + b, 0) / schoolResults.length,
-                  ) || 0;
+                  const avg =
+                    activeSchoolResults.length > 0
+                      ? Math.round(
+                          scores.reduce((a, b) => a + b, 0) / activeSchoolResults.length,
+                        ) || 0
+                      : 0;
                   const avgTime =
                     times.length > 0
                       ? Math.round(
                           times.reduce((a, b) => a + b, 0) / times.length,
                         )
                       : 0;
-                  const max = Math.round(Math.max(...scores)) || 0;
-                  const min = Math.round(Math.min(...scores)) || 0;
+                  const max = activeSchoolResults.length > 0 ? Math.max(...scores) : 0;
+                  const min = activeSchoolResults.length > 0 ? Math.min(...scores) : 0;
                   return (
                     <tr key={school}>
                       <td className="border border-slate-300 p-1 font-bold">
                         {school}
                       </td>
-                      <td className="border border-slate-300 p-1 text-center">
-                        {schoolResults.length}
+                      <td className="border border-slate-300 p-1 text-center tabular-nums">
+                        <div>{schoolResults.length}</div>
+                        {unattemptedSchoolCount > 0 && (
+                          <div className="text-[8px] text-slate-500">
+                            {activeSchoolResults.length} Mengerjakan • {unattemptedSchoolCount} Tdk Mengerjakan
+                          </div>
+                        )}
                       </td>
                       <td className="border border-slate-300 p-1 text-center font-bold">
                         {avg}

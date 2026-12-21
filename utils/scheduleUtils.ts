@@ -440,31 +440,43 @@ export const calculateStudentAccess = (
   const examMonth = (examNow.getUTCMonth() + 1).toString().padStart(2, "0");
   const examDay = examNow.getUTCDate().toString().padStart(2, "0");
   const examTodayDateStr = `${examYear}-${examMonth}-${examDay}`;
+  const prevDayDate = new Date(Date.UTC(examYear, examNow.getUTCMonth(), examNow.getUTCDate() - 1));
+  const examPrevDayDateStr = `${prevDayDate.getUTCFullYear()}-${(prevDayDate.getUTCMonth() + 1)
+    .toString()
+    .padStart(2, "0")}-${prevDayDate.getUTCDate().toString().padStart(2, "0")}`;
   const examCurrentMinutes = examNow.getUTCHours() * 60 + examNow.getUTCMinutes();
 
   // Cari apakah ada sesi aktif saat ini
   let activeSession: DailyExamSession | undefined;
   for (const session of applicableSessions) {
     const isSpecificDate = session.dateMode === "SPECIFIC_DATE";
-
-    if (isSpecificDate && session.date) {
-      const cleanSessionDate = normalizeDateString(session.date);
-      if (cleanSessionDate !== examTodayDateStr) {
-        continue;
-      }
-    }
-
     const startMin = parseTimeMinutes(session.startTime);
     const endMin = parseTimeMinutes(session.endTime);
 
     if (startMin <= endMin) {
+      if (isSpecificDate && session.date) {
+        const cleanSessionDate = normalizeDateString(session.date);
+        if (cleanSessionDate !== examTodayDateStr) {
+          continue;
+        }
+      }
       if (examCurrentMinutes >= startMin && examCurrentMinutes < endMin) {
         activeSession = session;
         break;
       }
     } else {
-      // Sesi melewati tengah malam
-      if (examCurrentMinutes >= startMin || examCurrentMinutes < endMin) {
+      // Sesi melewati tengah malam (contoh 22:00 - 02:00)
+      if (isSpecificDate && session.date) {
+        const cleanSessionDate = normalizeDateString(session.date);
+        const matchesEvening =
+          cleanSessionDate === examTodayDateStr && examCurrentMinutes >= startMin;
+        const matchesMorningRollover =
+          cleanSessionDate === examPrevDayDateStr && examCurrentMinutes < endMin;
+        if (matchesEvening || matchesMorningRollover) {
+          activeSession = session;
+          break;
+        }
+      } else if (examCurrentMinutes >= startMin || examCurrentMinutes < endMin) {
         activeSession = session;
         break;
       }
@@ -574,11 +586,12 @@ export const validateSessionAgainstGlobal = (
   const issues: SessionValidationIssue[] = [];
   const sStartMin = parseTimeMinutes(session.startTime);
   const sEndMin = parseTimeMinutes(session.endTime);
+  const isOvernight = sStartMin > sEndMin;
 
-  if (sStartMin >= sEndMin) {
+  if (sStartMin === sEndMin) {
     issues.push({
       type: "INVALID_TIME_RANGE",
-      message: `Jam mulai (${session.startTime || "--:--"}) harus lebih awal dari jam selesai (${session.endTime || "--:--"}).`,
+      message: `Jam mulai (${session.startTime || "--:--"}) dan jam selesai (${session.endTime || "--:--"}) tidak boleh sama.`,
     });
   }
 
@@ -610,7 +623,12 @@ export const validateSessionAgainstGlobal = (
       }
     }
 
-    if (globalEnd && cleanSessionDate === globalEnd && config.endTime) {
+    if (globalEnd && cleanSessionDate === globalEnd && isOvernight) {
+      issues.push({
+        type: "END_TIME_TOO_LATE",
+        message: `Sesi lintas tengah malam (${session.startTime} - ${session.endTime}) pada hari terakhir melewati tanggal selesai umum (${globalEnd}).`,
+      });
+    } else if (globalEnd && cleanSessionDate === globalEnd && config.endTime && !isOvernight) {
       const gEndMin = parseTimeMinutes(config.endTime);
       if (sEndMin > gEndMin) {
         issues.push({
@@ -636,17 +654,28 @@ export const findSessionConflicts = (
     return { hasConflict: false, conflicts };
   }
 
+  const toDayIndex = (dateStr: string): number | null => {
+    const clean = normalizeDateString(dateStr);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+    const [y, m, d] = clean.split("-").map(Number);
+    return Math.floor(Date.UTC(y, m - 1, d) / 86_400_000);
+  };
+
+  const toDailyIntervals = (start: number, end: number): Array<[number, number]> =>
+    start < end ? [[start, end]] : start > end ? [[start, 1440], [0, end]] : [];
+
+  const intervalsOverlap = (
+    aList: Array<[number, number]>,
+    bList: Array<[number, number]>,
+  ): boolean => aList.some(([aS, aE]) => bList.some(([bS, bE]) => aS < bE && bS < aE));
+
   for (let i = 0; i < sessions.length; i++) {
     for (let j = i + 1; j < sessions.length; j++) {
       const s1 = sessions[i];
       const s2 = sessions[j];
 
-      // Jika keduanya sesi tanggal spesifik dan tanggalnya berbeda -> TIDAK BENTROK
       const s1Specific = s1.dateMode === "SPECIFIC_DATE" || !!s1.date;
       const s2Specific = s2.dateMode === "SPECIFIC_DATE" || !!s2.date;
-      if (s1Specific && s2Specific && s1.date && s2.date && s1.date !== s2.date) {
-        continue;
-      }
 
       const s1Targets = (s1.targetClasses || []).filter((c) => String(c || "").trim().length > 0);
       const s2Targets = (s2.targetClasses || []).filter((c) => String(c || "").trim().length > 0);
@@ -666,8 +695,32 @@ export const findSessionConflicts = (
         const s2Start = parseTimeMinutes(s2.startTime);
         const s2End = parseTimeMinutes(s2.endTime);
 
-        // Cek overlap rentang jam (s1Start < s2End && s2Start < s1End)
-        if (s1Start < s2End && s2Start < s1End) {
+        let hasOverlap = false;
+        if (s1Specific && s2Specific && s1.date && s2.date) {
+          const d1 = toDayIndex(s1.date);
+          const d2 = toDayIndex(s2.date);
+          if (d1 !== null && d2 !== null) {
+            const abs1: Array<[number, number]> = [
+              [d1 * 1440 + s1Start, d1 * 1440 + (s1End > s1Start ? s1End : s1End + 1440)],
+            ];
+            const abs2: Array<[number, number]> = [
+              [d2 * 1440 + s2Start, d2 * 1440 + (s2End > s2Start ? s2End : s2End + 1440)],
+            ];
+            hasOverlap = intervalsOverlap(abs1, abs2);
+          } else if (s1.date === s2.date) {
+            hasOverlap = intervalsOverlap(
+              toDailyIntervals(s1Start, s1End),
+              toDailyIntervals(s2Start, s2End),
+            );
+          }
+        } else {
+          hasOverlap = intervalsOverlap(
+            toDailyIntervals(s1Start, s1End),
+            toDailyIntervals(s2Start, s2End),
+          );
+        }
+
+        if (hasOverlap) {
           const dateLabel = s1.date ? ` (Tgl ${s1.date})` : "";
           conflicts.push(
             `"${s1.name || `Sesi ${i + 1}`}" (${s1.startTime}-${s1.endTime}) bertabrakan dengan "${s2.name || `Sesi ${j + 1}`}" (${s2.startTime}-${s2.endTime})${dateLabel} pada kelas yang sama.`
@@ -758,21 +811,24 @@ export const getActiveSessionEndTimestamp = (
   const examMonth = (examRef.getUTCMonth() + 1).toString().padStart(2, "0");
   const examDay = examRef.getUTCDate().toString().padStart(2, "0");
   const examRefDateStr = `${examYear}-${examMonth}-${examDay}`;
+  const prevRefDay = new Date(Date.UTC(examYear, examRef.getUTCMonth(), examRef.getUTCDate() - 1));
+  const examRefPrevDateStr = `${prevRefDay.getUTCFullYear()}-${(prevRefDay.getUTCMonth() + 1)
+    .toString()
+    .padStart(2, "0")}-${prevRefDay.getUTCDate().toString().padStart(2, "0")}`;
   const examRefMinutes = examRef.getUTCHours() * 60 + examRef.getUTCMinutes();
 
   for (const session of applicableSessions) {
     const isSpecificDate = session.dateMode === "SPECIFIC_DATE";
-    if (isSpecificDate && session.date) {
-      const cleanSessionDate = normalizeDateString(session.date);
-      if (cleanSessionDate !== examRefDateStr) {
-        continue;
-      }
-    }
-
     const startMin = parseTimeMinutes(session.startTime);
     const endMin = parseTimeMinutes(session.endTime);
 
     if (startMin <= endMin) {
+      if (isSpecificDate && session.date) {
+        const cleanSessionDate = normalizeDateString(session.date);
+        if (cleanSessionDate !== examRefDateStr) {
+          continue;
+        }
+      }
       if (examRefMinutes >= startMin && examRefMinutes < endMin) {
         const sessionEndTs = toAbsoluteUtcTimestamp(
           examRefDateStr,
@@ -788,7 +844,11 @@ export const getActiveSessionEndTimestamp = (
       }
     } else {
       // Sesi melewati tengah malam (contoh 22:00 - 02:00)
+      const cleanSessionDate = isSpecificDate && session.date ? normalizeDateString(session.date) : null;
       if (examRefMinutes >= startMin) {
+        if (cleanSessionDate && cleanSessionDate !== examRefDateStr) {
+          continue;
+        }
         const nextDay = new Date(Date.UTC(examYear, examRef.getUTCMonth(), examRef.getUTCDate() + 1));
         const nextDateStr = `${nextDay.getUTCFullYear()}-${(nextDay.getUTCMonth() + 1)
           .toString()
@@ -800,6 +860,9 @@ export const getActiveSessionEndTimestamp = (
           activeSession: session,
         };
       } else if (examRefMinutes < endMin) {
+        if (cleanSessionDate && cleanSessionDate !== examRefPrevDateStr) {
+          continue;
+        }
         const sessionEndTs = toAbsoluteUtcTimestamp(examRefDateStr, session.endTime, examTz, true);
         return {
           sessionEndTs: isNaN(sessionEndTs) ? Infinity : sessionEndTs,

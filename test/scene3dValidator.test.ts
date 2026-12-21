@@ -120,4 +120,23 @@ describe("Scene3D Validator & Static Print Blueprint", () => {
     });
     expect(directSvg).toContain("[Visual 3D] Kubus &lt;uji&gt; &amp; Balok");
   });
+
+  it("preserves updated material.color and falls back to legacy top-level color", () => {
+    const updated = validateAndNormalizeScene3D({
+      objects: [
+        {
+          type: "box",
+          material: { preset: "glossy", color: "#EF4444" },
+        },
+        {
+          type: "sphere",
+          color: "#10B981",
+        },
+      ],
+    });
+
+    expect(updated?.objects[0].material.color).toBe("#EF4444");
+    expect(updated?.objects[1].material.color).toBe("#10B981");
+  });
 });
+

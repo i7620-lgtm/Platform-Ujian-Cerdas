@@ -1,6 +1,8 @@
 import React from "react";
 import type { Exam, Result } from "../../../../types";
 import { formatDuration, getCalculatedStats } from "../archiveUtils";
+import { isStudentSubmissionBlank } from "../archivePrintUtils";
+import { parseValidKkmValue } from "../../examUtils";
 
 interface PrintStudentsRecapProps {
   exam: Exam;
@@ -20,6 +22,20 @@ export const PrintStudentsRecap: React.FC<PrintStudentsRecapProps> = ({
   selectedSchool,
   studentStatsMap,
 }) => {
+  const scorableQuestions = React.useMemo(
+    () => (exam.questions || []).filter((q) => q.questionType !== "INFO"),
+    [exam.questions],
+  );
+  const totalScorable = scorableQuestions.length;
+
+  const kkmVal = parseValidKkmValue(exam.config?.kkm);
+
+  const activeCount = React.useMemo(
+    () => results.filter((r) => !isStudentSubmissionBlank(r, exam.questions)).length,
+    [results, exam.questions],
+  );
+  const unattemptedCount = results.length - activeCount;
+
   const groupedSchools = React.useMemo(() => {
     const presentSchools = new Set(
       results.map((r) => r.student.schoolName || "Tanpa Sekolah"),
@@ -62,7 +78,8 @@ export const PrintStudentsRecap: React.FC<PrintStudentsRecapProps> = ({
   return (
     <div className="space-y-3">
       <h3 className="font-bold text-xs uppercase tracking-wider mb-2 border-l-4 border-slate-800 pl-2 break-after-avoid">
-        Rekap Nilai &amp; Hasil Pengerjaan Siswa ({results.length} Siswa)
+        Rekap Nilai &amp; Hasil Pengerjaan Siswa ({results.length} Siswa
+        {unattemptedCount > 0 ? ` • ${activeCount} Mengerjakan, ${unattemptedCount} Tidak Mengerjakan` : ""})
       </h3>
 
       <table className="print-students-table w-full text-[8.5pt] border-collapse border border-slate-400">
@@ -91,6 +108,7 @@ export const PrintStudentsRecap: React.FC<PrintStudentsRecapProps> = ({
                 </tr>
               )}
               {rows.map(({ rowNo, result: r }, idx) => {
+                const unattempted = isStudentSubmissionBlank(r, exam.questions);
                 const stats =
                   studentStatsMap?.get(r.student.studentId) ||
                   getCalculatedStats(r, exam);
@@ -98,12 +116,15 @@ export const PrintStudentsRecap: React.FC<PrintStudentsRecapProps> = ({
                 const wrong = Math.max(0, Math.round(Number(stats.wrong ?? 0)) || 0);
                 const empty = Math.max(0, Math.round(Number(stats.empty ?? 0)) || 0);
                 const score = Math.round(Number(stats.score ?? 0)) || 0;
-                const scoreClass =
-                  score >= 75
-                    ? "print-bg-green"
-                    : score >= 50
-                      ? "print-bg-orange"
-                      : "print-bg-red";
+
+                const scoreClass = unattempted
+                  ? "bg-slate-50 text-slate-600"
+                  : kkmVal !== undefined
+                    ? score >= kkmVal
+                      ? "print-bg-green"
+                      : "print-bg-red"
+                    : "text-slate-900 bg-white";
+
                 const logCount = r.activityLog?.length || 0;
                 const rawClass = String(r.student.class || "-").trim();
                 const classLabel =
@@ -138,16 +159,24 @@ export const PrintStudentsRecap: React.FC<PrintStudentsRecapProps> = ({
                     <td
                       className={`border border-slate-400 px-1.5 py-0.5 text-center font-black tabular-nums whitespace-nowrap ${scoreClass}`}
                     >
-                      {score}
+                      {unattempted ? (
+                        <span className="text-[7pt] font-bold text-slate-600 bg-slate-100 px-1 py-0.5 rounded border border-slate-300 inline-block leading-tight">
+                          Tidak mengerjakan
+                        </span>
+                      ) : (
+                        score
+                      )}
                     </td>
                     <td className="border border-slate-400 px-1.5 py-0.5 text-center font-mono tabular-nums whitespace-nowrap">
-                      {correct} / {wrong} / {empty}
+                      {unattempted ? `0 / 0 / ${totalScorable}` : `${correct} / ${wrong} / ${empty}`}
                     </td>
                     <td className="border border-slate-400 px-1.5 py-0.5 text-center font-mono tabular-nums whitespace-nowrap">
-                      {r.completionTime ? formatDuration(r.completionTime) : "-"}
+                      {unattempted ? "-" : r.completionTime ? formatDuration(r.completionTime) : "-"}
                     </td>
                     <td className="border border-slate-400 px-1.5 py-0.5 text-center whitespace-nowrap">
-                      {logCount > 0 ? (
+                      {unattempted ? (
+                        <span className="text-slate-400 text-[8pt]">-</span>
+                      ) : logCount > 0 ? (
                         <span className="font-bold text-amber-800 tabular-nums">
                           {logCount} Log
                         </span>

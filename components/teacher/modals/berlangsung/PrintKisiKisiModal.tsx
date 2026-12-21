@@ -75,6 +75,15 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
     return t === "INFO" || t === "KETERANGAN" || t === "INFORMASI";
   };
 
+  // Escape plain text before interpolating into HTML templates
+  const escapeHtmlText = (raw: string): string =>
+    raw
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
   // Math & HTML sanitizer
   const renderFormattedHtml = (rawHtml: string) => {
     if (!rawHtml) return "";
@@ -711,16 +720,28 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
                 <span className="font-bold">Mata Pelajaran:</span> {exam.config?.subject || "-"}
               </div>
               <div className="min-w-0 break-words">
-                <span className="font-bold">Kelas / Tingkat:</span> {exam.config?.grade || exam.config?.class || "-"}
+                <span className="font-bold">Kelas / Tingkat:</span>{" "}
+                {exam.config?.classLevel ||
+                  (exam.config as { grade?: string; class?: string } | undefined)?.grade ||
+                  (exam.config as { grade?: string; class?: string } | undefined)?.class ||
+                  "-"}
               </div>
               <div className="min-w-0 break-words">
-                <span className="font-bold">Alokasi Waktu:</span> {exam.config?.durationMinutes || 90} Menit
+                <span className="font-bold">Alokasi Waktu:</span>{" "}
+                {exam.config?.examMode === "PR" && !exam.config?.timeLimit
+                  ? "Tanpa Batas Waktu"
+                  : `${
+                      exam.config?.timeLimit ||
+                      (exam.config as { durationMinutes?: number } | undefined)?.durationMinutes ||
+                      90
+                    } Menit`}
               </div>
               <div className="min-w-0 break-words">
                 <span className="font-bold">Jumlah Soal:</span> {actualQuestionsCount} Butir
               </div>
               <div className="min-w-0 break-words">
-                <span className="font-bold">Guru Pengampu:</span> {exam.author || profile?.fullName || "-"}
+                <span className="font-bold">Guru Pengampu:</span>{" "}
+                {exam.authorName || (exam as { author?: string }).author || profile?.fullName || "-"}
               </div>
               <div className="min-w-0 break-words">
                 <span className="font-bold">Total Bobot Skor:</span> {totalScoreWeight}
@@ -791,9 +812,13 @@ export const PrintKisiKisiModal: React.FC<PrintKisiKisiModalProps> = ({
                       combinedSnippet.length > 120
                         ? combinedSnippet.substring(0, 120) + "..."
                         : combinedSnippet;
-                    indicatorHtml = snippet
-                      ? `Disajikan soal materi <em>${itemCategory !== "-" ? itemCategory : "asesmen"}</em>, peserta didik dapat menyelesaikan butir asesmen: "${snippet}"`
-                      : `Disajikan materi <em>${itemCategory !== "-" ? itemCategory : "asesmen"}</em>, peserta didik dapat menentukan jawaban yang tepat.`;
+                    const safeCategory = escapeHtmlText(
+                      itemCategory !== "-" ? itemCategory : "asesmen",
+                    );
+                    const safeSnippet = escapeHtmlText(snippet);
+                    indicatorHtml = safeSnippet
+                      ? `Disajikan soal materi <em>${safeCategory}</em>, peserta didik dapat menyelesaikan butir asesmen: "${safeSnippet}"`
+                      : `Disajikan materi <em>${safeCategory}</em>, peserta didik dapat menentukan jawaban yang tepat.`;
                   }
 
                   return (

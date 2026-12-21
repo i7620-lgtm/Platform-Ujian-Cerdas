@@ -314,7 +314,7 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
     } catch (e) {
       console.error("Gagal menyalin prompt:", e);
     }
-    window.open(url, "_blank");
+    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   const toggleType = (typeId: string) => {

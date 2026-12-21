@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeQuestionTypePerformance,
   calculateAggregateStats,
+  calculateExamScore,
   detectEducationalStage,
   evaluateQuestionAnswerStatus,
   formatStudentAnswerSummary,
@@ -24,12 +25,28 @@ import { parseAiBatchResponse } from "../components/teacher/archive/archiveAiRes
 import type { Exam, Question, Result } from "../types";
 
 const makeBaseExam = (questions: Exam["questions"]): Exam => ({
-  id: "exam-1",
   code: "EXM001",
   config: {
+    examMode: "UJIAN",
     subject: "Matematika SMP",
+    classLevel: "8",
+    examType: "UH",
+    description: "Evaluasi",
     date: "2026-11-26",
+    startTime: "08:00",
     timeLimit: 60,
+    allowRetakes: false,
+    detectBehavior: false,
+    autoSubmitInactive: false,
+    autoSaveInterval: 10,
+    shuffleQuestions: false,
+    shuffleAnswers: false,
+    continueWithPermission: false,
+    showResultToStudent: true,
+    showCorrectAnswer: false,
+    enablePublicStream: false,
+    disableRealtime: false,
+    trackLocation: false,
     kkm: 75,
   },
   questions,
@@ -39,21 +56,21 @@ const makeResult = (
   answers: Record<string, string>,
   overrides?: Partial<Omit<Result, "student">> & { student?: Partial<Result["student"]> },
 ): Result => ({
-  id: overrides?.id || "res-1",
+  id: overrides?.id ?? 1,
   examCode: overrides?.examCode || "EXM001",
   student: {
-    name: "Budi",
+    fullName: "Budi",
+    absentNumber: "1",
     class: "8A",
     studentId: "S001",
     schoolName: "SMPN 1",
     ...(overrides?.student || {}),
   },
   score: overrides?.score ?? 0,
-  totalCorrect: overrides?.totalCorrect ?? 0,
   totalQuestions: overrides?.totalQuestions ?? 0,
-  correctAnswers: overrides?.correctAnswers,
+  correctAnswers: overrides?.correctAnswers ?? 0,
   answers,
-  timestamp: overrides?.timestamp || "2026-11-26T00:00:00.000Z",
+  timestamp: overrides?.timestamp ?? Date.parse("2026-11-26T00:00:00.000Z"),
 });
 
 describe("Exam Scoring & Question Matching", () => {
@@ -306,7 +323,7 @@ describe("Exam Scoring & Question Matching", () => {
         "_grade_q4": "CORRECT",
         q5: "5",
       },
-      { id: "res-s1", score: 75, student: { name: "Budi", studentId: "S001" } },
+      { id: 1, score: 75, student: { fullName: "Budi", studentId: "S001" } },
     );
     const s2 = makeResult(
       {
@@ -317,7 +334,7 @@ describe("Exam Scoring & Question Matching", () => {
         "_grade_q4": "CORRECT",
         q5: "4",
       },
-      { id: "res-s2", score: 75, student: { name: "Siti", studentId: "S002" } },
+      { id: 2, score: 75, student: { fullName: "Siti", studentId: "S002" } },
     );
     const s3 = makeResult(
       {
@@ -328,7 +345,7 @@ describe("Exam Scoring & Question Matching", () => {
         "_grade_q4": "WRONG",
         q5: "5",
       },
-      { id: "res-s3", score: 25, student: { name: "Andi", studentId: "S003" } },
+      { id: 3, score: 25, student: { fullName: "Andi", studentId: "S003" } },
     );
 
     const stats = extractTargetStats(exam, [s1, s2, s3], {
@@ -390,46 +407,46 @@ describe("Exam Scoring & Question Matching", () => {
     const r6aLow = makeResult(
       { "q-mc": "C", "q-pgk": '["analisa"]' },
       {
-        id: "dup-low",
+        id: 101,
         score: 50,
         correctAnswers: 1,
-        student: { name: "Ni Putu Ayu", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A1" },
+        student: { fullName: "Ni Putu Ayu", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A1" },
       },
     );
     const r6aHigh = makeResult(
       { "q-mc": "C", "q-pgk": '["analisa","resiko","apotik"]' },
       {
-        id: "dup-high",
+        id: 102,
         score: 85,
         correctAnswers: 2,
-        student: { name: "NI PUTU  AYU", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A2" },
+        student: { fullName: "NI PUTU  AYU", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A2" },
       },
     );
     const r6aZeroEmpty = makeResult(
       {},
       {
-        id: "zero-empty",
+        id: 103,
         score: 0,
         correctAnswers: 0,
-        student: { name: "Desak", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A3" },
+        student: { fullName: "Desak", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A3" },
       },
     );
     const r6aMid = makeResult(
       { "q-mc": "C", "q-pgk": '["analisa","resiko"]' },
       {
-        id: "mid-1",
+        id: 104,
         score: 80,
         correctAnswers: 1,
-        student: { name: "Made Bagus", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A4" },
+        student: { fullName: "Made Bagus", class: "6A", schoolName: "SDN 11 Padangsambian", studentId: "A4" },
       },
     );
     const r6bSameName = makeResult(
       { "q-mc": "A", "q-pgk": '["efektif"]' },
       {
-        id: "other-class",
+        id: 105,
         score: 0,
         correctAnswers: 0,
-        student: { name: "Ni Putu Ayu", class: "6B", schoolName: "SDN 11 Padangsambian", studentId: "B1" },
+        student: { fullName: "Ni Putu Ayu", class: "6B", schoolName: "SDN 11 Padangsambian", studentId: "B1" },
       },
     );
 
@@ -465,40 +482,53 @@ describe("Exam Scoring & Question Matching", () => {
     ];
     expect(getUniqueTargetStudentCount(exam, allResults, targets)).toBe(4);
 
-    // 3. Statistik kelas 6A: skor [0, 80, 85] -> Mean = 55, Median = 80, penanda nilai 0 kosong
+    // 3. Statistik kelas 6A: Desak (lembar kosong) dikeluarkan dari Mean/Median/Tier dan dicatat terpisah.
+    //    Peserta aktif 6A: [80, 85] -> Mean = 83, Median = 83, Tidak Mengerjakan = 1 (Desak)
     const stats6a = extractTargetStats(exam, allResults, targets[1]);
     expect(stats6a.totalStudents).toBe(3);
-    expect(stats6a.avgScore).toBe("55");
-    expect(stats6a.medianScore).toBe(80);
-    expect(stats6a.zeroScoreStudents).toHaveLength(1);
-    expect(stats6a.zeroScoreStudents[0].isEmptySubmission).toBe(true);
+    expect(stats6a.activeStudents).toBe(2);
+    expect(stats6a.unattemptedStudents).toBe(1);
+    expect(stats6a.unattemptedRoster).toEqual(["Desak"]);
+    expect(stats6a.avgScore).toBe("83");
+    expect(stats6a.medianScore).toBe(83);
+    expect(stats6a.tierPerluBimbingan).not.toContain("Desak");
+    const stats6b = extractTargetStats(exam, allResults, targets[2]);
+    expect(stats6b.zeroScoreStudents).toHaveLength(1);
+    expect(stats6b.zeroScoreStudents[0].isEmptySubmission).toBe(false);
 
     // 4. Key formatter menyertakan huruf + teks lengkap opsi
     expect(formatCorrectAnswerSummary(exam.questions[0])).toBe("C. Di atas jukung");
     expect(formatCorrectAnswerSummary(exam.questions[1])).toBe("A. analisa, B. resiko, D. apotik");
 
-    // 5. Prompt memuat teks panjang utuh, kunci, pembahasan, sebaran global, penanda 0, median, log ganda, dan flag < 35%
+    // 5. Prompt memuat teks panjang utuh, kunci, pembahasan, sebaran global, status Tidak Mengerjakan terpisah, nilai 0 salah semua, median, log ganda, dan flag < 35%
     const prompt = buildArchiveAnalysisPrompt(exam, allResults, targets);
-    expect(prompt).toContain("Jumlah Peserta Unik (Tanpa Penghitungan Ganda): 4 Siswa");
+    expect(prompt).toContain("Jumlah Peserta Unik (Tanpa Penghitungan Ganda): 4 Siswa (3 Mengerjakan, 1 Tidak Mengerjakan)");
     expect(prompt).toContain(longStem);
     expect(prompt).toContain("Pembahasan Guru: Pada teks disebutkan pedagang menjual sayur dari atas jukung.");
     expect(prompt).toContain("C. Di atas jukung");
     expect(prompt).toContain("A. analisa, B. resiko, D. apotik");
-    expect(prompt).toContain("Median (Nilai Tengah): 80 / 100");
-    expect(prompt).toContain("Desak (Nilai 0 - Lembar Kosong)");
+    expect(prompt).toContain("Median (Nilai Tengah): 83 / 100");
+    expect(prompt).toContain("Tidak Mengerjakan / Lembar Kosong [1 Siswa - Terpisah, di luar rata-rata, median & jenjang]: Desak");
     expect(prompt).toContain("Ni Putu Ayu (Nilai 0 - Jawaban Salah Semua)");
     expect(prompt).toContain("[AUDIT KUNCI DIPERLUKAN: Akurasi < 35%]");
     expect(prompt).toContain("Telah disatukan otomatis ke nilai tertinggi");
 
-    // 6. cleanAlienStudentsFromClassReport tetap meloloskan nama dengan penanda (Nilai 0 - ...) & menyaring siswa kelas lain
+    // 6. cleanAlienStudentsFromClassReport meloloskan daftar siswa kelas terkait (termasuk Tidak Mengerjakan) & menyaring siswa kelas lain
     const rawReport = [
       "| Jenjang Kompetensi | Daftar Siswa Terkait | Diagnosis | Aksi | Target |",
       "|---|---|---|---|---|",
-      "| Perlu Bimbingan | Desak (Nilai 0 - Lembar Kosong), Siswa Kelas Lain | Kosong | Pendampingan | >= 70 |",
+      "| Tidak Mengerjakan | Desak, Siswa Kelas Lain | Kosong | Verifikasi Kehadiran | Aktif |",
+      "| Perlu Bimbingan | Ni Putu Ayu (Nilai 0 - Jawaban Salah Semua), Siswa Kelas Lain | Salah semua | Pendampingan | Tuntas |",
     ].join("\n");
-    const cleanedReport = cleanAlienStudentsFromClassReport(rawReport, stats6a.tierPerluBimbingan);
-    expect(cleanedReport).toContain("Desak (Nilai 0 - Lembar Kosong)");
-    expect(cleanedReport).not.toContain("Siswa Kelas Lain");
+    const cleanedReportA = cleanAlienStudentsFromClassReport(rawReport, [
+      ...stats6a.tierPerluBimbingan,
+      ...stats6a.unattemptedRoster,
+    ]);
+    expect(cleanedReportA).toContain("Desak");
+    expect(cleanedReportA).not.toContain("Siswa Kelas Lain");
+    const cleanedReportB = cleanAlienStudentsFromClassReport(rawReport, stats6b.tierPerluBimbingan);
+    expect(cleanedReportB).toContain("Ni Putu Ayu (Nilai 0 - Jawaban Salah Semua)");
+    expect(cleanedReportB).not.toContain("Siswa Kelas Lain");
   });
 
   it("batches >4 targets into sequential chunks, generates continuation prompts, and recovers broken/wrapped JSON without dumping raw JSON as markdown", () => {
@@ -522,11 +552,11 @@ describe("Exam Scoring & Question Matching", () => {
     ];
 
     const sampleResults = [
-      makeResult({ q1: "A" }, { id: "r1", score: 100, student: { name: "Siswa Satu", class: "6A", schoolName: "SDN 1", studentId: "1" } }),
-      makeResult({ q1: "B" }, { id: "r2", score: 0, student: { name: "Siswa Dua", class: "6B", schoolName: "SDN 1", studentId: "2" } }),
-      makeResult({ q1: "A" }, { id: "r3", score: 100, student: { name: "Siswa Tiga", class: "6A", schoolName: "SDN 2", studentId: "3" } }),
-      makeResult({ q1: "B" }, { id: "r4", score: 0, student: { name: "Siswa Empat", class: "6B", schoolName: "SDN 2", studentId: "4" } }),
-      makeResult({ q1: "A" }, { id: "r5", score: 100, student: { name: "Siswa Lima", class: "6", schoolName: "SDN 3", studentId: "5" } }),
+      makeResult({ q1: "A" }, { id: 1, score: 100, student: { fullName: "Siswa Satu", class: "6A", schoolName: "SDN 1", studentId: "1" } }),
+      makeResult({ q1: "B" }, { id: 2, score: 0, student: { fullName: "Siswa Dua", class: "6B", schoolName: "SDN 1", studentId: "2" } }),
+      makeResult({ q1: "A" }, { id: 3, score: 100, student: { fullName: "Siswa Tiga", class: "6A", schoolName: "SDN 2", studentId: "3" } }),
+      makeResult({ q1: "B" }, { id: 4, score: 0, student: { fullName: "Siswa Empat", class: "6B", schoolName: "SDN 2", studentId: "4" } }),
+      makeResult({ q1: "A" }, { id: 5, score: 100, student: { fullName: "Siswa Lima", class: "6", schoolName: "SDN 3", studentId: "5" } }),
     ];
 
     // 1. Batch chunking membagi 6 target -> [4, 2]
@@ -592,4 +622,80 @@ Silakan cek tindak lanjut."
     expect(mdParsed.usedManualFallback).toBe(true);
     expect(mdParsed.detectedAnalyses["school_SDN 3_class_6"]).toContain("Seluruh siswa tuntas.");
   });
+
+  it("computes wrongAnswers and unansweredQuestions accurately for custom-weight questions", () => {
+    const weightedQuestions: Exam["questions"] = [
+      {
+        id: "q-mc-cw",
+        questionType: "MULTIPLE_CHOICE",
+        questionText: "PG Bobot",
+        options: ["A", "B", "C"],
+        correctAnswer: "C",
+        useCustomWeights: true,
+        optionWeights: [0, 2, 4],
+      },
+      {
+        id: "q-cmc-cw",
+        questionType: "COMPLEX_MULTIPLE_CHOICE",
+        questionText: "PGK Bobot",
+        options: ["P1", "P2", "P3"],
+        correctAnswer: "A, B",
+        useCustomWeights: true,
+        optionWeights: [2, 2, 0],
+      },
+      {
+        id: "q-tf-cw",
+        questionType: "TRUE_FALSE",
+        questionText: "BS Bobot",
+        useCustomWeights: true,
+        trueFalseRows: [
+          { text: "S1", answer: true, trueWeight: 2, falseWeight: 0 },
+          { text: "S2", answer: false, trueWeight: 0, falseWeight: 2 },
+        ],
+      },
+      {
+        id: "q-match-cw",
+        questionType: "MATCHING",
+        questionText: "Jodoh Bobot",
+        useCustomWeights: true,
+        matchingPairs: [
+          { left: "1", right: "Satu", weight: 2 },
+          { left: "2", right: "Dua", weight: 2 },
+        ],
+      },
+    ];
+
+    const exam = makeBaseExam(weightedQuestions);
+
+    // 1. All wrong (0 weights)
+    const allWrong = calculateExamScore(exam, {
+      "q-mc-cw": "A",
+      "q-cmc-cw": JSON.stringify(["P3"]),
+      "q-tf-cw": JSON.stringify({ 0: false, 1: true }),
+      "q-match-cw": JSON.stringify({ 0: "Salah", 1: "Salah" }),
+    });
+    expect(allWrong.score).toBe(0);
+    expect(allWrong.correctAnswers).toBe(0);
+    expect(allWrong.wrongAnswers).toBe(4);
+    expect(allWrong.unansweredQuestions).toBe(0);
+
+    // 2. All empty
+    const allEmpty = calculateExamScore(exam, {});
+    expect(allEmpty.score).toBe(0);
+    expect(allEmpty.correctAnswers).toBe(0);
+    expect(allEmpty.wrongAnswers).toBe(0);
+    expect(allEmpty.unansweredQuestions).toBe(4);
+
+    // 3. Mixed: 1 full correct, 2 partial (50% each -> 1 correct + 1 wrong total), 1 empty
+    const mixed = calculateExamScore(exam, {
+      "q-mc-cw": "C", // 4/4 -> 1 correct
+      "q-cmc-cw": JSON.stringify(["P1"]), // 2/4 -> 0.5 correct, 0.5 wrong
+      "q-tf-cw": JSON.stringify({ 0: true, 1: true }), // 2/4 -> 0.5 correct, 0.5 wrong
+    });
+    expect(mixed.correctAnswers).toBe(2);
+    expect(mixed.wrongAnswers).toBe(1);
+    expect(mixed.unansweredQuestions).toBe(1);
+    expect(mixed.score).toBe(50);
+  });
 });
+

@@ -461,6 +461,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
                   generatedCode={""}
                   onReset={() => {}}
                   isPremium={teacherProfile.isPremium || false}
+                  teacherSchoolName={editingExam?.authorSchool || teacherProfile.school}
                   isSaving={isSavingExam}
                 />
               </div>

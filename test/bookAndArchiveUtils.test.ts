@@ -18,6 +18,7 @@ import {
 } from "../utils/mediaPlayLimit";
 import { detectInAppBrowser } from "../utils/platformUtils";
 import { webglContextCoordinator } from "../utils/webglContextCoordinator";
+import { generateDeterministicDiagnosticReport } from "../services/diagnosticReportGenerator";
 
 describe("Book Helpers, Archive Text Cleaners, Media Limit & WebGL Coordinator", () => {
   beforeEach(() => {
@@ -141,4 +142,57 @@ describe("Book Helpers, Archive Text Cleaners, Media Limit & WebGL Coordinator",
       configurable: true,
     });
   });
+
+  it("parses macro JSON, nested tier_distribution objects, and critical questions in diagnosticReportGenerator", () => {
+    const prompt = `
+      INPUT DATA MAKRO & SEBARAN JENJANG (JSON):
+      ${JSON.stringify([
+        {
+          school: "SDN 2 Padangsambian",
+          class: "Kelas 6A",
+          subject: "Matematika",
+          avg: 62,
+          highest_score: 95,
+          lowest_score: 30,
+          participants: 24,
+          passing_rate: 58,
+          tier_distribution: {
+            perlu_bimbingan: { tier: "Perlu Bimbingan", count: 5, students: ["Andi", "Budi"] },
+            dasar: { tier: "Dasar", count: 6, students: ["Citra"] },
+            cakap: { tier: "Cakap", count: 8, students: ["Dewi"] },
+            mahir: { tier: "Mahir", count: 5, students: ["Eka"] },
+          },
+          critical_questions_summary: [{ soal: "soal nomor 4", kebenaran: "25%" }],
+        },
+      ])}
+
+      DAFTAR BUTIR SOAL TERPILIH & KRITIS (JSON):
+      ${JSON.stringify([
+        {
+          nomor: 4,
+          teks_soal: "[Gambar] Hitung volume bangun ruang kubus berikut",
+          kisi_kisi: "Volume Bangun Ruang",
+          tingkat_kebenaran: "25%",
+          pengecoh_dominan: "Opsi B (50%)",
+          kritis: true,
+        },
+      ])}
+
+      TASK:
+      Buat laporan diagnostik.
+    `;
+
+    const report = generateDeterministicDiagnosticReport(prompt);
+    expect(report).toContain("SDN 2 Padangsambian (Kelas 6A)");
+    expect(report).toContain("Total Peserta Asesmen**: 24 Siswa");
+    expect(report).toContain("Rata-Rata Nilai Kelas**: **62** (Rentang Nilai: 30 s.d. 95)");
+    expect(report).toContain("Perlu Bimbingan (Nilai 0 - 54)**: **5 Siswa**");
+    expect(report).toContain("Dasar (Nilai 55 - 69)**: **6 Siswa**");
+    expect(report).toContain("Cakap (Nilai 70 - 84)**: **8 Siswa**");
+    expect(report).toContain("Mahir (Nilai 85 - 100)**: **5 Siswa**");
+    expect(report).not.toContain("[object Object]");
+    expect(report).toContain("### Soal Nomor 4 – Volume Bangun Ruang");
+    expect(report).toContain("Opsi B (50%)");
+  });
 });
+

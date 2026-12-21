@@ -123,9 +123,13 @@ export const getParticipatingSchoolsWithSessions = (
 ): SchoolSessionInfo[] => {
   if (!exam) return [];
 
+  const legacyConfigSchool = (
+    exam.config as (typeof exam.config & { schoolName?: string }) | undefined
+  )?.schoolName;
+
   const hostSchool = (
     exam.authorSchool ||
-    exam.config?.schoolName ||
+    legacyConfigSchool ||
     fallbackSchoolName ||
     exam.authorName ||
     "Penyelenggara Ujian"

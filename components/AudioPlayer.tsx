@@ -554,7 +554,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           playsInline
           preload="metadata"
           controlsList="nodownload noplaybackrate"
-          disableRemotePlayback
+          {...({ disableRemotePlayback: true } as React.AudioHTMLAttributes<HTMLAudioElement>)}
           draggable={false}
           onContextMenu={(e) => e.preventDefault()}
           onDragStart={(e) => e.preventDefault()}

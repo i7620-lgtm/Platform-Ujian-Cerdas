@@ -23,6 +23,7 @@ interface ExamConfigSettingsProps {
   hasManualGrading: boolean;
   isPremium?: boolean;
   examCode?: string;
+  hostSchool?: string;
 }
 
 export const ExamConfigSettings: React.FC<ExamConfigSettingsProps> = ({
@@ -33,6 +34,7 @@ export const ExamConfigSettings: React.FC<ExamConfigSettingsProps> = ({
   hasManualGrading,
   isPremium,
   examCode,
+  hostSchool,
 }) => {
   const activeConfigTab = useExamEditorUIStore(
     (state) => state.activeConfigTab,
@@ -115,6 +117,7 @@ export const ExamConfigSettings: React.FC<ExamConfigSettingsProps> = ({
         {activeConfigTab === "general" && (
           <ConfigGeneralPanel
             config={config}
+            hostSchool={hostSchool}
             store={store}
             handleConfigChange={handleConfigChange}
             handleAddClassTag={handleAddClassTag}
@@ -125,6 +128,7 @@ export const ExamConfigSettings: React.FC<ExamConfigSettingsProps> = ({
         {activeConfigTab === "schedule" && (
           <ConfigSchedulePanel
             config={config}
+            hostSchool={hostSchool}
             store={store}
             handleConfigChange={handleConfigChange}
           />

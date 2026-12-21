@@ -131,6 +131,13 @@ export class OfflineService {
 
     // --- INDEXED DB METHODS (LOCAL PROGRESS & TEACHER CACHE) ---
     async saveLocalProgress(key: string, data: unknown): Promise<void> {
+        if (key.startsWith('exam_local_')) {
+            try {
+                safeLocalStorage.setItem(key, JSON.stringify(data));
+            } catch {
+                /* ignore localStorage mirror quota/availability errors */
+            }
+        }
         try {
             const db = await initDB();
             return await new Promise<void>((resolve, reject) => {
@@ -272,6 +279,20 @@ export class OfflineService {
 
     async clearLocalProgressByPrefix(prefix: string): Promise<number> {
         let removedCount = 0;
+        if (prefix.startsWith('exam_local_')) {
+            try {
+                if (typeof window !== 'undefined' && window.localStorage) {
+                    const matchedKeys: string[] = [];
+                    for (let i = 0; i < window.localStorage.length; i++) {
+                        const k = window.localStorage.key(i);
+                        if (k && k.startsWith(prefix)) matchedKeys.push(k);
+                    }
+                    matchedKeys.forEach((k) => safeLocalStorage.removeItem(k));
+                }
+            } catch {
+                /* ignore localStorage prefix cleanup errors */
+            }
+        }
         try {
             const db = await initDB();
             await new Promise<void>((resolve, reject) => {
@@ -372,16 +393,16 @@ export class OfflineService {
 
     // --- QUEUE METHODS ---
     addToQueue(payload: Result, options?: { skipImmediateProcess?: boolean }): Promise<void> {
-        this.syncQueue = this.syncQueue.filter(
-            item => !(item.examCode === payload.examCode && item.student.studentId === payload.student.studentId)
-        );
-        const hadFailed = this.failedQueue.some(
-            item => item.examCode === payload.examCode && item.student.studentId === payload.student.studentId
-        );
+        const targetCode = String(payload.examCode || '').trim().toUpperCase();
+        const targetStudentId = String(payload.student?.studentId || '').trim().toLowerCase();
+        const isSameQueuedTarget = (item: QueuedResult) =>
+            String(item.examCode || '').trim().toUpperCase() === targetCode &&
+            String(item.student?.studentId || '').trim().toLowerCase() === targetStudentId;
+
+        this.syncQueue = this.syncQueue.filter((item) => !isSameQueuedTarget(item));
+        const hadFailed = this.failedQueue.some(isSameQueuedTarget);
         if (hadFailed) {
-            this.failedQueue = this.failedQueue.filter(
-                item => !(item.examCode === payload.examCode && item.student.studentId === payload.student.studentId)
-            );
+            this.failedQueue = this.failedQueue.filter((item) => !isSameQueuedTarget(item));
         }
 
         const isFinalSubmission = payload.status === 'completed' || payload.status === 'force_closed';
@@ -610,6 +631,38 @@ export class OfflineService {
         return true;
     }
 
+    async discardQueuedCompleted(
+        examCode: string,
+        studentOrId: string | StudentIdentityCandidate,
+        studentHint?: StudentIdentityCandidate,
+    ): Promise<boolean> {
+        const cleanCode = String(examCode || '').trim().toUpperCase();
+        const isTargetCompleted = (item: QueuedResult) =>
+            item.status === 'completed' &&
+            this.matchesQueuedIdentity(item, cleanCode, studentOrId, studentHint);
+
+        const nextSync = this.syncQueue.filter((item) => !isTargetCompleted(item));
+        const nextFailed = this.failedQueue.filter((item) => !isTargetCompleted(item));
+        const syncChanged = nextSync.length !== this.syncQueue.length;
+        const failedChanged = nextFailed.length !== this.failedQueue.length;
+
+        if (!syncChanged && !failedChanged) {
+            return false;
+        }
+
+        this.syncQueue = nextSync;
+        this.failedQueue = nextFailed;
+
+        const saveOps: Promise<void>[] = [];
+        if (syncChanged) saveOps.push(this.saveQueue());
+        if (failedChanged) saveOps.push(this.saveFailedQueue());
+        if (saveOps.length > 0) {
+            await Promise.all(saveOps);
+        }
+        this.notifyListeners();
+        return true;
+    }
+
     waitForQueueSaved(timeoutMs = 2500): Promise<void> {
         return Promise.race([
             this.pendingSaveQueuePromise,
@@ -679,7 +732,7 @@ export class OfflineService {
             }
         }
 
-        if ((existingStatus === 'completed' || existingStatus === 'force_closed') && payload.status === 'in_progress') {
+        if (existingStatus === 'completed' || existingStatus === 'force_closed') {
             return true;
         }
 

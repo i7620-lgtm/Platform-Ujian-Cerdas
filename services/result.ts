@@ -6,11 +6,93 @@ import { examService } from './exam';
 import {
   isSameStudentIdentity,
   normalizeAbsentNumber,
+  normalizeClassToken,
   normalizeTextToken,
   stripClassCapacity,
   type StudentIdentityCandidate,
 } from '../utils/studentIdentity';
 import { formatTimeInIndonesianTimezone } from '../utils/timezoneUtils';
+
+export async function broadcastForceSubmitOverChannel(
+  examCode: string,
+  payload: Record<string, unknown>,
+  options?: { flushDelayMs?: number; timeoutMs?: number },
+): Promise<void> {
+  const cleanCode = String(examCode || '').trim().toUpperCase();
+  if (!cleanCode) return;
+
+  const flushDelayMs = options?.flushDelayMs ?? 400;
+  const timeoutMs = options?.timeoutMs ?? 2500;
+
+  let channel: RealtimeChannel | null = null;
+  try {
+    channel = supabase.channel(`exam-room-${cleanCode}`);
+  } catch {
+    return;
+  }
+  if (!channel || typeof channel.subscribe !== 'function') return;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (deadlineTimer) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+      if (channel) {
+        try {
+          supabase.removeChannel(channel);
+        } catch {
+          /* ignore */
+        }
+      }
+      resolve();
+    };
+
+    deadlineTimer = setTimeout(cleanup, timeoutMs);
+
+    try {
+      channel.subscribe((status) => {
+        if (settled) return;
+        if (status === 'SUBSCRIBED') {
+          void Promise.resolve(
+            channel!.send({
+              type: 'broadcast',
+              event: 'force_submit_exam',
+              payload,
+            }),
+          )
+            .catch(() => undefined)
+            .finally(() => {
+              if (settled) return;
+              if (flushDelayMs <= 0) {
+                cleanup();
+              } else {
+                flushTimer = setTimeout(cleanup, flushDelayMs);
+              }
+            });
+        } else if (
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT' ||
+          status === 'CLOSED'
+        ) {
+          cleanup();
+        }
+      });
+    } catch {
+      cleanup();
+    }
+  });
+}
 
 export class ResultService {
   parseStudentFromRow(row: Record<string, unknown>) {
@@ -83,7 +165,7 @@ export class ResultService {
         const studentInfo = this.parseStudentFromRow(row);
         const answers = (row.answers as Record<string, string>) || {};
         const durationStr = answers['_duration'];
-        const completionTime = durationStr ? parseInt(durationStr) : undefined;
+        const completionTime = durationStr ? parseInt(durationStr, 10) : undefined;
         const validCompletionTime = !isNaN(completionTime as number) ? completionTime : 0;
 
         return {
@@ -149,10 +231,12 @@ export class ResultService {
     let results = allRows.map((row) => this.mapRowToResult(row));
 
     if (className && className !== 'ALL') {
-        results = results.filter(r => r.student.class === className);
+        const targetClassTok = normalizeClassToken(className);
+        results = results.filter((r) => normalizeClassToken(r.student.class) === targetClassTok);
     }
     if (schoolName && schoolName !== 'ALL') {
-        results = results.filter(r => r.student.schoolName === schoolName);
+        const targetSchoolTok = normalizeTextToken(schoolName);
+        results = results.filter((r) => normalizeTextToken(r.student.schoolName) === targetSchoolTok);
     }
     return results;
   }
@@ -180,12 +264,14 @@ export class ResultService {
 
       if (error || !data || data.length === 0) break;
 
+      const targetClassTok = className && className !== 'ALL' ? normalizeClassToken(className) : '';
+      const targetSchoolTok = schoolName && schoolName !== 'ALL' ? normalizeTextToken(schoolName) : '';
       for (const row of data as Record<string, unknown>[]) {
         const parsed = this.parseStudentFromRow(row);
-        if (className && className !== 'ALL' && parsed.class !== className) {
+        if (targetClassTok && normalizeClassToken(parsed.class) !== targetClassTok) {
           continue;
         }
-        if (schoolName && schoolName !== 'ALL' && parsed.schoolName !== schoolName) {
+        if (targetSchoolTok && normalizeTextToken(parsed.schoolName) !== targetSchoolTok) {
           continue;
         }
         const rAbsentNorm = normalizeAbsentNumber(parsed.absentNumber);
@@ -450,7 +536,7 @@ export class ResultService {
               }
           }
 
-          if ((existingStatus === 'completed' || existingStatus === 'force_closed') && resultPayload.status === 'in_progress') {
+          if (existingStatus === 'completed' || existingStatus === 'force_closed') {
               return { ok: true, id: targetId };
           }
 
@@ -663,7 +749,7 @@ export class ResultService {
               let from = 0;
               const matchCandidates: { id: number; status: ResultStatus }[] = [];
 
-              while (from < 3000) {
+              while (true) {
                   const { data: rows, error: listErr } = await supabase
                       .from('results')
                       .select('id, student_id, student_name, class_name, status, updated_at')
@@ -742,70 +828,62 @@ export class ResultService {
   }
 
   async finishStudentExam(examCode: string, studentId: string, proctorToken?: string): Promise<void> {
+      const cleanCode = (examCode || '').trim().toUpperCase();
       const { error } = await supabase.rpc('teacher_manage_student_session', {
-          p_exam_code: examCode,
+          p_exam_code: cleanCode,
           p_student_id: studentId,
           p_action: 'finish',
           p_proctor_token: proctorToken || null
       });
       if (error) throw new Error(error.message || 'Gagal menghentikan ujian siswa.');
 
-      const { data: examData } = await supabase.from('exams').select('config').eq('code', examCode).maybeSingle();
-      if (examData?.config?.disableRealtime) return;
+      try {
+          const { data: examData } = await supabase.from('exams').select('config').eq('code', cleanCode).maybeSingle();
+          if (examData?.config?.disableRealtime) return;
 
-      // Broadcast to specific student to force submit immediately
-      const channel = supabase.channel(`exam-room-${examCode}`);
-      await channel.subscribe(async (status) => {
-          if (status === 'SUBSCRIBED') {
-              await channel.send({
-                  type: 'broadcast',
-                  event: 'force_submit_exam',
-                  payload: { examCode, studentId, timestamp: Date.now() }
-              });
-              setTimeout(() => {
-                  supabase.removeChannel(channel);
-              }, 1000);
-          }
-      });
+          // Broadcast to specific student to force submit immediately with guaranteed cleanup
+          await broadcastForceSubmitOverChannel(cleanCode, {
+              examCode: cleanCode,
+              studentId,
+              timestamp: Date.now()
+          });
+      } catch (broadcastErr) {
+          console.warn('Broadcast warning during finishStudentExam:', broadcastErr);
+      }
   }
 
   async finishAllExams(examCode: string, proctorToken?: string): Promise<void> {
       const cleanCode = (examCode || '').trim().toUpperCase();
       if (!cleanCode) return;
 
-      try {
-          const { error: rpcError } = await supabase.rpc('teacher_finish_all_exams', {
-              p_exam_code: cleanCode,
-              p_proctor_token: proctorToken || null,
-          });
+      const { error: rpcError } = await supabase.rpc('teacher_finish_all_exams', {
+          p_exam_code: cleanCode,
+          p_proctor_token: proctorToken || null,
+      });
 
-          if (!rpcError) {
-              return;
-          }
+      if (!rpcError) {
+          return;
+      }
 
-          const errCode = String((rpcError as { code?: string })?.code || '');
-          const errMsg = String(rpcError.message || '').toLowerCase();
-          const isMissingRpc =
-              errCode === '42883' ||
-              errCode === 'PGRST202' ||
-              errMsg.includes('could not find the function') ||
-              errMsg.includes('does not exist');
+      const errCode = String((rpcError as { code?: string })?.code || '');
+      const errMsg = String(rpcError.message || '').toLowerCase();
+      const isMissingRpc =
+          errCode === '42883' ||
+          errCode === 'PGRST202' ||
+          errMsg.includes('could not find the function') ||
+          errMsg.includes('does not exist');
 
-          if (!isMissingRpc) {
-              console.warn("finishAllExams RPC warning:", rpcError);
-              return;
-          }
+      if (!isMissingRpc) {
+          throw new Error(`Gagal menyelesaikan seluruh ujian siswa: ${rpcError.message || String(rpcError)}`);
+      }
 
-          const { error } = await supabase
-              .from('results')
-              .update({ status: 'completed' })
-              .eq('exam_code', cleanCode)
-              .in('status', ['in_progress', 'force_closed']);
-          if (error) {
-              console.warn("finishAllExams update warning:", error);
-          }
-      } catch (err) {
-          console.warn("finishAllExams error caught:", err);
+      const { error } = await supabase
+          .from('results')
+          .update({ status: 'completed' })
+          .eq('exam_code', cleanCode)
+          .in('status', ['in_progress', 'force_closed']);
+      if (error) {
+          throw new Error(`Gagal memperbarui status selesai siswa: ${error.message || String(error)}`);
       }
   }
 
@@ -816,149 +894,170 @@ export class ResultService {
       let resolvedTz = providedExam?.config?.timezone || "WIB";
       let nowTime = formatTimeInIndonesianTimezone(now, resolvedTz);
 
-      // 1. Finish all student exams in Supabase DB (graceful fallback)
+      // 1. Finish all student exams in Supabase DB (propagates error if failed)
       await this.finishAllExams(cleanCode);
 
-      // 2. Update local teacher exams cache immediately to ensure UI never reverts
-      let updatedExam: Exam | null = null;
+      // 2. Prepare local target snapshot (do NOT persist to local cache until DB update succeeds)
+      let localTarget: Exam | undefined;
+      let target: Exam | undefined = providedExam;
       try {
           const localTeacherExams = await examService.getLocalTeacherExamsAsync();
-          const localTarget = localTeacherExams[cleanCode];
-          const target = providedExam || localTarget;
-          if (target) {
-              resolvedTz = target.config?.timezone || resolvedTz;
-              nowTime = formatTimeInIndonesianTimezone(now, resolvedTz);
-              const updatedConfig: ExamConfig = {
+          localTarget = localTeacherExams[cleanCode];
+          if (!target) {
+              target = localTarget;
+          }
+      } catch (cacheErr) {
+          console.warn("Local teacher exam cache read error:", cacheErr);
+      }
+
+      const hasValidQ = (questions?: Exam['questions']) =>
+          Array.isArray(questions) &&
+          questions.some((q) => Boolean(q && (q.questionText?.trim() || (q.options && q.options.length > 0) || q.imageUrl || q.matchingPairs?.length || q.trueFalseRows?.length)));
+
+      let candidateExam: Exam | null = null;
+      if (target) {
+          resolvedTz = target.config?.timezone || resolvedTz;
+          nowTime = formatTimeInIndonesianTimezone(now, resolvedTz);
+          const targetHasValidQuestions = !target.questionsDeferred && hasValidQ(target.questions);
+          const localHasValidQuestions = !localTarget?.questionsDeferred && hasValidQ(localTarget?.questions);
+          const resolvedQuestions = targetHasValidQuestions
+              ? target.questions
+              : localHasValidQuestions && localTarget
+                ? localTarget.questions
+                : [];
+          candidateExam = {
+              ...target,
+              questions: resolvedQuestions,
+              questionsDeferred: resolvedQuestions.length === 0 ? true : false,
+              config: {
                   ...target.config,
                   isFinished: true,
                   endDate: nowIso,
                   endTime: nowTime,
-              };
-              const targetHasValidQuestions =
-                  !target.questionsDeferred &&
-                  Array.isArray(target.questions) &&
-                  target.questions.some((q) => Boolean(q && (q.questionText?.trim() || (q.options && q.options.length > 0) || q.imageUrl || q.matchingPairs?.length || q.trueFalseRows?.length)));
-              const localHasValidQuestions =
-                  !localTarget?.questionsDeferred &&
-                  Array.isArray(localTarget?.questions) &&
-                  localTarget.questions.some((q) => Boolean(q && (q.questionText?.trim() || (q.options && q.options.length > 0) || q.imageUrl || q.matchingPairs?.length || q.trueFalseRows?.length)));
-              const resolvedQuestions = targetHasValidQuestions
-                  ? target.questions
-                  : localHasValidQuestions && localTarget
-                    ? localTarget.questions
-                    : [];
-              updatedExam = {
-                  ...target,
-                  questions: resolvedQuestions,
-                  questionsDeferred: resolvedQuestions.length === 0 ? true : false,
-                  config: updatedConfig,
-              };
-              examService.saveLocalTeacherExam(updatedExam);
-          }
-      } catch (cacheErr) {
-          console.warn("Local teacher exam cache update error:", cacheErr);
+              },
+          };
       }
 
       // 3. Update exam config to isFinished: true and adjusted end date in Supabase DB
-      let isRealtimeDisabled = Boolean(updatedExam?.config?.disableRealtime);
-      try {
-          const hasHydratedQuestions = Boolean(
-              updatedExam &&
-              !updatedExam.questionsDeferred &&
-              Array.isArray(updatedExam.questions) &&
-              updatedExam.questions.length > 0
-          );
-          const selectCols = hasHydratedQuestions
-              ? 'code, author_id, school, config, status'
-              : 'code, author_id, school, config, questions, status';
-          const { data } = await supabase.from('exams').select(selectCols).eq('code', cleanCode).maybeSingle();
-          const rawExamData = data as any;
-          if (rawExamData) {
-              const existingConfig = (rawExamData.config || {}) as ExamConfig;
-              resolvedTz = existingConfig.timezone || resolvedTz;
-              nowTime = formatTimeInIndonesianTimezone(now, resolvedTz);
-              const newConfig: ExamConfig = {
-                  ...existingConfig,
-                  isFinished: true,
-                  endDate: nowIso,
-                  endTime: nowTime,
-              };
-              const existingVersion = typeof (existingConfig as any)?.version === 'number'
-                  ? (existingConfig as any).version
-                  : 1;
-              const newVer = existingVersion + 1;
-              (newConfig as any).version = newVer;
-              isRealtimeDisabled = Boolean(newConfig.disableRealtime);
-              
-              await supabase
-                  .from('exams')
-                  .update({ config: newConfig })
-                  .eq('code', cleanCode);
+      let isRealtimeDisabled = Boolean(candidateExam?.config?.disableRealtime);
+      let updatedExam: Exam | null = candidateExam;
 
-              const dbQuestions = Array.isArray(rawExamData.questions) ? rawExamData.questions : [];
-              if (!updatedExam) {
-                  updatedExam = {
-                      code: rawExamData.code,
-                      authorId: rawExamData.author_id,
-                      authorSchool: rawExamData.school,
-                      config: newConfig,
-                      questions: dbQuestions,
-                      questionsDeferred: dbQuestions.length === 0,
-                      status: rawExamData.status,
-                      version: newVer
-                  };
-                  examService.saveLocalTeacherExam(updatedExam);
-              } else {
-                  const finalQuestions = hasHydratedQuestions
-                      ? updatedExam.questions
-                      : dbQuestions;
-                  updatedExam = {
-                      ...updatedExam,
-                      config: newConfig,
-                      questions: finalQuestions,
-                      questionsDeferred: finalQuestions.length === 0,
-                      version: newVer
-                  };
-                  examService.saveLocalTeacherExam(updatedExam);
-              }
+      const hasHydratedQuestions = Boolean(
+          candidateExam &&
+          !candidateExam.questionsDeferred &&
+          Array.isArray(candidateExam.questions) &&
+          candidateExam.questions.length > 0
+      );
+      const selectCols = hasHydratedQuestions
+          ? 'code, author_id, school, config, status'
+          : 'code, author_id, school, config, questions, status';
+      const { data, error: fetchError } = await supabase.from('exams').select(selectCols).eq('code', cleanCode).maybeSingle();
+      if (fetchError) {
+          throw new Error(`Gagal memuat data ujian untuk dihentikan: ${fetchError.message || String(fetchError)}`);
+      }
+      const rawExamData = data as any;
+      if (rawExamData) {
+          const existingConfig = (rawExamData.config || {}) as ExamConfig;
+          resolvedTz = existingConfig.timezone || resolvedTz;
+          nowTime = formatTimeInIndonesianTimezone(now, resolvedTz);
+          const newConfig: ExamConfig = {
+              ...existingConfig,
+              isFinished: true,
+              endDate: nowIso,
+              endTime: nowTime,
+          };
+          const existingVersion = typeof (existingConfig as any)?.version === 'number'
+              ? (existingConfig as any).version
+              : 1;
+          const newVer = existingVersion + 1;
+          (newConfig as any).version = newVer;
+          isRealtimeDisabled = Boolean(newConfig.disableRealtime);
+
+          const { error: updateError } = await supabase
+              .from('exams')
+              .update({ config: newConfig })
+              .eq('code', cleanCode);
+
+          if (updateError) {
+              throw new Error(`Gagal menghentikan ujian di database: ${updateError.message || String(updateError)}`);
           }
-          // Sync closed status to Turso & wipe encrypted questions payload immediately
-          await examService.syncExamToTurso(cleanCode);
-      } catch (dbErr) {
-          console.warn("Supabase update error during stopExamOverall:", dbErr);
+
+          const dbQuestions = Array.isArray(rawExamData.questions) ? rawExamData.questions : [];
+          if (!candidateExam) {
+              updatedExam = {
+                  code: rawExamData.code,
+                  authorId: rawExamData.author_id,
+                  authorSchool: rawExamData.school,
+                  config: newConfig,
+                  questions: dbQuestions,
+                  questionsDeferred: dbQuestions.length === 0,
+                  status: rawExamData.status,
+                  version: newVer
+              };
+          } else {
+              const finalQuestions = hasHydratedQuestions
+                  ? candidateExam.questions
+                  : dbQuestions;
+              updatedExam = {
+                  ...candidateExam,
+                  config: newConfig,
+                  questions: finalQuestions,
+                  questionsDeferred: finalQuestions.length === 0,
+                  version: newVer
+              };
+          }
       }
 
-      // 4. Safe Realtime Broadcast (only when Realtime is enabled) to notify active students immediately
-      if (!isRealtimeDisabled) {
+      if (updatedExam) {
           try {
-              const channel = supabase.channel(`exam-room-${cleanCode}`);
-              channel.subscribe(async (status) => {
-                  if (status === 'SUBSCRIBED') {
-                      try {
-                          await channel.send({
-                              type: 'broadcast',
-                              event: 'force_submit_exam',
-                              payload: { examCode: cleanCode, timestamp: Date.now() }
-                          });
-                      } catch { /* ignore */ }
-                      setTimeout(() => {
-                          try { supabase.removeChannel(channel); } catch { /* ignore */ }
-                      }, 1000);
-                  }
-              });
-          } catch (broadcastErr) {
-              console.warn("Broadcast warning:", broadcastErr);
+              examService.saveLocalTeacherExam(updatedExam);
+          } catch (cacheErr) {
+              console.warn("Local teacher exam cache update error:", cacheErr);
           }
+      }
+
+      // Sync closed status to Turso & wipe encrypted questions payload immediately
+      try {
+          await examService.syncExamToTurso(cleanCode);
+      } catch (tursoErr) {
+          console.warn("Turso sync warning during stopExamOverall:", tursoErr);
+      }
+
+      // 4. Safe Realtime Broadcast (only when Realtime is enabled) with guaranteed cleanup
+      if (!isRealtimeDisabled) {
+          void broadcastForceSubmitOverChannel(cleanCode, {
+              examCode: cleanCode,
+              timestamp: Date.now()
+          }).catch((broadcastErr) => {
+              console.warn("Broadcast warning:", broadcastErr);
+          });
       }
 
       return updatedExam;
   }
 
   async extendExamTime(examCode: string, additionalMinutes: number): Promise<void> {
-      const { data } = await supabase.from('exams').select('config').eq('code', examCode).maybeSingle();
+      const cleanCode = (examCode || '').trim().toUpperCase();
+      if (!cleanCode) {
+          throw new Error("Kode ujian tidak valid.");
+      }
+      const minsToAdd = Math.floor(Number(additionalMinutes));
+      if (!Number.isFinite(minsToAdd) || minsToAdd <= 0) {
+          throw new Error("Tambahan waktu harus berupa angka menit positif (lebih dari 0).");
+      }
+
+      const { data, error: fetchError } = await supabase
+          .from('exams')
+          .select('config')
+          .eq('code', cleanCode)
+          .maybeSingle();
+
+      if (fetchError) {
+          throw new Error(`Gagal memuat jadwal ujian: ${fetchError.message || String(fetchError)}`);
+      }
       if (data && data.config) {
           const oldConfig = data.config as ExamConfig;
-          const newTimeLimit = (oldConfig.timeLimit || 0) + additionalMinutes;
+          const newTimeLimit = (oldConfig.timeLimit || 0) + minsToAdd;
           const existingVersion = typeof (oldConfig as any).version === 'number' ? (oldConfig as any).version : 1;
           const nextVersion = existingVersion + 1;
           
@@ -969,7 +1068,7 @@ export class ResultService {
           if (oldConfig.endDate && oldConfig.endDate.includes('T')) {
               const dateObj = new Date(oldConfig.endDate);
               if (!isNaN(dateObj.getTime())) {
-                  dateObj.setMinutes(dateObj.getMinutes() + additionalMinutes);
+                  dateObj.setMinutes(dateObj.getMinutes() + minsToAdd);
                   newEndDate = dateObj.toISOString();
                   
                   // Also update endTime string in the exam's Indonesian timezone (HH:mm)
@@ -981,10 +1080,26 @@ export class ResultService {
           } else if (oldConfig.endTime) {
               const [h, m] = oldConfig.endTime.split(':').map(Number);
               if (!isNaN(h) && !isNaN(m)) {
-                  const totalMins = h * 60 + m + additionalMinutes;
-                  const newH = Math.floor(totalMins / 60) % 24;
-                  const newM = totalMins % 60;
+                  const totalMins = h * 60 + m + minsToAdd;
+                  const daysAdded = Math.floor(totalMins / 1440);
+                  const wrappedMins = ((totalMins % 1440) + 1440) % 1440;
+                  const newH = Math.floor(wrappedMins / 60);
+                  const newM = wrappedMins % 60;
                   newEndTime = `${newH.toString().padStart(2, '0')}:${newM.toString().padStart(2, '0')}`;
+
+                  if (daysAdded > 0) {
+                      const baseDateStr =
+                          oldConfig.endDate && /^\d{4}-\d{2}-\d{2}$/.test(oldConfig.endDate.trim())
+                              ? oldConfig.endDate.trim()
+                              : oldConfig.date && /^\d{4}-\d{2}-\d{2}$/.test(oldConfig.date.trim())
+                                  ? oldConfig.date.trim()
+                                  : "";
+                      if (baseDateStr) {
+                          const [y, mo, d] = baseDateStr.split('-').map(Number);
+                          const shifted = new Date(Date.UTC(y, mo - 1, d + daysAdded));
+                          newEndDate = shifted.toISOString().slice(0, 10);
+                      }
+                  }
               }
           }
 
@@ -995,8 +1110,14 @@ export class ResultService {
               endTime: newEndTime,
               version: nextVersion
           };
-          await supabase.from('exams').update({ config: newConfig }).eq('code', examCode);
-          await examService.syncExamToTurso(examCode);
+          const { error: updateError } = await supabase
+              .from('exams')
+              .update({ config: newConfig })
+              .eq('code', cleanCode);
+          if (updateError) {
+              throw new Error(`Gagal memperpanjang waktu ujian: ${updateError.message || String(updateError)}`);
+          }
+          await examService.syncExamToTurso(cleanCode);
       }
   }
 

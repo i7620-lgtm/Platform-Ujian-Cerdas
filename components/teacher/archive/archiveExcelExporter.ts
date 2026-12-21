@@ -7,6 +7,7 @@ import {
   formatStudentIdForExport,
 } from "./archiveUtils";
 import { isAnswerMatch } from "../examUtils";
+import { isInfoQuestionType } from "../../../utils/questionValidation";
 
 export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
   // 1. Detail Ujian Sheet
@@ -43,7 +44,7 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
 
   // 2. Rekap Siswa Sheet
   const scorableQuestions = exam.questions.filter(
-    (q) => q.questionType !== "INFO",
+    (q) => !isInfoQuestionType(q),
   );
   const dynamicHeaders = scorableQuestions.map((_, i) => `Soal ${i + 1}`);
   const rekapHeader = [
@@ -64,39 +65,105 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
   ];
   const rekapData: string[][] = [rekapHeader];
 
+  const parseScheduleDateTimeMs = (
+    rawDate?: string,
+    rawTime?: string,
+    rawTz?: string,
+  ): number | null => {
+    const trimmed = String(rawDate || "").trim();
+    if (!trimmed) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      const tzUpper = String(rawTz || "WIB").trim().toUpperCase();
+      const offsetHours = tzUpper === "WIT" ? 9 : tzUpper === "WITA" ? 8 : 7;
+      const offsetStr = `+${String(offsetHours).padStart(2, "0")}:00`;
+      const [hRaw = "0", mRaw = "0"] = String(rawTime || "00:00").trim().split(":");
+      const parsedH = parseInt(hRaw, 10);
+      const parsedM = parseInt(mRaw, 10);
+      const isEndOfDay = parsedH === 24 && (!Number.isFinite(parsedM) || parsedM === 0);
+      const h = isEndOfDay ? 0 : Math.max(0, Math.min(23, Number.isFinite(parsedH) ? parsedH : 0));
+      const m = isEndOfDay ? 0 : Math.max(0, Math.min(59, Number.isFinite(parsedM) ? parsedM : 0));
+      const baseMs = Date.parse(
+        `${trimmed}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00${offsetStr}`,
+      );
+      if (!Number.isFinite(baseMs)) return null;
+      return isEndOfDay ? baseMs + 24 * 60 * 60 * 1000 : baseMs;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const timeLimitMinutes = Number(exam.config.timeLimit || 0);
+  const scheduledStartMs =
+    parseScheduleDateTimeMs(
+      exam.config.startDate || exam.config.date,
+      exam.config.startTime,
+      exam.config.timezone,
+    ) ?? Date.now();
+  const explicitEndMs = parseScheduleDateTimeMs(
+    exam.config.endDate,
+    exam.config.endTime || "23:59",
+    exam.config.timezone,
+  );
+  const scheduledEndMs =
+    explicitEndMs !== null && explicitEndMs >= scheduledStartMs
+      ? explicitEndMs
+      : scheduledStartMs + (timeLimitMinutes > 0 ? timeLimitMinutes : 60) * 60000;
+  const scheduledStart = new Date(scheduledStartMs);
+  const scheduledEnd = new Date(scheduledEndMs);
+
+  const isFlexibleSchedule =
+    exam.config.examMode === "PR" ||
+    timeLimitMinutes <= 0 ||
+    Boolean(exam.config.enableDailyWindow) ||
+    Boolean(
+      exam.config.endDate &&
+        (exam.config.startDate || exam.config.date) &&
+        String(exam.config.endDate).slice(0, 10) !==
+          String(exam.config.startDate || exam.config.date).slice(0, 10),
+    );
+
   results.forEach((r, idx) => {
     const stats = getCalculatedStats(r, exam);
     let startTimeStr = "-";
     let endTimeStr = "-";
 
-    const scheduledStart = new Date(exam.config.date || Date.now());
-    const scheduledEnd = new Date(
-      scheduledStart.getTime() + (exam.config.timeLimit || 60) * 60000,
-    );
+    const hasValidTimestamp =
+      typeof r.timestamp === "number" &&
+      Number.isFinite(r.timestamp) &&
+      r.timestamp > 0;
+    const validCompletionSec =
+      typeof r.completionTime === "number" &&
+      Number.isFinite(r.completionTime) &&
+      r.completionTime > 0
+        ? r.completionTime
+        : 0;
 
     if (r.status === "force_closed") {
-      startTimeStr = scheduledStart.toLocaleString("id-ID");
-      endTimeStr = scheduledEnd.toLocaleString("id-ID");
-    } else {
-      if (r.timestamp) {
-        let finalEndTime = r.timestamp;
-        const maxEndTime = scheduledEnd.getTime() + 10 * 60000;
-        if (finalEndTime > maxEndTime) finalEndTime = scheduledEnd.getTime();
+      const finalEndMs = hasValidTimestamp ? r.timestamp! : scheduledEnd.getTime();
+      const endTime = new Date(finalEndMs);
+      endTimeStr = endTime.toLocaleString("id-ID");
+      if (validCompletionSec > 0) {
+        const finalStartMs = finalEndMs - validCompletionSec * 1000;
+        startTimeStr = new Date(finalStartMs).toLocaleString("id-ID");
+      } else {
+        startTimeStr = scheduledStart.toLocaleString("id-ID");
+      }
+    } else if (hasValidTimestamp) {
+      // Preserve actual server submission timestamp (do not clamp PR, multi-day, or extended exams).
+      const finalEndTime = r.timestamp!;
+      endTimeStr = new Date(finalEndTime).toLocaleString("id-ID");
 
-        const endTime = new Date(finalEndTime);
-        endTimeStr = endTime.toLocaleString("id-ID");
-
-        if (r.completionTime) {
-          let finalStartTime = finalEndTime - r.completionTime * 1000;
+      if (validCompletionSec > 0) {
+        let finalStartTime = finalEndTime - validCompletionSec * 1000;
+        if (!isFlexibleSchedule) {
           const minStartTime = scheduledStart.getTime() - 30 * 60000;
-          if (finalStartTime < minStartTime)
+          if (finalStartTime < minStartTime && finalEndTime >= scheduledStart.getTime()) {
             finalStartTime = scheduledStart.getTime();
-
-          const startTime = new Date(finalStartTime);
-          startTimeStr = startTime.toLocaleString("id-ID");
-        } else {
-          startTimeStr = scheduledStart.toLocaleString("id-ID");
+          }
         }
+        startTimeStr = new Date(finalStartTime).toLocaleString("id-ID");
+      } else if (!isFlexibleSchedule) {
+        startTimeStr = scheduledStart.toLocaleString("id-ID");
       }
     }
 
@@ -113,9 +180,7 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
       r.status || "-",
       startTimeStr,
       endTimeStr,
-      r.completionTime
-        ? `${Math.floor(r.completionTime / 60)}m ${r.completionTime % 60}s`
-        : "-",
+      formatDuration(r.completionTime),
     ];
 
     const cleanHtmlForExcel = (raw: unknown, has3d?: boolean, title3d?: string): string => {
@@ -266,6 +331,8 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
   });
 
   // 4. Analisis Kelas Sheet
+  const rawKkm = Number(exam.config.kkm);
+  const kkmThreshold = Number.isFinite(rawKkm) && rawKkm > 0 ? rawKkm : 75;
   const analisisKelasHeader = [
     "Kelas",
     "Jumlah Siswa",
@@ -273,43 +340,60 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
     "Rata-rata Waktu",
     "Nilai Tertinggi",
     "Nilai Terendah",
-    "Lulus (>=75)",
-    "Tidak Lulus (<75)",
+    `Lulus (>=${kkmThreshold})`,
+    `Tidak Lulus (<${kkmThreshold})`,
   ];
   const analisisKelasData = [analisisKelasHeader];
 
-  const classes = Array.from(
-    new Set(results.map((r) => r.student.class)),
-  ).sort();
-  classes.forEach((cls) => {
-    const classResults = results.filter((r) => r.student.class === cls);
-    const count = classResults.length;
-    const scores = classResults.map((r) => getCalculatedStats(r, exam).score);
-    const times = classResults
-      .map((r) => getCalculatedStats(r, exam).duration)
-      .filter((t) => t > 0);
-    const avg =
-      count > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / count) : 0;
-    const avgTime =
-      times.length > 0
-        ? Math.round(times.reduce((a, b) => a + b, 0) / times.length)
-        : 0;
-    const max = count > 0 ? Math.max(...scores) : 0;
-    const min = count > 0 ? Math.min(...scores) : 0;
-    const pass = scores.filter((s) => s >= 75).length;
-    const fail = count - pass;
-
-    analisisKelasData.push([
-      cls,
-      String(count),
-      String(avg),
-      formatDuration(avgTime),
-      String(max),
-      String(min),
-      String(pass),
-      String(fail),
-    ]);
+  const distinctSchools = new Set(
+    results.map((r) => String(r.student.schoolName || "").trim()).filter(Boolean),
+  );
+  const isMultiSchool = distinctSchools.size > 1;
+  const classGroups = new Map<string, { label: string; rows: Result[] }>();
+  results.forEach((r) => {
+    const clsName = String(r.student.class || "-").trim() || "-";
+    const schoolName = String(r.student.schoolName || "").trim();
+    const key = isMultiSchool ? `${schoolName}||${clsName}` : clsName;
+    const label =
+      isMultiSchool && schoolName ? `${clsName} (${schoolName})` : clsName;
+    const group = classGroups.get(key);
+    if (group) {
+      group.rows.push(r);
+    } else {
+      classGroups.set(key, { label, rows: [r] });
+    }
   });
+
+  Array.from(classGroups.values())
+    .sort((a, b) => a.label.localeCompare(b.label, "id"))
+    .forEach(({ label, rows: classResults }) => {
+      const count = classResults.length;
+      const scores = classResults.map((r) => getCalculatedStats(r, exam).score);
+      const times = classResults
+        .map((r) => getCalculatedStats(r, exam).duration)
+        .filter((t) => t > 0);
+      const avg =
+        count > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / count) : 0;
+      const avgTime =
+        times.length > 0
+          ? Math.round(times.reduce((a, b) => a + b, 0) / times.length)
+          : 0;
+      const max = count > 0 ? Math.max(...scores) : 0;
+      const min = count > 0 ? Math.min(...scores) : 0;
+      const pass = scores.filter((s) => s >= kkmThreshold).length;
+      const fail = count - pass;
+
+      analisisKelasData.push([
+        label,
+        String(count),
+        String(avg),
+        formatDuration(avgTime),
+        String(max),
+        String(min),
+        String(pass),
+        String(fail),
+      ]);
+    });
 
   // Create Workbook
   const wb = XLSX.utils.book_new();
@@ -326,6 +410,18 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
   const wsAnalisisKelas = XLSX.utils.aoa_to_sheet(analisisKelasData);
   XLSX.utils.book_append_sheet(wb, wsAnalisisKelas, "Analisis Kelas");
 
-  // Download
-  XLSX.writeFile(wb, `Data_Mentah_${exam.config.subject}_${exam.code}.xlsx`);
+  // Download with sanitized filename
+  const sanitizeFilePart = (raw: string, fallback: string) =>
+    Array.from(String(raw || ""))
+      .map((ch) => (ch.charCodeAt(0) < 32 ? "_" : ch))
+      .join("")
+      .replace(/[<>:"/\\|?*]+/g, "_")
+      .replace(/\s+/g, " ")
+      .replace(/_+/g, "_")
+      .trim()
+      .replace(/^[._]+|[._]+$/g, "") || fallback;
+
+  const safeSubject = sanitizeFilePart(exam.config.subject, "Ujian");
+  const safeCode = sanitizeFilePart(exam.code, "ARSIP");
+  XLSX.writeFile(wb, `Data_Mentah_${safeSubject}_${safeCode}.xlsx`);
 };

@@ -121,7 +121,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       setIsExporting(true);
       const csvData = analyticsService.exportToCsv(filteredResults, exams);
       const blob = new Blob([csvData], { type: 'text/csv;charset=utf-8;' });
-      const timestamp = new Date().toISOString().slice(0, 10);
+      const now = new Date();
+      const timestamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       const fileName = `statistik_penggunaan_${timestamp}.csv`;
       await saveBlobCrossPlatform({
         blob,
@@ -721,9 +722,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           ) : (
             paginatedResults.map(res => {
               const answers = res.answers || {};
-              const resDate = new Date(res.timestamp || Date.now());
-              const dateStr = resDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
-              const timeStr = resDate.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+              const hasTimestamp = typeof res.timestamp === 'number' && res.timestamp > 0;
+              const resDate = hasTimestamp ? new Date(res.timestamp!) : null;
+              const dateStr = resDate ? resDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) : '-';
+              const timeStr = resDate ? resDate.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '';
 
               let durationSec = 0;
               if (typeof res.completionTime === 'number' && res.completionTime > 0) {
@@ -754,7 +756,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         {res.student.fullName}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                        {res.student.class} · <span className="font-mono text-indigo-600 dark:text-indigo-400">{res.examCode}</span> · {dateStr} {timeStr}
+                        {res.student.class} · <span className="font-mono text-indigo-600 dark:text-indigo-400">{res.examCode}</span> · {dateStr}{timeStr ? ` ${timeStr}` : ''}
                       </p>
                     </div>
                     <span className="text-sm font-black font-mono tabular-nums text-slate-900 dark:text-white shrink-0">
@@ -809,15 +811,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               ) : (
                 paginatedResults.map(res => {
                   const answers = res.answers || {};
-                  const resDate = new Date(res.timestamp || Date.now());
-                  const dateStr = resDate.toLocaleDateString('id-ID', {
-                    day: 'numeric',
-                    month: 'short'
-                  });
-                  const timeStr = resDate.toLocaleTimeString('id-ID', {
-                    hour: '2-digit',
-                    minute: '2-digit'
-                  });
+                  const hasTimestamp = typeof res.timestamp === 'number' && res.timestamp > 0;
+                  const resDate = hasTimestamp ? new Date(res.timestamp!) : null;
+                  const dateStr = resDate
+                    ? resDate.toLocaleDateString('id-ID', {
+                        day: 'numeric',
+                        month: 'short'
+                      })
+                    : '-';
+                  const timeStr = resDate
+                    ? resDate.toLocaleTimeString('id-ID', {
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      })
+                    : '';
 
                   // Durasi
                   let durationSec = 0;
@@ -855,7 +862,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <td className="py-3 px-4 whitespace-nowrap text-slate-600 dark:text-slate-400 font-mono text-[11px]">
-                        {dateStr} · {timeStr}
+                        {dateStr}{timeStr ? ` · ${timeStr}` : ''}
                       </td>
                       <td className="py-3 px-4 font-semibold text-slate-900 dark:text-white">
                         {res.student.fullName}

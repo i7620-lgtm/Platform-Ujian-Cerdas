@@ -17,25 +17,21 @@ interface ManualEditStudentModalProps {
   onSave: (updated: EditingStudentData) => Promise<void>;
 }
 
-export const ManualEditStudentModal: React.FC<ManualEditStudentModalProps> = ({
-  isOpen,
+interface ManualEditStudentModalContentProps {
+  onClose: () => void;
+  student: EditingStudentData;
+  onSave: (updated: EditingStudentData) => Promise<void>;
+}
+
+const ManualEditStudentModalContent: React.FC<ManualEditStudentModalContentProps> = ({
   onClose,
   student,
   onSave,
 }) => {
-  const [localStudent, setLocalStudent] = useState<EditingStudentData | null>(
-    student,
-  );
+  const [localStudent, setLocalStudent] = useState<EditingStudentData>(() => ({
+    ...student,
+  }));
   const [isSaving, setIsSaving] = useState(false);
-
-  useEffect(() => {
-    if (isOpen && student) {
-      setLocalStudent({ ...student });
-      setIsSaving(false);
-    }
-  }, [isOpen, student]);
-
-  if (!isOpen || !localStudent) return null;
 
   const isFormValid =
     localStudent.fullName.trim().length > 0 &&
@@ -157,5 +153,21 @@ export const ManualEditStudentModal: React.FC<ManualEditStudentModalProps> = ({
         </div>
       </div>
     </div>
+  );
+};
+
+export const ManualEditStudentModal: React.FC<ManualEditStudentModalProps> = ({
+  isOpen,
+  onClose,
+  student,
+  onSave,
+}) => {
+  if (!isOpen || !student) return null;
+  return (
+    <ManualEditStudentModalContent
+      onClose={onClose}
+      student={student}
+      onSave={onSave}
+    />
   );
 };

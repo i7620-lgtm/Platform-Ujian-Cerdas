@@ -6,14 +6,28 @@ import type { Exam, Result } from "../types";
 import {
   ALL_ARCHIVE_PRINT_SECTIONS,
   buildArchiveClassKey,
+  buildArchiveStatsSnapshot,
+  extractArchiveClassOptions,
   resolveActiveAiSubTabContext,
   resolveArchivePrintBundles,
   resolveArchivePrintTabMeta,
+  resolveStudentClassRaw,
   waitForPrintContainerReady,
 } from "../components/teacher/archive/archivePrintUtils";
+import {
+  buildArchiveAnalysisPrompt,
+  extractTargetStats,
+} from "../components/teacher/archive/archivePromptBuilder";
+import { parseValidKkmValue } from "../components/teacher/examUtils";
+import { TKA_PRESETS } from "../utils/tkaPresets";
 import { ArchivePrintLayout } from "../components/teacher/archive/ArchivePrintLayout";
 import { ArchiveClassAnalysis } from "../components/teacher/archive/ArchiveClassAnalysis";
 import { PrintArchiveScopeModal } from "../components/teacher/archive/PrintArchiveScopeModal";
+import { PrintKisiKisiModal } from "../components/teacher/modals/berlangsung/PrintKisiKisiModal";
+import { StudentExamIntroModal } from "../components/student/exam/StudentExamIntroModal";
+import { DailySessionsSettings } from "../components/teacher/features/exam-editor/components/DailySessionsSettings";
+import { StudentFeedbackView } from "../components/teacher/views/StudentFeedbackView";
+import { AnalyticsView } from "../components/teacher/views/AnalyticsView";
 
 const mockExam: Exam = {
   code: "1KGPAR",
@@ -34,6 +48,20 @@ const mockExam: Exam = {
     timeLimit: 90,
     targetClasses: ["SD Negeri 2 Padangsambian - 6A", "SD Negeri 2 Padangsambian - 6B"],
     timezone: "WIB",
+    examMode: "UJIAN",
+    allowRetakes: false,
+    detectBehavior: false,
+    autoSubmitInactive: false,
+    autoSaveInterval: 10,
+    shuffleQuestions: false,
+    shuffleAnswers: false,
+    continueWithPermission: false,
+    showResultToStudent: true,
+    showCorrectAnswer: false,
+    enablePublicStream: false,
+    disableRealtime: false,
+    trackLocation: false,
+    description: "Simulasi TKA",
   },
   questions: [
     {
@@ -750,4 +778,338 @@ describe("Archive Print Tab Scoping & Readiness", () => {
     expect(noKkmView.container.textContent).toContain("90 Menit");
     noKkmView.unmount();
   });
+
+  it("enforces single KKM (or leaves blank when unset), excludes Tidak mengerjakan from stats/tiers, separates organizer vs participant school, and matches appendix counts", async () => {
+    const examOrganizerDiff: Exam = {
+      ...mockExam,
+      authorSchool: "SD Negeri 2 Padangsambian",
+      config: { ...mockExam.config, kkm: undefined },
+    };
+
+    const mixedResults: Result[] = [
+      {
+        examCode: "1KGPAR",
+        student: {
+          studentId: "s-1",
+          fullName: "Ani",
+          schoolName: "SD Negeri 3 Serangan",
+          class: "Kelas 6 Sesi 1",
+          absentNumber: "1",
+        },
+        answers: { "q-1": "0" },
+        score: 80,
+        correctAnswers: 1,
+        totalQuestions: 1,
+        completionTime: 600,
+        timestamp: "2026-12-07T09:00:00.000Z",
+      } as unknown as Result,
+      {
+        examCode: "1KGPAR",
+        student: {
+          studentId: "s-2",
+          fullName: "Budi",
+          schoolName: "SD Negeri 3 Serangan",
+          class: "Kelas 6 Sesi 1",
+          absentNumber: "2",
+        },
+        answers: { "q-1": "1" },
+        score: 60,
+        correctAnswers: 0,
+        totalQuestions: 1,
+        completionTime: 500,
+        timestamp: "2026-12-07T09:00:00.000Z",
+      } as unknown as Result,
+      {
+        examCode: "1KGPAR",
+        student: {
+          studentId: "s-3",
+          fullName: "Citra",
+          schoolName: "SD Negeri 3 Serangan",
+          class: "Kelas 6 Sesi 2",
+          absentNumber: "3",
+        },
+        answers: {},
+        score: 0,
+        correctAnswers: 0,
+        totalQuestions: 1,
+        completionTime: 0,
+        timestamp: "2026-12-07T09:00:00.000Z",
+      } as unknown as Result,
+    ];
+
+    // 1. Snapshot excludes Citra (lembar kosong) from average/min/max and leaves passRate undefined when KKM is unset
+    const snapshotNoKkm = buildArchiveStatsSnapshot(examOrganizerDiff, mixedResults);
+    expect(snapshotNoKkm.totalStudents).toBe(3);
+    expect(snapshotNoKkm.activeStudents).toBe(2);
+    expect(snapshotNoKkm.unattemptedStudents).toBe(1);
+    expect(snapshotNoKkm.averageScore).toBe(70); // (80 + 60) / 2, NOT 47!
+    expect(snapshotNoKkm.lowestScore).toBe(60); // NOT 0!
+    expect(snapshotNoKkm.highestScore).toBe(80);
+    expect(snapshotNoKkm.classAnalysisData[0].passRate).toBeUndefined();
+
+    // 2. Prompt without KKM leaves KKM blank (no 70/75 fallback) and separates Tidak mengerjakan
+    const targetAll = {
+      key: "OVERALL",
+      label: "Analisis Umum",
+      isOverall: true,
+      studentCount: 3,
+    };
+    const statsNoKkm = extractTargetStats(examOrganizerDiff, mixedResults, targetAll);
+    expect(statsNoKkm.kkmVal).toBeUndefined();
+    expect(statsNoKkm.passRate).toBeUndefined();
+    expect(statsNoKkm.unattemptedStudents).toBe(1);
+    expect(statsNoKkm.unattemptedRoster).toEqual(["Citra"]);
+    expect(statsNoKkm.tierPerluBimbingan).toEqual([]);
+    const promptNoKkm = buildArchiveAnalysisPrompt(examOrganizerDiff, mixedResults, [targetAll]);
+    expect(promptNoKkm).toContain("KKM Ujian: (Kosong / Tidak ditetapkan)");
+    expect(promptNoKkm).toContain("HANYA MENAFSIRKAN, DILARANG MENGHITUNG ULANG");
+    expect(promptNoKkm).toContain("Tidak Mengerjakan / Lembar Kosong [1 Siswa");
+    expect(promptNoKkm).not.toContain("Tingkat Ketuntasan (>=");
+
+    // 3. Single KKM (e.g. 75) aligns passRate and tier boundaries (Cakap starts at 75)
+    const examWithKkm75: Exam = {
+      ...examOrganizerDiff,
+      config: { ...examOrganizerDiff.config, kkm: 75 },
+    };
+    const snapshotKkm75 = buildArchiveStatsSnapshot(examWithKkm75, mixedResults);
+    expect(snapshotKkm75.classAnalysisData[0].passRate).toBe(50); // 1 of 2 active (80 >= 75, 60 < 75)
+    const statsKkm75 = extractTargetStats(examWithKkm75, mixedResults, targetAll);
+    expect(statsKkm75.kkmVal).toBe(75);
+    expect(statsKkm75.passRate).toBe(50);
+    expect(statsKkm75.tierCakap).toEqual(["Ani"]);
+    expect(statsKkm75.tierDasar).toEqual(["Budi"]);
+
+    // 4. Full print render: Kop distinguishes Organizer vs Participant school, Recaps label "Tidak mengerjakan",
+    //    ClassComparison omits KKM column when unset, and Detail Appendix shows class/session participant counts matching Rekap
+    const view = await renderIntoContainer(
+      <ArchivePrintLayout
+        activeTab="STUDENTS"
+        exam={examOrganizerDiff}
+        allResults={mixedResults}
+        filteredResults={mixedResults}
+        selectedSchool="ALL"
+        selectedClass="ALL"
+        averageScore={snapshotNoKkm.averageScore}
+        highestScore={snapshotNoKkm.highestScore}
+        lowestScore={snapshotNoKkm.lowestScore}
+        totalStudents={snapshotNoKkm.totalStudents}
+        averageCompletionTime={snapshotNoKkm.averageCompletionTime}
+        categoryStats={snapshotNoKkm.categoryStats}
+        levelStats={snapshotNoKkm.levelStats}
+        questionTypeStats={snapshotNoKkm.questionTypeStats}
+        uniqueSchools={snapshotNoKkm.uniqueSchools}
+        questionAnalysisData={snapshotNoKkm.questionAnalysisData}
+        classAnalysisData={snapshotNoKkm.classAnalysisData}
+        ai_analyses={{ OVERALL: "## Ringkasan\n\nAnalisis selesai." }}
+        printConfig={{
+          dataScope: "ALL_OVERALL",
+          schoolTarget: "ALL_SPLIT",
+          classTarget: "ALL_SPLIT",
+          contentMode: "FULL_ARCHIVE",
+          sections: { ...ALL_ARCHIVE_PRINT_SECTIONS },
+        }}
+      />,
+    );
+
+    const text = view.container.textContent || "";
+    expect(text).toContain("SEKOLAH PENYELENGGARA: SD Negeri 2 Padangsambian");
+    expect(text).toContain("SEKOLAH PESERTA: SD Negeri 3 Serangan");
+    expect(text).toContain("Tidak mengerjakan");
+    expect(text).toContain("2 Mengerjakan • 1 Tdk Mengerjakan");
+    expect(text).toContain("Peserta per Kelas/Sesi:");
+    expect(text).toContain("Kelas 6 Sesi 1 (2 Siswa)");
+    expect(text).toContain("Kelas 6 Sesi 2 (1 Siswa)");
+    expect(text).not.toContain("Ketuntasan (KKM");
+    expect(text).toContain("KKM Tidak Ditetapkan");
+    view.unmount();
+  });
+
+  it("renders classLevel, timeLimit, and original authorName in PrintKisiKisiModal and examType + authorSchool in StudentExamIntroModal", async () => {
+    const testExam: Exam = {
+      ...mockExam,
+      authorName: "Ibu Luh Putu Sari",
+      authorSchool: "SD Negeri 2 Padangsambian",
+      config: {
+        ...mockExam.config,
+        subject: "Matematika",
+        classLevel: "Kelas 6",
+        examType: "Asesmen Sumatif Akhir",
+        timeLimit: 75,
+      },
+    };
+
+    const modalView = await renderIntoContainer(
+      <PrintKisiKisiModal
+        isOpen={true}
+        onClose={() => {}}
+        exam={testExam}
+        teacherProfile={{
+          id: "teacher-2",
+          fullName: "Guru Lain Yang Membuka",
+          school: "SD Lain",
+          accountType: "guru",
+        }}
+      />,
+    );
+
+    const portalText = document.body.textContent || "";
+    expect(portalText).toContain("Kelas / Tingkat: Kelas 6");
+    expect(portalText).toContain("Alokasi Waktu: 75 Menit");
+    expect(portalText).toContain("Guru Pengampu: Ibu Luh Putu Sari");
+    expect(portalText).not.toContain("Guru Pengampu: Guru Lain Yang Membuka");
+    modalView.unmount();
+
+    const introView = await renderIntoContainer(
+      <StudentExamIntroModal
+        exam={testExam}
+        student={{
+          studentId: "stu-intro-1",
+          fullName: "Made Adi",
+          class: "6A",
+          absentNumber: "01",
+          schoolName: "SD Negeri 3 Serangan",
+        }}
+        onStart={() => {}}
+      />,
+    );
+
+    const introText = introView.container.textContent || "";
+    expect(introText).toContain("Matematika");
+    expect(introText).toContain("Asesmen Sumatif Akhir · SD Negeri 2 Padangsambian");
+    introView.unmount();
+  });
+
+  it("propagates hostSchool in DailySessionsSettings to deduplicate host-prefixed and short class tags", async () => {
+    const view = await renderIntoContainer(
+      <DailySessionsSettings
+        hostSchool="SD Negeri 2 Padangsambian"
+        config={{
+          ...mockExam.config,
+          enableDailyWindow: true,
+          targetClasses: ["SD Negeri 2 Padangsambian - 6A", "6A", "6B"],
+          dailySessions: [
+            {
+              id: "sess-1",
+              name: "Sesi 1",
+              dateMode: "ALL_DAYS",
+              startTime: "08:00",
+              endTime: "10:00",
+              isGeneral: false,
+              targetClasses: ["6A"],
+            },
+          ],
+        }}
+        store={{
+          handleConfigChangeManual: vi.fn(),
+        }}
+      />,
+    );
+
+    const buttons = Array.from(view.container.querySelectorAll("button"))
+      .map((btn) => btn.textContent?.trim() || "")
+      .filter((txt) => txt.includes("6A") || txt.includes("6B"));
+
+    expect(buttons).toEqual(["SD Negeri 2 Padangsambian - 6A", "6B"]);
+    view.unmount();
+  });
+
+  it("ensures all TKA_PRESETS have valid jenjang/category and validates KKM + student class fallbacks cleanly", () => {
+    for (const preset of TKA_PRESETS) {
+      expect(["SD", "SMP", "SMA", "SMK"]).toContain(preset.jenjang);
+      expect(["MIPA", "SOSHUM", "BAHASA", "VOKASI", "UMUM"]).toContain(preset.category);
+    }
+
+    const soshumIds = ["tka-sma-ekonomi", "tka-sma-sosiologi", "tka-sma-geografi"];
+    for (const id of soshumIds) {
+      const preset = TKA_PRESETS.find((p) => p.id === id);
+      expect(preset?.jenjang).toBe("SMA");
+      expect(preset?.category).toBe("SOSHUM");
+    }
+
+    expect(parseValidKkmValue(75)).toBe(75);
+    expect(parseValidKkmValue(" 78 ")).toBe(78);
+    expect(parseValidKkmValue("")).toBeUndefined();
+    expect(parseValidKkmValue("0")).toBeUndefined();
+    expect(parseValidKkmValue(NaN)).toBeUndefined();
+    expect(parseValidKkmValue(undefined)).toBeUndefined();
+
+    expect(
+      resolveStudentClassRaw({
+        fullName: "Ani",
+        class: "",
+        absentNumber: "01",
+        studentId: "s1",
+        className: "6B",
+      } as any),
+    ).toBe("6B");
+
+    const classOpts = extractArchiveClassOptions([
+      {
+        examCode: "E1",
+        answers: {},
+        score: 80,
+        totalQuestions: 1,
+        correctAnswers: 1,
+        student: {
+          fullName: "Ani",
+          class: "",
+          absentNumber: "01",
+          studentId: "s1",
+          schoolName: "SDN 1",
+          className: "6B",
+        } as any,
+      },
+    ]);
+    expect(classOpts[0]?.className).toBe("6B");
+  });
+
+  it("mounts StudentFeedbackView without TDZ error and renders AnalyticsView without fabricating Date.now() for missing timestamps", async () => {
+    const feedbackView = await renderIntoContainer(<StudentFeedbackView />);
+    expect(feedbackView.container.textContent).toBeTruthy();
+    feedbackView.unmount();
+
+    const todayStr = new Date().toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "short",
+    });
+    const noTimestampResult = {
+      id: 99,
+      examCode: "1KGPAR",
+      answers: {},
+      score: 90,
+      correctAnswers: 1,
+      totalQuestions: 1,
+      completionTime: 120,
+      status: "completed",
+      timestamp: 0,
+      student: {
+        studentId: "stu-ts-0",
+        fullName: "Siswa Tanpa Timestamp",
+        schoolName: "SD Negeri 2 Padangsambian",
+        class: "6A",
+        absentNumber: "99",
+      },
+    } as unknown as Result;
+
+    const analyticsView = await renderIntoContainer(
+      <AnalyticsView
+        exams={{ "1KGPAR": mockExam }}
+        results={[noTimestampResult]}
+        teacherProfile={{
+          id: "teacher-1",
+          fullName: "Guru Test",
+          school: "SD Negeri 2 Padangsambian",
+          accountType: "guru",
+        } as any}
+      />,
+    );
+
+    expect(analyticsView.container.textContent).toContain("Siswa Tanpa Timestamp");
+    // Missing timestamp must display "-" rather than fabricating today's date via Date.now() during render
+    const tableCellText = analyticsView.container.querySelector("tbody td")?.textContent?.trim();
+    expect(tableCellText).toBe("-");
+    expect(tableCellText).not.toContain(todayStr);
+    analyticsView.unmount();
+  });
 });
+

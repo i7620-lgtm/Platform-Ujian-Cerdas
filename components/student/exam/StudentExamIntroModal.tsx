@@ -40,8 +40,15 @@ export const StudentExamIntroModal: React.FC<StudentExamIntroModalProps> = ({
   const isPreview = student?.class === "PREVIEW" || student?.studentId?.includes("PREVIEW");
   const scorableQuestions = exam.questions?.filter((q) => q.questionType !== "INFO") || [];
   const totalQuestionsCount = scorableQuestions.length > 0 ? scorableQuestions.length : (exam.questions?.length || 0);
-  const examTitle = exam.config?.title || exam.config?.subject || "Ujian Sekolah";
-  const subjectName = exam.config?.subject || exam.config?.title || "";
+  const legacyConfigTitle = (exam.config as { title?: string } | undefined)?.title;
+  const legacyExamSchool = (exam as { school?: string }).school;
+  const examTitle =
+    (exam.config?.examType && exam.config.examType !== "Lainnya" ? exam.config.examType : "") ||
+    legacyConfigTitle ||
+    exam.config?.subject ||
+    "Ujian Sekolah";
+  const subjectName = exam.config?.subject || legacyConfigTitle || "";
+  const hostSchool = exam.authorSchool || legacyExamSchool || "";
 
   return (
     <div
@@ -144,7 +151,7 @@ export const StudentExamIntroModal: React.FC<StudentExamIntroModalProps> = ({
               id="exam-intro-desc"
               className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium mt-1 max-w-lg"
             >
-              {examTitle} {exam.school ? `· ${exam.school}` : ""}
+              {examTitle} {hostSchool ? `· ${hostSchool}` : ""}
             </p>
           </div>
 

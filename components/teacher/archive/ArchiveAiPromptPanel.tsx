@@ -134,7 +134,7 @@ export const ArchiveAiPromptPanel: React.FC<ArchiveAiPromptPanelProps> = ({
     setLaunchNotice(`Mengunduh PDF & Membuka ${aiName}...`);
     await handleDownloadPdfPrompt();
     setTimeout(() => setLaunchNotice(null), 4000);
-    window.open(url, "_blank");
+    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   // Handle Paste from Clipboard

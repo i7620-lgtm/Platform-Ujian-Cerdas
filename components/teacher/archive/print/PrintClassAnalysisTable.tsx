@@ -1,17 +1,20 @@
 import React from "react";
 import type { Exam } from "../../../../types";
 import { formatDuration } from "../archiveUtils";
+import { parseValidKkmValue } from "../../examUtils";
 
 export interface ClassAnalysisPrintItem {
   schoolName: string;
   className: string;
   studentCount: number;
+  activeCount?: number;
+  unattemptedCount?: number;
   averageScore: number;
   averageTime: number;
   lowestScore: number;
   highestScore: number;
-  passRate: number;
-  passCount: number;
+  passRate?: number;
+  passCount?: number;
   questionTypeStats: { type: string; typeName: string; percentage: number }[];
 }
 
@@ -54,10 +57,7 @@ export const PrintClassAnalysisTable: React.FC<PrintClassAnalysisTableProps> = (
     );
   }
 
-  const kkmVal =
-    typeof exam.config.kkm === "number" && exam.config.kkm > 0
-      ? exam.config.kkm
-      : undefined;
+  const kkmVal = parseValidKkmValue(exam.config?.kkm);
 
   const renderClassComparisonChart = () => {
     const svgW = 680;
@@ -88,10 +88,14 @@ export const PrintClassAnalysisTable: React.FC<PrintClassAnalysisTableProps> = (
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100">
           <div>
             <h4 className="font-bold text-xs text-slate-900 uppercase tracking-wide">
-              Grafik Perbandingan Rata-Rata Nilai &amp; Ketuntasan Antar Kelas
+              {kkmVal !== undefined
+                ? "Grafik Perbandingan Rata-Rata Nilai & Ketuntasan Antar Kelas"
+                : "Grafik Perbandingan Rata-Rata Nilai Antar Kelas"}
             </h4>
             <p className="text-[8.5pt] text-slate-500">
-              Skala perbandingan 0–100 untuk skor rata-rata dan persentase ketuntasan siswa
+              {kkmVal !== undefined
+                ? "Skala perbandingan 0–100 untuk skor rata-rata dan persentase ketuntasan siswa"
+                : "Skala perbandingan 0–100 untuk skor rata-rata nilai siswa per kelas"}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-[8.5pt] text-slate-700">
@@ -99,10 +103,12 @@ export const PrintClassAnalysisTable: React.FC<PrintClassAnalysisTableProps> = (
               <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600 inline-block"></span>
               <span>Rerata Nilai</span>
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block"></span>
-              <span>Ketuntasan (%)</span>
-            </span>
+            {kkmVal !== undefined && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block"></span>
+                <span>Ketuntasan (%)</span>
+              </span>
+            )}
             {kkmVal !== undefined && (
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-3.5 h-0.5 border-t-2 border-dashed border-rose-600 inline-block"></span>
@@ -173,8 +179,9 @@ export const PrintClassAnalysisTable: React.FC<PrintClassAnalysisTableProps> = (
           {/* Grouped Bars per Class */}
           {classAnalysisData.map((item, idx) => {
             const centerX = padL + idx * slotW + slotW / 2;
-            const totalPairW = barW * 2 + pairGap;
-            const avgX = centerX - totalPairW / 2;
+            const hasPass = kkmVal !== undefined && typeof item.passRate === "number";
+            const totalGroupW = hasPass ? barW * 2 + pairGap : barW;
+            const avgX = centerX - totalGroupW / 2;
             const passX = avgX + barW + pairGap;
 
             const avgVal = Math.max(0, Math.min(100, Number(item.averageScore) || 0));
@@ -219,8 +226,8 @@ export const PrintClassAnalysisTable: React.FC<PrintClassAnalysisTableProps> = (
                   {avgVal}
                 </text>
 
-                {/* Pass Rate Bar */}
-                {passH > 0 && (
+                {/* Pass Rate Bar (only if KKM is set) */}
+                {hasPass && passH > 0 && (
                   <rect
                     x={passX}
                     y={passY}
@@ -230,16 +237,18 @@ export const PrintClassAnalysisTable: React.FC<PrintClassAnalysisTableProps> = (
                     fill="#059669"
                   />
                 )}
-                <text
-                  x={passX + barW / 2}
-                  y={Math.max(12, passY - 4)}
-                  textAnchor="middle"
-                  fontSize="9"
-                  fontWeight="bold"
-                  fill="#065f46"
-                >
-                  {passVal}%
-                </text>
+                {hasPass && (
+                  <text
+                    x={passX + barW / 2}
+                    y={Math.max(12, passY - 4)}
+                    textAnchor="middle"
+                    fontSize="9"
+                    fontWeight="bold"
+                    fill="#065f46"
+                  >
+                    {passVal}%
+                  </text>
+                )}
 
                 {/* X-Axis Labels */}
                 <text
@@ -331,11 +340,20 @@ export const PrintClassAnalysisTable: React.FC<PrintClassAnalysisTableProps> = (
                       {c.className}
                     </td>
                     <td className="border border-slate-400 px-2 py-1.5 text-center tabular-nums whitespace-nowrap">
-                      {c.studentCount} Siswa
+                      <div className="font-semibold">{c.studentCount} Siswa</div>
+                      {typeof c.unattemptedCount === "number" && c.unattemptedCount > 0 && (
+                        <div className="text-[7.5pt] text-slate-500 whitespace-nowrap">
+                          {c.activeCount} Mengerjakan • {c.unattemptedCount} Tdk Mengerjakan
+                        </div>
+                      )}
                     </td>
                     <td
                       className={`border border-slate-400 px-2 py-1.5 text-center font-bold tabular-nums ${
-                        c.averageScore >= (kkmVal ?? 75) ? "print-bg-green" : "print-bg-red"
+                        kkmVal !== undefined
+                          ? c.averageScore >= kkmVal
+                            ? "print-bg-green"
+                            : "print-bg-red"
+                          : "text-slate-900 bg-white"
                       }`}
                     >
                       {c.averageScore}
@@ -350,13 +368,13 @@ export const PrintClassAnalysisTable: React.FC<PrintClassAnalysisTableProps> = (
                       <td className="border border-slate-400 px-2 py-1.5 text-center tabular-nums">
                         <span
                           className={`font-bold ${
-                            c.passRate >= 75 ? "text-emerald-800" : "text-rose-800"
+                            (c.passRate ?? 0) >= 75 ? "text-emerald-800" : "text-rose-800"
                           }`}
                         >
-                          {c.passRate}%
+                          {c.passRate ?? 0}%
                         </span>{" "}
                         <span className="text-[8pt] text-slate-600 whitespace-nowrap">
-                          ({c.passCount} Tuntas)
+                          ({c.passCount ?? 0} Tuntas)
                         </span>
                       </td>
                     )}

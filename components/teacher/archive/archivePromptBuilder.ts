@@ -4,7 +4,9 @@ import {
   formatStudentAnswerSummary,
   isAnswerMatch,
   parseList,
+  parseValidKkmValue,
 } from "../examUtils";
+import { isStudentSubmissionBlank } from "./archivePrintUtils";
 
 export interface AnalysisTargetOption {
   key: string;
@@ -275,6 +277,39 @@ const computeMedianScore = (scores: number[]): number => {
   return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 };
 
+export const resolveExamKkmValue = (exam: Exam): number | undefined =>
+  parseValidKkmValue(exam.config?.kkm);
+
+const computeTierThresholds = (kkmVal?: number) => {
+  if (kkmVal === undefined) {
+    return {
+      dasarMin: 55,
+      cakapMin: 70,
+      mahirMin: 85,
+      ranges: {
+        perluBimbingan: "0 - 54",
+        dasar: "55 - 69",
+        cakap: "70 - 84",
+        mahir: "85 - 100",
+      },
+    };
+  }
+  const cakapMin = kkmVal;
+  const dasarMin = Math.max(1, kkmVal - 15);
+  const mahirMin = Math.min(99, kkmVal + Math.floor((100 - kkmVal) / 2));
+  return {
+    dasarMin,
+    cakapMin,
+    mahirMin,
+    ranges: {
+      perluBimbingan: `0 - ${Math.max(0, dasarMin - 1)}`,
+      dasar: `${dasarMin} - ${Math.max(dasarMin, cakapMin - 1)}`,
+      cakap: `${cakapMin} - ${Math.max(cakapMin, mahirMin - 1)}`,
+      mahir: `${mahirMin} - 100`,
+    },
+  };
+};
+
 /**
  * Merangkum kunci jawaban terverifikasi dalam bentuk teks bersih lengkap (huruf opsi + teks opsi).
  */
@@ -432,13 +467,30 @@ export function extractTargetStats(
       .map((q) => q.id),
   );
 
-  const scores = filtered.map((r) => Math.round(Number(r.score) || 0));
-  const avgScore = totalStudents > 0 ? String(Math.round(scores.reduce((a, b) => a + b, 0) / totalStudents) || 0) : "0";
+  const isBlank = (r: Result) => isStudentSubmissionBlank(r, questions);
+  const activeFiltered = filtered.filter((r) => !isBlank(r));
+  const unattemptedFiltered = filtered.filter((r) => isBlank(r));
+  const activeStudents = activeFiltered.length;
+  const unattemptedStudents = unattemptedFiltered.length;
+  const unattemptedRoster = unattemptedFiltered.map((r) => getStudentRawName(r) || "Siswa");
+
+  const kkmVal = resolveExamKkmValue(exam);
+  const tierThresholds = computeTierThresholds(kkmVal);
+
+  const scores = activeFiltered.map((r) => Math.round(Number(r.score) || 0));
+  const avgScore =
+    activeStudents > 0
+      ? String(Math.round(scores.reduce((a, b) => a + b, 0) / activeStudents) || 0)
+      : "0";
   const medianScore = computeMedianScore(scores);
-  const maxScore = totalStudents > 0 ? Math.round(Math.max(...scores)) : 0;
-  const minScore = totalStudents > 0 ? Math.round(Math.min(...scores)) : 0;
-  const passCount = scores.filter((s) => s >= 70).length;
-  const passRate = totalStudents > 0 ? Math.round((passCount / totalStudents) * 100) : 0;
+  const maxScore = activeStudents > 0 ? Math.round(Math.max(...scores)) : 0;
+  const minScore = activeStudents > 0 ? Math.round(Math.min(...scores)) : 0;
+  const passCount =
+    kkmVal !== undefined ? scores.filter((s) => s >= kkmVal).length : undefined;
+  const passRate =
+    kkmVal !== undefined && activeStudents > 0
+      ? Math.round((passCount! / activeStudents) * 100)
+      : undefined;
 
   const tierPerluBimbingan: string[] = [];
   const tierDasar: string[] = [];
@@ -446,7 +498,7 @@ export function extractTargetStats(
   const tierMahir: string[] = [];
   const zeroScoreStudents: ZeroScoreStudentInfo[] = [];
 
-  filtered.forEach((r) => {
+  activeFiltered.forEach((r) => {
     const s = Math.round(Number(r.score) || 0);
     const name = getStudentRawName(r) || "Siswa";
     if (s === 0) {
@@ -454,13 +506,13 @@ export function extractTargetStats(
       zeroScoreStudents.push({
         name,
         className: getStudentClassName(r) || "-",
-        isEmptySubmission: answeredCount === 0,
+        isEmptySubmission: false,
         answeredCount,
       });
     }
-    if (s < 55) tierPerluBimbingan.push(name);
-    else if (s < 70) tierDasar.push(name);
-    else if (s < 85) tierCakap.push(name);
+    if (s < tierThresholds.dasarMin) tierPerluBimbingan.push(name);
+    else if (s < tierThresholds.cakapMin) tierDasar.push(name);
+    else if (s < tierThresholds.mahirMin) tierCakap.push(name);
     else tierMahir.push(name);
   });
 
@@ -474,7 +526,7 @@ export function extractTargetStats(
       const wrongDist: Record<string, number> = {};
       const allDist: Record<string, number> = {};
 
-      filtered.forEach((r) => {
+      activeFiltered.forEach((r) => {
         const status = evaluateQuestionAnswerStatus(q, r.answers || {});
         const studentAns = r.answers?.[q.id];
         if (status === "CORRECT") {
@@ -501,7 +553,7 @@ export function extractTargetStats(
       });
 
       const accuracy =
-        totalStudents > 0 ? Math.round((correctCount / totalStudents) * 100) : 0;
+        activeStudents > 0 ? Math.round((correctCount / activeStudents) * 100) : 0;
       const sortedWrong = Object.entries(wrongDist).sort((a, b) => b[1] - a[1]);
       const topWrong = sortedWrong[0];
 
@@ -523,7 +575,7 @@ export function extractTargetStats(
         topWrongBreakdown: sortedWrong.slice(0, 3).map(([ans, count]) => ({
           ans,
           count,
-          pct: totalStudents > 0 ? Math.round((count / totalStudents) * 100) : 0,
+          pct: activeStudents > 0 ? Math.round((count / activeStudents) * 100) : 0,
         })),
         allDist,
       };
@@ -536,8 +588,13 @@ export function extractTargetStats(
     key: target.key,
     label: target.label,
     totalStudents,
+    activeStudents,
+    unattemptedStudents,
+    unattemptedRoster,
     rawStudentCount,
     duplicateMerges,
+    kkmVal,
+    tierRanges: tierThresholds.ranges,
     avgScore,
     medianScore,
     maxScore,
@@ -562,8 +619,13 @@ export function buildQuestionReferenceSection(
   exam: Exam,
   uniqueStudents: Result[],
 ): string {
-  const questions = (exam.questions || []).filter((q) => q.questionType !== "INFO");
-  const totalStudents = uniqueStudents.length;
+  const rawQuestions = exam.questions || [];
+  const questions = rawQuestions.filter((q) => q.questionType !== "INFO");
+  const activeUniqueStudents = uniqueStudents.filter(
+    (r) => !isStudentSubmissionBlank(r, rawQuestions),
+  );
+  const unattemptedUniqueCount = uniqueStudents.length - activeUniqueStudents.length;
+  const activeTotal = activeUniqueStudents.length;
 
   const blocks = questions
     .map((q, idx) => {
@@ -624,11 +686,11 @@ export function buildQuestionReferenceSection(
         lines.push(`Pembahasan Guru: ${explanation}`);
       }
 
-      // Sebaran jawaban global lintas peserta unik
+      // Sebaran jawaban global lintas peserta yang mengerjakan
       let correctCount = 0;
       let emptyCount = 0;
       const answerDist: Record<string, number> = {};
-      uniqueStudents.forEach((r) => {
+      activeUniqueStudents.forEach((r) => {
         const status = evaluateQuestionAnswerStatus(q, r.answers || {});
         if (status === "CORRECT") correctCount++;
         else if (status === "EMPTY") emptyCount++;
@@ -642,33 +704,35 @@ export function buildQuestionReferenceSection(
         }
       });
 
-      const globalAcc = totalStudents > 0 ? Math.round((correctCount / totalStudents) * 100) : 0;
+      const globalAcc = activeTotal > 0 ? Math.round((correctCount / activeTotal) * 100) : 0;
       lines.push(
-        `Akurasi Global (${totalStudents} Siswa Unik): ${globalAcc}% Benar (${correctCount} Benar, ${emptyCount} Kosong)${
-          globalAcc < 35 ? " [PERHATIAN AUDIT KUNCI: Akurasi < 35%]" : ""
+        `Akurasi Global (${activeTotal} Siswa Mengerjakan${
+          unattemptedUniqueCount > 0 ? `; ${unattemptedUniqueCount} Tidak Mengerjakan di luar perhitungan` : ""
+        }): ${globalAcc}% Benar (${correctCount} Benar, ${emptyCount} Kosong)${
+          activeTotal > 0 && globalAcc < 35 ? " [PERHATIAN AUDIT KUNCI: Akurasi < 35%]" : ""
         }`,
       );
 
       if (q.questionType === "MULTIPLE_CHOICE" && q.options && q.options.length > 0) {
         const optionStats = q.options.map((opt, oIdx) => {
           const letter = String.fromCharCode(65 + oIdx);
-          const count = uniqueStudents.reduce((acc, r) => {
+          const count = activeUniqueStudents.reduce((acc, r) => {
             const rawAns = r.answers?.[q.id];
             return isAnswerMatch(rawAns, opt, "MULTIPLE_CHOICE", q.options) ? acc + 1 : acc;
           }, 0);
-          const pct = totalStudents > 0 ? Math.round((count / totalStudents) * 100) : 0;
+          const pct = activeTotal > 0 ? Math.round((count / activeTotal) * 100) : 0;
           const isKeyOpt = evaluateQuestionAnswerStatus(q, { [q.id]: opt }) === "CORRECT";
           return `${letter}: ${count} siswa (${pct}%)${isKeyOpt ? " [KUNCI]" : ""}`;
         });
         if (emptyCount > 0) {
-          const emptyPct = totalStudents > 0 ? Math.round((emptyCount / totalStudents) * 100) : 0;
+          const emptyPct = activeTotal > 0 ? Math.round((emptyCount / activeTotal) * 100) : 0;
           optionStats.push(`Kosong: ${emptyCount} (${emptyPct}%)`);
         }
         lines.push(`Sebaran Jawaban Global: ${optionStats.join(" | ")}`);
       } else if (q.questionType === "COMPLEX_MULTIPLE_CHOICE" && q.options && q.options.length > 0) {
         const optFreq = q.options.map((opt, oIdx) => {
           const letter = String.fromCharCode(65 + oIdx);
-          const count = uniqueStudents.reduce((acc, r) => {
+          const count = activeUniqueStudents.reduce((acc, r) => {
             const rawAns = r.answers?.[q.id];
             if (!rawAns) return acc;
             const picked = parseList(String(rawAns), q.options);
@@ -676,7 +740,7 @@ export function buildQuestionReferenceSection(
               ? acc + 1
               : acc;
           }, 0);
-          const pct = totalStudents > 0 ? Math.round((count / totalStudents) * 100) : 0;
+          const pct = activeTotal > 0 ? Math.round((count / activeTotal) * 100) : 0;
           const isKeyOpt = parseList(q.correctAnswer || "", q.options).some((k) =>
             isAnswerMatch(k, opt, "COMPLEX_MULTIPLE_CHOICE", q.options),
           );
@@ -688,7 +752,7 @@ export function buildQuestionReferenceSection(
           .sort((a, b) => b[1] - a[1])
           .slice(0, 6)
           .map(([ans, cnt]) => {
-            const pct = totalStudents > 0 ? Math.round((cnt / totalStudents) * 100) : 0;
+            const pct = activeTotal > 0 ? Math.round((cnt / activeTotal) * 100) : 0;
             return `"${ans}" (${cnt} siswa / ${pct}%)`;
           });
         if (topCombos.length > 0) {
@@ -699,7 +763,7 @@ export function buildQuestionReferenceSection(
           .sort((a, b) => b[1] - a[1])
           .slice(0, 5)
           .map(([ans, cnt]) => {
-            const pct = totalStudents > 0 ? Math.round((cnt / totalStudents) * 100) : 0;
+            const pct = activeTotal > 0 ? Math.round((cnt / activeTotal) * 100) : 0;
             return `"${ans}" (${cnt} siswa / ${pct}%)`;
           });
         if (topDist.length > 0) {
@@ -766,8 +830,8 @@ KERJAKAN SELURUH ${nextBatchTargets.length} TARGET BERIKUT DALAM SATU BLOK JSON 
 ${targetListLines}
 
 ATURAN WAJIB BATCH ${batchNumber}:
-1. Gunakan data statistik, daftar 4-tier siswa, log data ganda, penanda nilai 0, serta Bank Naskah Soal Lengkap pada PDF untuk setiap target di atas.
-2. Setiap target wajib memuat 5 bagian lengkap (1. Ringkasan Eksekutif Mean vs Median & catatan nilai 0/ganda; 2. Bedah Mikro Butir Soal Kritis < 60% & audit kunci < 35%; 3. Tabel Matriks Intervensi Berjenjang 5 kolom dengan isolasi siswa kelas terkait saja; 4. 3 Rekomendasi Manajemen Kelas; 5. Bank Soal Remedial & Pengayaan HOTS siap pakai).
+1. Gunakan angka statistik deterministik (rata-rata, median, KKM/ketuntasan bila ada, jumlah mengerjakan vs tidak mengerjakan), daftar jenjang kompetensi, daftar siswa Tidak mengerjakan, log data ganda, serta Bank Naskah Soal pada PDF untuk setiap target di atas. AI HANYA MENAFSIRKAN dan DILARANG KERAS menghitung ulang, mengubah angka/daftar siswa, atau mengarang KKM baru bila KKM kosong.
+2. Setiap target wajib memuat 5 bagian lengkap (1. Ringkasan Eksekutif Mean vs Median & catatan siswa Tidak mengerjakan/nilai 0/ganda; 2. Bedah Mikro Butir Soal Kritis < 60% & audit kunci < 35%; 3. Tabel Matriks Intervensi Berjenjang 5 kolom dengan isolasi siswa kelas terkait saja; 4. 3 Rekomendasi Manajemen Kelas; 5. Bank Soal Remedial & Pengayaan HOTS siap pakai).
 3. Gunakan MARKDOWN murni tanpa tag HTML (<p>, <br>, dll.).
 4. KEAMANAN PARSING JSON: Gunakan \\n untuk baris baru, hindari tanda kutip ganda (") di dalam isi kalimat Markdown (pakai tanda kutip tunggal '...' atau escape \\"), dan pastikan JSON valid hingga tanda '}' penutup.
 
@@ -791,7 +855,10 @@ export function buildArchiveAnalysisPrompt(
   const firstBatchTargets = isMultiTurnBatch ? batches[0] : targetsToInclude;
 
   const cleanSubject = stripHtmlToPlainText(exam.config.subject) || "Umum";
-  const cleanJenjang = stripHtmlToPlainText(exam.config.jenjang || exam.config.classLevel) || "Kurikulum Merdeka";
+  const cleanJenjang =
+    stripHtmlToPlainText(
+      exam.config.classLevel || (exam.config as { jenjang?: string }).jenjang,
+    ) || "Kurikulum Merdeka";
   const cleanExamType = stripHtmlToPlainText(exam.config.examType) || "Ujian Standar";
 
   // Kumpulkan himpunan peserta unik lintas seluruh target yang dipilih (tanpa double-counting)
@@ -806,6 +873,12 @@ export function buildArchiveAnalysisPrompt(
 
   const questionReferenceText = buildQuestionReferenceSection(exam, uniqueScopedStudents);
 
+  const examKkm = resolveExamKkmValue(exam);
+  const globalUnattemptedCount = uniqueScopedStudents.filter((r) =>
+    isStudentSubmissionBlank(r, exam.questions),
+  ).length;
+  const globalActiveCount = Math.max(0, uniqueScopedStudents.length - globalUnattemptedCount);
+
   const buildSingleTargetBlock = (target: AnalysisTargetOption): string => {
     const stats = extractTargetStats(exam, results, target);
     const zeroMap = new Map<string, ZeroScoreStudentInfo>();
@@ -819,9 +892,7 @@ export function buildArchiveAnalysisPrompt(
         .map((n) => {
           const zeroInfo = zeroMap.get(normalizeIdentityToken(n));
           if (!zeroInfo) return n;
-          return zeroInfo.isEmptySubmission
-            ? `${n} (Nilai 0 - Lembar Kosong)`
-            : `${n} (Nilai 0 - Jawaban Salah Semua)`;
+          return `${n} (Nilai 0 - Jawaban Salah Semua)`;
         })
         .join(", ");
     };
@@ -836,39 +907,53 @@ export function buildArchiveAnalysisPrompt(
             .join("; ")}.`
         : "Tidak ada data siswa ganda dalam target ini.";
 
+    const zeroAndBlankNotes: string[] = [];
+    if (stats.unattemptedStudents > 0) {
+      zeroAndBlankNotes.push(
+        `Terdapat ${stats.unattemptedStudents} dari ${stats.totalStudents} siswa berstatus "Tidak mengerjakan" (lembar kosong). Kelompok ini TIDAK dihitung dalam rata-rata, median, ketuntasan, maupun jenjang kompetensi.`,
+      );
+    }
+    if (stats.zeroScoreStudents.length > 0) {
+      zeroAndBlankNotes.push(
+        `Terdapat ${stats.zeroScoreStudents.length} dari ${stats.activeStudents} siswa yang mengerjakan mendapat nilai 0 (menjawab tetapi salah semua). Gunakan Median (${stats.medianScore}) sebagai pembanding utama terhadap Mean (${stats.avgScore}).`,
+      );
+    }
     const zeroSummaryText =
-      stats.zeroScoreStudents.length > 0
-        ? (() => {
-            const emptyZeros = stats.zeroScoreStudents.filter((z) => z.isEmptySubmission).length;
-            const wrongZeros = stats.zeroScoreStudents.length - emptyZeros;
-            return `Terdapat ${stats.zeroScoreStudents.length} dari ${stats.totalStudents} siswa bernilai 0 (${emptyZeros} tidak mengisi jawaban sama sekali, ${wrongZeros} menjawab tetapi salah semua). Gunakan Median (${stats.medianScore}) sebagai pembanding utama agar rata-rata (${stats.avgScore}) tidak bias.`;
-          })()
-        : "Tidak ada siswa bernilai 0.";
+      zeroAndBlankNotes.length > 0
+        ? zeroAndBlankNotes.join(" ")
+        : "Tidak ada siswa berstatus Tidak mengerjakan maupun bernilai 0.";
 
     const allItemAccuracySummary = stats.itemStats
       .map((item) => `#${item.num}: ${item.accuracy}%${item.accuracy < 60 ? "*" : ""}`)
       .join(", ");
 
+    const kkmLine =
+      stats.kkmVal !== undefined
+        ? `- KKM Ujian: ${stats.kkmVal} | Tingkat Ketuntasan (>= ${stats.kkmVal}): ${stats.passRate}% (${stats.passCount} dari ${stats.activeStudents} siswa yang mengerjakan)`
+        : `- KKM Ujian: (Kosong / Tidak ditetapkan) | Tingkat Ketuntasan: (Kosong karena KKM tidak ditetapkan — AI dilarang mengasumsikan nilai KKM apa pun)`;
+
     return `
 --------------------------------------------------
 TARGET KEY: "${stats.key}" [${stats.label}]
 --------------------------------------------------
-- Jumlah Peserta Unik: ${stats.totalStudents} Siswa${stats.rawStudentCount !== stats.totalStudents ? ` (dari ${stats.rawStudentCount} entri mentah sebelum konsolidasi duplikat)` : ""}
-- Nilai Rata-Rata (Mean): ${stats.avgScore} / 100 | Median (Nilai Tengah): ${stats.medianScore} / 100
-- Nilai Tertinggi: ${stats.maxScore} | Nilai Terendah: ${stats.minScore}
-- Tingkat Ketuntasan (>= 70): ${stats.passRate}% (${stats.passCount} dari ${stats.totalStudents} siswa)
+- Jumlah Peserta Unik: ${stats.totalStudents} Siswa (${stats.activeStudents} Mengerjakan, ${stats.unattemptedStudents} Tidak Mengerjakan)${stats.rawStudentCount !== stats.totalStudents ? ` (dari ${stats.rawStudentCount} entri mentah sebelum konsolidasi duplikat)` : ""}
+- Basis Perhitungan Statistik: Dihitung EKSKLUSIF dari ${stats.activeStudents} siswa yang mengerjakan (siswa Tidak mengerjakan dicatat terpisah dan tidak masuk perhitungan).
+- Nilai Rata-Rata (Mean): ${stats.activeStudents > 0 ? `${stats.avgScore} / 100` : "-"} | Median (Nilai Tengah): ${stats.activeStudents > 0 ? `${stats.medianScore} / 100` : "-"}
+- Nilai Tertinggi: ${stats.activeStudents > 0 ? stats.maxScore : "-"} | Nilai Terendah: ${stats.activeStudents > 0 ? stats.minScore : "-"}
+${kkmLine}
 - Log Data Ganda: ${duplicateLogText}
-- Penanda Nilai 0 & Bias Rata-Rata: ${zeroSummaryText}
+- Catatan Tidak Mengerjakan & Nilai 0: ${zeroSummaryText}
 - Ringkasan Akurasi Seluruh Butir Target (* = Kritis < 60%): ${allItemAccuracySummary || "-"}
 
-PEMETAAN TIER KOMPETENSI SISWA TARGET INI:
-1. Perlu Bimbingan (Rentang 0 - 54) [${stats.tierPerluBimbingan.length} Siswa]: ${formatRosterWithZeroNotes(stats.tierPerluBimbingan)}
-2. Dasar (Rentang 55 - 69) [${stats.tierDasar.length} Siswa]: ${formatRosterWithZeroNotes(stats.tierDasar)}
-3. Cakap (Rentang 70 - 84) [${stats.tierCakap.length} Siswa]: ${formatRosterWithZeroNotes(stats.tierCakap)}
-4. Mahir (Rentang 85 - 100) [${stats.tierMahir.length} Siswa]: ${formatRosterWithZeroNotes(stats.tierMahir)}
+PEMETAAN JENJANG KOMPETENSI (${stats.activeStudents} SISWA MENGERJAKAN${stats.kkmVal !== undefined ? `, BERDASARKAN KKM ${stats.kkmVal}` : ", INTERVAL SKOR DESKRIPTIF TANPA KKM"}):
+1. Perlu Bimbingan (Rentang ${stats.tierRanges.perluBimbingan}) [${stats.tierPerluBimbingan.length} Siswa]: ${formatRosterWithZeroNotes(stats.tierPerluBimbingan)}
+2. Dasar (Rentang ${stats.tierRanges.dasar}) [${stats.tierDasar.length} Siswa]: ${formatRosterWithZeroNotes(stats.tierDasar)}
+3. Cakap (Rentang ${stats.tierRanges.cakap}) [${stats.tierCakap.length} Siswa]: ${formatRosterWithZeroNotes(stats.tierCakap)}
+4. Mahir (Rentang ${stats.tierRanges.mahir}) [${stats.tierMahir.length} Siswa]: ${formatRosterWithZeroNotes(stats.tierMahir)}
+5. Tidak Mengerjakan / Lembar Kosong [${stats.unattemptedStudents} Siswa - Terpisah, di luar rata-rata, median & jenjang]: ${stats.unattemptedRoster.length > 0 ? stats.unattemptedRoster.join(", ") : "Tidak ada"}
 
-PERINGATAN KETAT ISOLASI ROSTER:
-HANYA masukkan nama-nama siswa di atas pada laporan untuk target "${stats.key}". DILARANG KERAS menyalin atau mencampur nama siswa dari kelas atau target lain!
+PERINGATAN KETAT ISOLASI ROSTER & KEUTUHAN ANGKA:
+HANYA masukkan nama-nama siswa di atas pada laporan untuk target "${stats.key}". DILARANG KERAS menyalin nama siswa dari target lain, memindahkan siswa antar jenjang, atau menghitung ulang angka statistik di atas!
 
 BUTIR SOAL KRITIS (< 60% AKURASI BENAR):
 ${
@@ -885,7 +970,7 @@ ${
             item.accuracy < 35
               ? " [AUDIT KUNCI DIPERLUKAN: Akurasi < 35%]"
               : "";
-          return `- Soal #${item.num} [Tipe: ${item.type} | Topik: ${item.category} | Level: ${item.level}]: Akurasi ${item.accuracy}% Benar (${item.correctCount}/${stats.totalStudents} siswa, ${item.emptyCount} kosong).${auditFlag} Kunci: "${item.correctKeySummary}". Jawaban salah terpopuler: ${wrongStr}`;
+          return `- Soal #${item.num} [Tipe: ${item.type} | Topik: ${item.category} | Level: ${item.level}]: Akurasi ${item.accuracy}% Benar (${item.correctCount}/${stats.activeStudents} siswa mengerjakan, ${item.emptyCount} kosong).${auditFlag} Kunci: "${item.correctKeySummary}". Jawaban salah terpopuler: ${wrongStr}`;
         })
         .join("\n")
     : "Seluruh butir soal memiliki tingkat kebenaran >= 60%."
@@ -948,18 +1033,21 @@ INFORMASI UJIAN & KUALITAS DATA
 ==================================================
 - Mata Pelajaran: ${cleanSubject}
 - Jenjang / Kurikulum: ${cleanJenjang} / ${cleanExamType}
+- KKM Ujian: ${examKkm !== undefined ? examKkm : "(Kosong / Tidak ditetapkan)"}
 - Jumlah Soal Aktif: ${(exam.questions || []).filter((q) => q.questionType !== "INFO" && q.questionType !== "QUESTIONNAIRE").length} Butir Soal
-- Jumlah Peserta Unik (Tanpa Penghitungan Ganda): ${uniqueScopedStudents.length} Siswa
+- Jumlah Peserta Unik (Tanpa Penghitungan Ganda): ${uniqueScopedStudents.length} Siswa (${globalActiveCount} Mengerjakan, ${globalUnattemptedCount} Tidak Mengerjakan)
 - Status Konsolidasi Data: ${globalAuditNote}
 - Cakupan Analisis Total (${targetsToInclude.length} Target): ${targetsToInclude.map((t) => t.label).join(", ")}
 ${batchWorkflowSection}
 ==================================================
-ATURAN PENANGANAN ANOMALI DATA (WAJIB DIPATUHI AI)
+PRINSIP PERHITUNGAN DETERMINISTIK (WAJIB DIPATUHI AI)
 ==================================================
-1. DATA SISWA GANDA: Sistem telah menggabungkan otomatis entri siswa ganda dalam kelas yang sama (termasuk beda huruf besar/kecil) ke NILAI TERTINGGI sesuai "Log Data Ganda". Jika Anda masih menemukan kemiripan nama atau indikasi duplikasi tersisa, JANGAN menghentikan proses atau menghasilkan error—tetapkan aturan konsolidasi yang sama (ambil nilai tertinggi/gabungkan ke satu entri pada matriks intervensi) lalu catat ringkas temuan tersebut di Bagian 1 (Ringkasan Eksekutif).
-2. PESERTA BERNILAI 0: Bila pada suatu kelas terdapat siswa berstatus "Nilai 0 - Lembar Kosong" atau "Nilai 0 - Jawaban Salah Semua", gunakan MEDIAN sebagai pembanding utama terhadap Mean pada Bagian 1, dan bedakan tindak lanjut antara siswa yang tidak mengerjakan vs siswa yang keliru konsep.
-3. VERIFIKASI NASKAH & AUDIT KUNCI (< 35%): Gunakan bagian BANK NASKAH SOAL LENGKAP di bawah ini sebagai rujukan utama teks soal utuh, opsi lengkap, kunci jawaban, dan sebaran pilihan siswa. Jika soal berakurasi < 35% menunjukkan pola pengecoh dominan yang secara keilmuan tampak benar atau ambigu, cantumkan catatan audit kunci secara objektif berdasarkan teks soal & opsi yang tersedia.
-4. DIFERENSIASI ANTAR-KELAS: Pada mode banyak kelas, sesuaikan penekanan Bedah Mikro (Bagian 2) dan Soal Remedial/Pengayaan (Bagian 5) terhadap profil butir kritis spesifik masing-masing kelas.
+1. HANYA MENAFSIRKAN, DILARANG MENGHITUNG ULANG: Seluruh angka statistik (rata-rata, median, nilai min/max, tingkat ketuntasan, akurasi butir soal, jumlah siswa mengerjakan vs tidak mengerjakan, serta jumlah dan daftar siswa di setiap jenjang kompetensi) SUDAH DIHITUNG SECARA PASTI OLEH KODE PROGRAM. AI HANYA bertugas menafsirkan makna pedagogis dan merancang tindak lanjut, dan DILARANG KERAS menghitung ulang, mengubah angka/pembulatan, memindahkan siswa antar jenjang, atau menambah/mengurangi jumlah siswa.
+2. KONSISTENSI KKM TUNGGAL: Gunakan HANYA nilai KKM dari pengaturan ujian (${examKkm !== undefined ? `KKM = ${examKkm}` : "KKM KOSONG / tidak ditetapkan"}). Jika KKM berstatus kosong, JANGAN pernah mengarang, menyimpulkan, atau memakai angka KKM asumsi seperti 70 atau 75; cukup laporkan secara kualitatif berdasarkan distribusi skor tanpa persentase ketuntasan KKM.
+3. DATA SISWA GANDA: Sistem telah menggabungkan otomatis entri siswa ganda dalam kelas yang sama (termasuk beda huruf besar/kecil) ke NILAI TERTINGGI sesuai "Log Data Ganda". Jika Anda masih menemukan kemiripan nama, catat ringkas pada Bagian 1 tanpa menghitung ulang statistik utama.
+4. PESERTA "TIDAK MENGERJAKAN" & NILAI 0: Siswa berstatus "Tidak mengerjakan" (lembar kosong) SUDAH dikeluarkan oleh sistem dari rata-rata, median, ketuntasan, dan 4 jenjang kompetensi, serta dicantumkan terpisah. Jangan masukkan mereka ke dalam "Perlu Bimbingan" maupun perhitungan rata-rata; laporkan jumlahnya secara terpisah dan rekomendasikan verifikasi kehadiran/teknis. Untuk siswa yang mengerjakan tetapi bernilai 0 (salah semua), gunakan Median sebagai pembanding Mean di Bagian 1.
+5. VERIFIKASI NASKAH & AUDIT KUNCI (< 35%): Gunakan bagian BANK NASKAH SOAL LENGKAP di bawah ini sebagai rujukan utama teks soal utuh, opsi lengkap, kunci jawaban, dan sebaran pilihan siswa. Jika soal berakurasi < 35% menunjukkan pola pengecoh dominan yang secara keilmuan tampak benar atau ambigu, cantumkan catatan audit kunci secara objektif berdasarkan teks soal & opsi yang tersedia.
+6. DIFERENSIASI ANTAR-KELAS: Pada mode banyak kelas, sesuaikan penekanan Bedah Mikro (Bagian 2) dan Soal Remedial/Pengayaan (Bagian 5) terhadap profil butir kritis spesifik masing-masing kelas.
 
 ==================================================
 BANK NASKAH SOAL, OPSI LENGKAP, KUNCI JAWABAN & SEBARAN GLOBAL
@@ -975,9 +1063,9 @@ ${targetSectionContent}
 STRUKTUR ISI LAPORAN UNTUK SETIAP TARGET
 ==================================================
 Laporan Markdown pada nilai JSON setiap target harus memuat 5 bagian utama:
-1. RINGKASAN EKSEKUTIF KINERJA BELAJAR (Ulasan capaian Mean vs Median, tingkat ketuntasan, catatan peserta nilai 0, serta catatan konsolidasi data ganda jika ada).
+1. RINGKASAN EKSEKUTIF KINERJA BELAJAR (Tafsirkan angka Mean vs Median yang tersedia, status KKM/ketuntasan bila KKM ada, jumlah peserta mengerjakan vs Tidak mengerjakan secara terpisah, catatan nilai 0, serta log data ganda jika ada).
 2. BEDAH MIKRO BUTIR SOAL KRITIS & TERAPI PENUNTASAN KONSEP (Analisis soal <60% benar merujuk pada teks utuh soal, opsi, kunci, & sebaran jawaban siswa di Bank Naskah Soal; audit kunci bila <35% tampak janggal; & terapi pedagogis konkret di kelas).
-3. MATRIKS INTERVENSI BERJENJANG (Tabel Markdown 5 Kolom: | Jenjang Kompetensi | Daftar Siswa Terkait | Diagnosis Akar Hambatan | Aksi Pedagogis Guru | Target Capaian |).
+3. MATRIKS INTERVENSI BERJENJANG (Tabel Markdown 5 Kolom: | Jenjang Kompetensi | Daftar Siswa Terkait | Diagnosis Akar Hambatan | Aksi Pedagogis Guru | Target Capaian | — salin daftar siswa dan jumlah per jenjang persis sesuai data target; cantumkan siswa "Tidak mengerjakan" di baris terpisah jika jumlahnya > 0).
 4. REKOMENDASI MANAJEMEN KELAS & PEMBELAJARAN TERDIFERENSIASI (3 strategi konkret).
 5. BANK SOAL REMEDIAL & PENGAYAAN HOTS SIAP PAKAI (3-4 soal remedial & 3-4 soal pengayaan HOTS sesuai kelemahan spesifik target + kunci & pembahasan).
 
@@ -986,7 +1074,7 @@ INSTRUKSI FORMATTING KETAT (CRITICAL RULES)
 ==================================================
 1. DILARANG KERAS MENYERTAKAN TAG HTML (seperti <p>, <br>, <span>, <div>) ATAU SINTAKS KURUNG SIKU ARRAY (seperti ["..."]).
 2. Seluruh teks laporan di dalam string JSON harus MURNI menggunakan sintaks MARKDOWN standar.
-3. ISOLASI SISWA PER KELAS: Pada Bagian 3 (MATRIKS INTERVENSI BERJENJANG), kolom "Daftar Siswa Terkait" untuk setiap target kelas HANYA BOLEH memuat nama-nama siswa yang terdaftar dalam tier kompetensi target tersebut. DILARANG KERAS mencampur nama siswa antar-kelas!
+3. ISOLASI SISWA PER KELAS: Pada Bagian 3 (MATRIKS INTERVENSI BERJENJANG), kolom "Daftar Siswa Terkait" untuk setiap target kelas HANYA BOLEH memuat nama-nama siswa yang terdaftar dalam jenjang kompetensi target tersebut. DILARANG KERAS mencampur nama siswa antar-kelas!
 4. KEAMANAN PARSING JSON: Di dalam teks laporan Markdown, hindari menuliskan tanda kutip ganda (") mentah yang tidak di-escape—gunakan kutip tunggal ('...') atau cetak miring (*...*), atau wajib escape menjadi \\". Selalu gunakan \\n untuk baris baru dan JANGAN memutus JSON sebelum tanda '}' penutup.
 5. Hasilkan HANYA SATU BLOK KODE JSON VALID berformat persis seperti berikut:
 
@@ -1027,7 +1115,9 @@ export function cleanAlienStudentsFromClassReport(
       (trimmed.includes("Perlu Bimbingan") ||
         trimmed.includes("Dasar") ||
         trimmed.includes("Cakap") ||
-        trimmed.includes("Mahir"))
+        trimmed.includes("Mahir") ||
+        trimmed.includes("Tidak Mengerjakan") ||
+        trimmed.includes("Tidak mengerjakan"))
     ) {
       const columns = line.split("|");
       // Column 0 is empty (before first |), Column 1 is Jenjang, Column 2 is Daftar Siswa

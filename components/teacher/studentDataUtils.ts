@@ -50,8 +50,10 @@ export const parseStudentDataExcel = (file: File): Promise<ParsedStudentData> =>
         const allStudents: StudentExcelRecord[] = [];
         let globalSchoolName = "";
         const allClasses: string[] = [];
-        // Map to count students per class
-        const classStudentCounts: Record<string, number> = {};
+        const classGroups = new Map<
+          string,
+          { schoolName: string; className: string; count: number }
+        >();
 
         wb.SheetNames.forEach((wsname) => {
           const ws = wb.Sheets[wsname];
@@ -79,10 +81,9 @@ export const parseStudentDataExcel = (file: File): Promise<ParsedStudentData> =>
           }
 
           if (schoolNameFromSheet) globalSchoolName = schoolNameFromSheet;
-          if (className && className !== "Sheet1" && !allClasses.includes(className)) {
-            allClasses.push(className);
-          }
+          const effectiveSchool = schoolNameFromSheet || globalSchoolName;
 
+          let sheetStudentCount = 0;
           if (startRow !== -1) {
             for (let i = startRow; i < data.length; i++) {
               const row = data[i];
@@ -92,31 +93,51 @@ export const parseStudentDataExcel = (file: File): Promise<ParsedStudentData> =>
               const fullName = String(row[1] || "").trim();
 
               if (fullName) {
-                const currentSchool = schoolNameFromSheet || globalSchoolName;
                 allStudents.push({
                   absentNumber,
                   fullName,
                   className,
-                  schoolName: currentSchool,
+                  schoolName: effectiveSchool,
                 });
-                classStudentCounts[className] = (classStudentCounts[className] || 0) + 1;
+                sheetStudentCount++;
               }
+            }
+          }
+
+          if (
+            className &&
+            (className !== "Sheet1" || sheetStudentCount > 0)
+          ) {
+            if (!allClasses.includes(className)) {
+              allClasses.push(className);
+            }
+            const groupKey = `${effectiveSchool.toLowerCase()}::${className.toLowerCase()}`;
+            const existingGroup = classGroups.get(groupKey);
+            if (existingGroup) {
+              existingGroup.count += sheetStudentCount;
+            } else {
+              classGroups.set(groupKey, {
+                schoolName: effectiveSchool,
+                className,
+                count: sheetStudentCount,
+              });
             }
           }
         });
 
         // Generate target classes tags in format: "School-Class(Count)" or "Class(Count)"
         const targetClassTags: string[] = [];
-        allClasses.forEach((cls) => {
-          const count = classStudentCounts[cls] || 0;
-          let tag = cls;
+        classGroups.forEach(({ schoolName, className, count }) => {
+          let tag = className;
           if (count > 0) {
-            tag = `${cls}(${count})`;
+            tag = `${className}(${count})`;
           }
-          if (globalSchoolName) {
-            tag = `${globalSchoolName}-${tag}`;
+          if (schoolName) {
+            tag = `${schoolName}-${tag}`;
           }
-          targetClassTags.push(tag);
+          if (!targetClassTags.includes(tag)) {
+            targetClassTags.push(tag);
+          }
         });
 
         resolve({

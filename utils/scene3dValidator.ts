@@ -174,7 +174,7 @@ export const validateAndNormalizeScene3D = (
       },
       material: {
         preset: VALID_MATERIALS.has(matPreset) ? matPreset : "glossy",
-        color: sanitizeHexColor(rawMat.color, "#4F46E5"),
+        color: sanitizeHexColor(rawMat.color ?? item.color, "#4F46E5"),
         opacity:
           rawMat.opacity !== undefined ? clampNum(rawMat.opacity, 0.08, 1, 1) : undefined,
         wireframe: Boolean(rawMat.wireframe),

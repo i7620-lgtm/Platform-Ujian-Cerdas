@@ -519,7 +519,16 @@ export const useExamEditorStore = create<ExamEditorState>()(
                     const newOptions = [...q.options, `Opsi ${nextChar}`];
                     const newOptionImages = q.optionImages ? [...q.optionImages, null] : undefined;
                     const newOptionCharts = q.optionCharts ? [...q.optionCharts, null] : undefined;
-                    return { ...q, options: newOptions, optionImages: newOptionImages, optionCharts: newOptionCharts };
+                    const newOptionWeights = q.optionWeights
+                        ? [...Array.from({ length: q.options.length }, (_, i) => q.optionWeights![i] ?? 0), 0]
+                        : undefined;
+                    return {
+                        ...q,
+                        options: newOptions,
+                        optionImages: newOptionImages,
+                        optionCharts: newOptionCharts,
+                        optionWeights: newOptionWeights,
+                    };
                 }
                 return q;
             });
@@ -528,20 +537,30 @@ export const useExamEditorStore = create<ExamEditorState>()(
         handleDeleteOption: (questionId, indexToRemove) => set((state) => {
             state.questions = state.questions.map((q) => {
                 if (q.id === questionId && q.options && q.options.length > 1) {
-                    const optionToRemove = q.options[indexToRemove]; 
-                    const newOptions = q.options.filter((_, i) => i !== indexToRemove); 
-                    const newOptionImages = q.optionImages ? q.optionImages.filter((_, i) => i !== indexToRemove) : undefined; 
-                    const newOptionCharts = q.optionCharts ? q.optionCharts.filter((_, i) => i !== indexToRemove) : undefined; 
-                    let newCorrectAnswer = q.correctAnswer; 
-                    
-                    if (q.questionType === 'MULTIPLE_CHOICE') { 
-                        if (isAnswerMatch(q.correctAnswer, optionToRemove, q.questionType)) newCorrectAnswer = newOptions[0] || ''; 
-                    } else if (q.questionType === 'COMPLEX_MULTIPLE_CHOICE') { 
+                    const optionToRemove = q.options[indexToRemove];
+                    const newOptions = q.options.filter((_, i) => i !== indexToRemove);
+                    const newOptionImages = q.optionImages ? q.optionImages.filter((_, i) => i !== indexToRemove) : undefined;
+                    const newOptionCharts = q.optionCharts ? q.optionCharts.filter((_, i) => i !== indexToRemove) : undefined;
+                    const newOptionWeights = q.optionWeights
+                        ? Array.from({ length: q.options.length }, (_, i) => q.optionWeights![i] ?? 0).filter((_, i) => i !== indexToRemove)
+                        : undefined;
+                    let newCorrectAnswer = q.correctAnswer;
+
+                    if (q.questionType === 'MULTIPLE_CHOICE') {
+                        if (isAnswerMatch(q.correctAnswer, optionToRemove, q.questionType)) newCorrectAnswer = newOptions[0] || '';
+                    } else if (q.questionType === 'COMPLEX_MULTIPLE_CHOICE') {
                         let answers = parseList(q.correctAnswer, q.options);
-                        answers = answers.filter(a => a !== optionToRemove && !isAnswerMatch(a, optionToRemove, q.questionType)); 
-                        newCorrectAnswer = JSON.stringify(answers); 
-                    } 
-                    return { ...q, options: newOptions, optionImages: newOptionImages, optionCharts: newOptionCharts, correctAnswer: newCorrectAnswer };
+                        answers = answers.filter(a => a !== optionToRemove && !isAnswerMatch(a, optionToRemove, q.questionType));
+                        newCorrectAnswer = JSON.stringify(answers);
+                    }
+                    return {
+                        ...q,
+                        options: newOptions,
+                        optionImages: newOptionImages,
+                        optionCharts: newOptionCharts,
+                        optionWeights: newOptionWeights,
+                        correctAnswer: newCorrectAnswer,
+                    };
                 }
                 return q;
             });
@@ -666,6 +685,8 @@ export const useExamEditorStore = create<ExamEditorState>()(
             if (q) {
                 if (!q.optionWeights) {
                     q.optionWeights = (q.options || []).map(() => 0);
+                } else if (q.options && q.optionWeights.length < q.options.length) {
+                    q.optionWeights = q.options.map((_, i) => q.optionWeights![i] ?? 0);
                 }
                 q.optionWeights[idx] = weight;
             }

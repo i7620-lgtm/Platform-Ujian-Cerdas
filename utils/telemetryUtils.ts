@@ -151,7 +151,7 @@ export function formatBandwidth(bytes: number): string {
  * Format durasi detik menjadi format waktu humanis (e.g., "15m 30d", "1j 20m").
  */
 export function formatDurationHuman(seconds: number): string {
-  if (isNaN(seconds) || seconds <= 0) return '0 detik';
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0 detik';
   const hrs = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
   const secs = Math.floor(seconds % 60);

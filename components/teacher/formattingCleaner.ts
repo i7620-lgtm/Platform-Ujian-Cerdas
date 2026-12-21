@@ -28,7 +28,7 @@ export function convertMarkdownToCompliantHtml(text: string | null | undefined):
 export function sanitizeQuestionFormatting<T extends Record<string, any>>(question: T): T {
   if (!question || typeof question !== "object") return question;
 
-  const sanitized = { ...question };
+  const sanitized = { ...question } as Record<string, any>;
 
   // questionText
   if (typeof sanitized.questionText === "string") {
@@ -74,5 +74,5 @@ export function sanitizeQuestionFormatting<T extends Record<string, any>>(questi
     }));
   }
 
-  return sanitized;
+  return sanitized as T;
 }

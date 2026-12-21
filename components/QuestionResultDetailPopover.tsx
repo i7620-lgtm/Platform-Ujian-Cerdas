@@ -83,7 +83,7 @@ export const QuestionResultDetailPopover: React.FC<
   const canShowHints = showHints ?? showSolutionSteps;
 
   // Hitung poin dan status terpadu
-  const maxPoints = question.points ?? question.scoreWeight ?? 1;
+  const maxPoints = (question as Question & { points?: number }).points ?? question.scoreWeight ?? 1;
   let statusText = "Kosong (Tidak Dijawab)";
   let pointsText = showCorrectAnswer ? `0/${maxPoints} Poin` : "Tidak Diisi";
   let statusBadgeStyle =
