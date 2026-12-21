@@ -3,6 +3,7 @@ import { Pause, Play } from "lucide-react";
 import type { Scene3DSpec } from "../types";
 import { hasSmilAnimationInHtml } from "../utils/svgRepair";
 import { Scene3DViewer } from "./Scene3DViewer";
+import { splitHtmlByScene3dMarker } from "../utils/stimulusMarker";
 
 interface SafeHtmlStimulusProps {
   html: string;
@@ -108,20 +109,51 @@ export const SafeHtmlStimulus: React.FC<SafeHtmlStimulusProps> = ({
     });
   }, [hasSmil, effectivePaused, html]);
 
+  const sceneSplit = useMemo(
+    () => (scene3d ? splitHtmlByScene3dMarker(html) : { parts: [html], hasMarker: false }),
+    [html, scene3d],
+  );
+
   if (inline) {
     return (
       <span className="inline-block min-w-0 max-w-full align-baseline">
-        <span
-          ref={containerRef as React.RefObject<HTMLSpanElement>}
-          className={`${className} ${hasSmil ? "stimulus-2d-isolated" : ""}`.trim()}
-          dangerouslySetInnerHTML={{ __html: html }}
-        />
-        {scene3d && (
-          <Scene3DViewer
-            scene={scene3d}
-            forPrint={forPrint}
-            compact={compact3d}
-          />
+        {scene3d && sceneSplit.hasMarker ? (
+          <>
+            <span
+              ref={containerRef as React.RefObject<HTMLSpanElement>}
+              className={`${className} ${hasSmil ? "stimulus-2d-isolated" : ""}`.trim()}
+              dangerouslySetInnerHTML={{ __html: sceneSplit.parts[0] || "" }}
+            />
+            <span className="block my-2 w-full">
+              <Scene3DViewer
+                scene={scene3d}
+                forPrint={forPrint}
+                compact={compact3d}
+              />
+            </span>
+            {sceneSplit.parts.slice(1).map((part, idx) => (
+              <span
+                key={idx}
+                className={`${className} ${hasSmil ? "stimulus-2d-isolated" : ""}`.trim()}
+                dangerouslySetInnerHTML={{ __html: part }}
+              />
+            ))}
+          </>
+        ) : (
+          <>
+            <span
+              ref={containerRef as React.RefObject<HTMLSpanElement>}
+              className={`${className} ${hasSmil ? "stimulus-2d-isolated" : ""}`.trim()}
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
+            {scene3d && (
+              <Scene3DViewer
+                scene={scene3d}
+                forPrint={forPrint}
+                compact={compact3d}
+              />
+            )}
+          </>
         )}
       </span>
     );
@@ -129,11 +161,34 @@ export const SafeHtmlStimulus: React.FC<SafeHtmlStimulusProps> = ({
 
   return (
     <div className="min-w-0 max-w-full">
-      <div
-        ref={containerRef}
-        className={`${className} ${hasSmil ? "stimulus-2d-isolated" : ""}`.trim()}
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
+      {scene3d && sceneSplit.hasMarker ? (
+        <div ref={containerRef} className={hasSmil ? "stimulus-2d-isolated" : ""}>
+          <div
+            className={className}
+            dangerouslySetInnerHTML={{ __html: sceneSplit.parts[0] || "" }}
+          />
+          <div className="my-3 w-full">
+            <Scene3DViewer
+              scene={scene3d}
+              forPrint={forPrint}
+              compact={compact3d}
+            />
+          </div>
+          {sceneSplit.parts.slice(1).map((part, idx) => (
+            <div
+              key={idx}
+              className={className}
+              dangerouslySetInnerHTML={{ __html: part }}
+            />
+          ))}
+        </div>
+      ) : (
+        <div
+          ref={containerRef}
+          className={`${className} ${hasSmil ? "stimulus-2d-isolated" : ""}`.trim()}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      )}
       {hasSmil && !hideControls && (
         <div className="print:hidden no-lightbox mt-1.5 flex justify-center">
           <button
@@ -165,7 +220,7 @@ export const SafeHtmlStimulus: React.FC<SafeHtmlStimulusProps> = ({
           </button>
         </div>
       )}
-      {scene3d && (
+      {scene3d && !sceneSplit.hasMarker && (
         <Scene3DViewer
           scene={scene3d}
           forPrint={forPrint}

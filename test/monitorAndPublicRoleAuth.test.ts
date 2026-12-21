@@ -53,6 +53,8 @@ describe("Monitor Solutions & Public Role Bypass Authorization", () => {
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     mockCreateClient.mockReset();
     vi.restoreAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
     mockCreateClient.mockReturnValue({
       auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: null }) },
       from: (table: string) => {

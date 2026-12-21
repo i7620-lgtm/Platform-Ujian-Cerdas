@@ -57,6 +57,9 @@ function makeBaseConfig(overrides: Partial<ExamConfig> = {}): ExamConfig {
 describe("saveExam Fallback Upsert, updateExamAnswerKey (#15) & cleanupExamAssets Pagination (#16)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
   });
 
   afterEach(() => {

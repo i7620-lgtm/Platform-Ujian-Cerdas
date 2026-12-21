@@ -7,6 +7,10 @@ import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
 import { Scene3DViewer } from "../../Scene3DViewer";
 import { hasInlineAudioStimulusMarker } from "../../../utils/audioStimulusHelper";
 import { getSafeAudioUrl } from "../../../utils/mediaWhitelist";
+import {
+  replaceFirstStimulusMarker,
+  stripStimulusMarkers,
+} from "../../../utils/stimulusMarker";
 
 export const renderQuestionTextWithChart = (
   html: string,
@@ -18,12 +22,22 @@ export const renderQuestionTextWithChart = (
   audioUsageKey?: string,
   scene3d?: Scene3DSpec,
 ) => {
-  let optimized = optimizeHtml(html);
-  if (/\\?\[\s*(?:ai_svg|STIMULUS)/i.test(optimized)) {
-    optimized = optimized.replace(
-      /(?:<p[^>]*>)?\s*\\?\[\s*(?:ai_svg|STIMULUS)(?::\s*[^\]]*)?\s*\\?\]\s*(?:<\/p>)?/gi,
-      "",
+  let preparedHtml = html;
+  let hadScene3dMarkerBeforeOptimize = false;
+  if (scene3d) {
+    const replaced = replaceFirstStimulusMarker(
+      preparedHtml,
+      '<span data-scene3d="true"></span>',
     );
+    if (replaced.replaced) {
+      preparedHtml = replaced.html;
+      hadScene3dMarkerBeforeOptimize = true;
+    }
+  }
+
+  let optimized = optimizeHtml(preparedHtml);
+  if (!scene3d) {
+    optimized = stripStimulusMarkers(optimized);
   }
   const hasChartMarker = /\\?\[(CHART|DIAGRAM|GRAFIK).*?\\?\]/i.test(optimized);
   if (hasChartMarker) {
@@ -47,7 +61,14 @@ export const renderQuestionTextWithChart = (
     );
   }
 
-  if (!chartData && !hasChartMarker && !hasInlineAudioMarker && !effectiveAudioUrl && !cleanScript) {
+  if (
+    !chartData &&
+    !hasChartMarker &&
+    !hasInlineAudioMarker &&
+    !effectiveAudioUrl &&
+    !cleanScript &&
+    !hadScene3dMarkerBeforeOptimize
+  ) {
     return (
       <SafeHtmlStimulus
         html={optimized}
@@ -61,6 +82,9 @@ export const renderQuestionTextWithChart = (
   const doc = parser.parseFromString(optimized, "text/html");
 
   const chartNodes = Array.from(doc.querySelectorAll('[data-chart="true"]'));
+  const scene3dNodes = scene3d
+    ? Array.from(doc.querySelectorAll('[data-scene3d="true"]'))
+    : [];
   const allAudioMatches = Array.from(
     doc.querySelectorAll('[data-audio-marker="true"], [data-audio="true"], audio'),
   );
@@ -87,7 +111,7 @@ export const renderQuestionTextWithChart = (
 
   const hasAudio = Boolean(effectiveAudioUrl || cleanScript);
 
-  if (chartNodes.length === 0 && audioNodes.length === 0) {
+  if (chartNodes.length === 0 && audioNodes.length === 0 && scene3dNodes.length === 0) {
     return (
       <>
         <SafeHtmlStimulus
@@ -114,6 +138,13 @@ export const renderQuestionTextWithChart = (
     chartNode.remove();
   });
 
+  scene3dNodes.forEach((sceneNode, idx) => {
+    if (idx === 0) {
+      sceneNode.insertAdjacentText("beforebegin", "___SCENE3D_MARKER___");
+    }
+    sceneNode.remove();
+  });
+
   const newHtml = doc.body.innerHTML;
   const audioParts = newHtml.split("___AUDIO_MARKER___");
 
@@ -123,19 +154,31 @@ export const renderQuestionTextWithChart = (
         const chartParts = audioPart.split("___CHART_MARKER___");
         return (
           <React.Fragment key={aIdx}>
-            {chartParts.map((cPart, cIdx) => (
-              <React.Fragment key={cIdx}>
-                <SafeHtmlStimulus
-                  html={cPart}
-                  className="question-content min-w-0"
-                />
-                {cIdx < chartParts.length - 1 && chartData && (
-                  <div className="my-6 w-full max-w-3xl mx-auto">
-                    <ChartRenderer data={chartData} />
-                  </div>
-                )}
-              </React.Fragment>
-            ))}
+            {chartParts.map((cPart, cIdx) => {
+              const sceneParts = cPart.split("___SCENE3D_MARKER___");
+              return (
+                <React.Fragment key={cIdx}>
+                  {sceneParts.map((sPart, sIdx) => (
+                    <React.Fragment key={sIdx}>
+                      <SafeHtmlStimulus
+                        html={sPart}
+                        className="question-content min-w-0"
+                      />
+                      {sIdx < sceneParts.length - 1 && scene3d && (
+                        <div className="my-4 w-full">
+                          <Scene3DViewer scene={scene3d} />
+                        </div>
+                      )}
+                    </React.Fragment>
+                  ))}
+                  {cIdx < chartParts.length - 1 && chartData && (
+                    <div className="my-6 w-full max-w-3xl mx-auto">
+                      <ChartRenderer data={chartData} />
+                    </div>
+                  )}
+                </React.Fragment>
+              );
+            })}
             {aIdx < audioParts.length - 1 && (
               <div className="my-4">
                 {hasAudio ? (
@@ -174,7 +217,7 @@ export const renderQuestionTextWithChart = (
           <ChartRenderer data={chartData} />
         </div>
       )}
-      {scene3d && <Scene3DViewer scene={scene3d} />}
+      {scene3dNodes.length === 0 && scene3d && <Scene3DViewer scene={scene3d} />}
     </>
   );
 };

@@ -20,40 +20,22 @@ import {
   commitMediaPlayCompleted,
 } from "../utils/mediaPlayLimit";
 
+import {
+  parseDialogueScript,
+  assignVoicesToSpeakers,
+  type DialogueSpeechChunk,
+  type ParsedDialogueScript,
+} from "../utils/dialogueSpeech";
+
 const AUDIO_PLAYER_STOP_OTHERS_EVENT = "ujiancerdas:audio-play-started";
 
-const splitSpeechChunks = (text: string, maxLen = 175): string[] => {
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (!normalized) return [];
-  // Split on sentence terminators without regex lookbehind for older browser compatibility
-  const rawSentences = normalized
-    .replace(/([.!?;])\s+/g, "$1\n")
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const chunks: string[] = [];
-  for (const sentence of rawSentences) {
-    if (sentence.length <= maxLen) {
-      chunks.push(sentence);
-      continue;
-    }
-    const words = sentence.split(" ");
-    let current = "";
-    for (const word of words) {
-      if (!current) {
-        current = word;
-      } else if (current.length + 1 + word.length <= maxLen) {
-        current += ` ${word}`;
-      } else {
-        chunks.push(current);
-        current = word;
-      }
-    }
-    if (current) chunks.push(current);
-  }
-  return chunks.length > 0 ? chunks : [normalized];
-};
+const SPEAKER_BADGE_COLORS = [
+  "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800",
+  "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border-rose-200 dark:border-rose-800",
+  "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800",
+  "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border-amber-200 dark:border-amber-800",
+  "bg-cyan-100 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300 border-cyan-200 dark:border-cyan-800",
+];
 
 export interface AudioPlayerProps {
   src?: string;
@@ -89,10 +71,40 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const [showScript, setShowScript] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [audioLoadError, setAudioLoadError] = useState(false);
+  const parsedDialogue = React.useMemo<ParsedDialogueScript>(
+    () => parseDialogueScript((script || "").trim()),
+    [script],
+  );
+  const availableVoicesRef = useRef<SpeechSynthesisVoice[]>([]);
+  const [activeSpeaker, setActiveSpeaker] = useState<{
+    label: string;
+    slotIndex: number;
+  } | null>(null);
   const [speechProgress, setSpeechProgress] = useState<{ index: number; total: number }>(() => ({
     index: 0,
-    total: splitSpeechChunks((script || "").trim()).length,
+    total: parseDialogueScript((script || "").trim()).chunks.length,
   }));
+
+  // Keep browser speech voices list fresh (Chrome loads voices asynchronously)
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const loadVoices = () => {
+      try {
+        availableVoicesRef.current = window.speechSynthesis.getVoices?.() || [];
+      } catch {
+        availableVoicesRef.current = [];
+      }
+    };
+    loadVoices();
+    const synth = window.speechSynthesis;
+    if (typeof synth.addEventListener === "function") {
+      synth.addEventListener("voiceschanged", loadVoices);
+      return () => {
+        synth.removeEventListener("voiceschanged", loadVoices);
+      };
+    }
+    return undefined;
+  }, []);
 
   const normalizedMaxPlays =
     typeof maxPlays === "number" && maxPlays > 0 ? Math.floor(maxPlays) : undefined;
@@ -115,8 +127,9 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const [prevScript, setPrevScript] = useState(script);
   if (prevScript !== script) {
     setPrevScript(script);
-    const nextTotal = splitSpeechChunks((script || "").trim()).length;
+    const nextTotal = parseDialogueScript((script || "").trim()).chunks.length;
     setSpeechProgress({ index: 0, total: nextTotal });
+    setActiveSpeaker(null);
   }
 
   if (prevLimitSignature !== limitSignature) {
@@ -142,7 +155,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
   const isQuotaExhausted = isPlayLimited && remainingPlays <= 0 && !usageState.active;
 
   // Track active speech chunk index so pause/resume works seamlessly without consuming quota
-  const speechChunksRef = useRef<string[]>([]);
+  const speechChunksRef = useRef<DialogueSpeechChunk[]>([]);
   const speechNextIndexRef = useRef<number>(0);
 
   // Web Speech API state for listeningScript (also serves as fallback if external audio URL fails)
@@ -167,6 +180,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     if (resetIndex) {
       speechNextIndexRef.current = 0;
       setSpeechProgress((prev) => ({ index: 0, total: prev.total }));
+      setActiveSpeaker(null);
     }
     setIsPlaying(false);
   }, []);
@@ -249,9 +263,8 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
   // Clean up speech synthesis when unmounted or script changes (never auto-plays on mount)
   useEffect(() => {
-    const chunks = splitSpeechChunks((script || "").trim());
     speechNextIndexRef.current = 0;
-    speechChunksRef.current = chunks;
+    speechChunksRef.current = parsedDialogue.chunks;
     return () => {
       speechSessionRef.current += 1;
       activeUtteranceRef.current = null;
@@ -267,7 +280,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         window.speechSynthesis.cancel();
       }
     };
-  }, [script]);
+  }, [parsedDialogue]);
 
   const togglePlay = () => {
     if (isQuotaExhausted) {
@@ -307,11 +320,10 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
       }
 
       stopSpeechPlayback(false);
-      const cleanScript = (script || "").trim();
       const chunks =
         speechChunksRef.current.length > 0
           ? speechChunksRef.current
-          : splitSpeechChunks(cleanScript);
+          : parsedDialogue.chunks;
       speechChunksRef.current = chunks;
       if (chunks.length === 0) return;
 
@@ -319,14 +331,15 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         speechNextIndexRef.current >= chunks.length ? 0 : speechNextIndexRef.current;
       setSpeechProgress({ index: startIndex, total: chunks.length });
 
-      const englishKeywords = /\b(the|is|are|you|what|where|how|listen|conversation|speaker|excuse|hello|please|thank|good|morning)\b/i;
-      const targetLang = englishKeywords.test(cleanScript) ? "en-US" : "id-ID";
-      const targetPrefix = targetLang.slice(0, 2).toLowerCase();
-      const voices = window.speechSynthesis.getVoices?.() || [];
-      const matchedVoice =
-        voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith(targetPrefix)) ||
-        null;
+      const targetLang = parsedDialogue.detectedLanguage;
+      const liveVoices =
+        window.speechSynthesis.getVoices?.() || availableVoicesRef.current || [];
+      if (liveVoices.length > 0) availableVoicesRef.current = liveVoices;
+      const voiceMap = assignVoicesToSpeakers(
+        parsedDialogue.speakers,
+        liveVoices,
+        targetLang,
+      );
 
       const sessionId = ++speechSessionRef.current;
       setIsPlaying(true);
@@ -340,6 +353,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           if (speechSessionRef.current === sessionId) {
             activeUtteranceRef.current = null;
             setIsPlaying(false);
+            setActiveSpeaker(null);
             speechNextIndexRef.current = 0;
             setSpeechProgress({ index: chunks.length, total: chunks.length });
             if (isPlayLimited) {
@@ -350,14 +364,26 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           return;
         }
 
+        const chunk = chunks[index];
+        const assignedVoice = voiceMap.get(chunk.speakerKey);
+
         speechNextIndexRef.current = index;
         setSpeechProgress({ index, total: chunks.length });
-        const utterance = new SpeechSynthesisUtterance(chunks[index]);
+        if (parsedDialogue.isDialogue) {
+          setActiveSpeaker({ label: chunk.speakerLabel, slotIndex: chunk.slotIndex });
+        } else {
+          setActiveSpeaker(null);
+        }
+
+        const utterance = new SpeechSynthesisUtterance(chunk.text);
         activeUtteranceRef.current = utterance;
         utterance.lang = targetLang;
-        if (matchedVoice) utterance.voice = matchedVoice;
-        utterance.rate = Math.max(0.75, Math.min(1.25, 0.95 * playbackRate));
-        utterance.pitch = 1.0;
+        if (assignedVoice?.voice) utterance.voice = assignedVoice.voice;
+        utterance.rate = Math.max(
+          0.7,
+          Math.min(1.3, 0.95 * (assignedVoice?.rateMultiplier ?? 1) * playbackRate),
+        );
+        utterance.pitch = assignedVoice?.pitch ?? 1.0;
 
         let started = false;
         const clearWatchdog = () => {
@@ -372,13 +398,25 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           if (speechSessionRef.current !== sessionId) return;
           activeUtteranceRef.current = null;
           if (index + 1 < chunks.length) {
+            const nextChunk = chunks[index + 1];
+            const isSpeakerSwitch =
+              parsedDialogue.isDialogue &&
+              nextChunk.isTurnStart &&
+              nextChunk.speakerKey !== chunk.speakerKey;
             speechNextIndexRef.current = index + 1;
             setSpeechProgress({ index: index + 1, total: chunks.length });
-            const delay = isIOSWebKit() ? 60 : 20;
+            const delay = isSpeakerSwitch
+              ? isIOSWebKit()
+                ? 380
+                : 300
+              : isIOSWebKit()
+                ? 60
+                : 20;
             speechTimerRef.current = setTimeout(() => speakChunkAt(index + 1), delay);
           } else {
             speechNextIndexRef.current = 0;
             setSpeechProgress({ index: chunks.length, total: chunks.length });
+            setActiveSpeaker(null);
             setIsPlaying(false);
             if (isPlayLimited) {
               const nextState = commitMediaPlayCompleted(usageKey, normalizedMaxPlays);
@@ -393,7 +431,7 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           if (speechSessionRef.current === sessionId) {
             setIsPlaying(true);
             // Failsafe max chunk duration watchdog if legacy WebView silently drops onend
-            const estMs = Math.max(12000, Math.min(45000, chunks[index].length * 140));
+            const estMs = Math.max(12000, Math.min(45000, chunk.text.length * 140));
             speechWatchdogRef.current = setTimeout(() => {
               if (speechSessionRef.current === sessionId) {
                 advanceToNextOrFinish();
@@ -581,7 +619,9 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
           </span>
           {isTeacher && isSpeechMode && (
             <span className="text-[10px] font-semibold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
-              Text-to-Speech
+              {parsedDialogue.isDialogue
+                ? `Multi-Vokal (${parsedDialogue.speakers.length})`
+                : "Text-to-Speech"}
             </span>
           )}
           {isTeacher && normalizedMaxPlays && (
@@ -750,8 +790,15 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
                       Batas putar habis
                     </span>
                   ) : isPlaying ? (
-                    <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold">
-                      Sedang memutar{speechProgress.total > 1 ? ` (${Math.min(speechProgress.index + 1, speechProgress.total)}/${speechProgress.total})` : "..."}
+                    <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold truncate">
+                      {activeSpeaker
+                        ? isTeacher
+                          ? `Memutar: ${activeSpeaker.label}`
+                          : `Pembicara ${activeSpeaker.slotIndex + 1}`
+                        : "Sedang memutar"}
+                      {speechProgress.total > 1
+                        ? ` (${Math.min(speechProgress.index + 1, speechProgress.total)}/${speechProgress.total})`
+                        : "..."}
                     </span>
                   ) : usageState.active ? (
                     "Dijeda · klik Putar untuk lanjut"
@@ -861,6 +908,26 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
               Hanya terlihat di editor
             </span>
           </div>
+          {parsedDialogue.isDialogue && (
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {parsedDialogue.speakers.map((sp) => (
+                <span
+                  key={sp.key}
+                  className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${SPEAKER_BADGE_COLORS[sp.slotIndex % SPEAKER_BADGE_COLORS.length]}`}
+                >
+                  <span>{sp.label}</span>
+                  <span className="opacity-75">
+                    ·{" "}
+                    {sp.effectiveGender === "male"
+                      ? "Pria"
+                      : sp.effectiveGender === "female"
+                        ? "Wanita"
+                        : "Netral"}
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
           {script}
         </div>
       )}

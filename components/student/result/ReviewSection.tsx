@@ -10,6 +10,7 @@ import { ChartRenderer } from "../../ChartRenderer";
 import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
 import { Scene3DViewer } from "../../Scene3DViewer";
 import { enrichAccessibleMathHtml } from "../../../utils/mathRenderer";
+import { hasStimulusMarker } from "../../../utils/stimulusMarker";
 import {
   LightBulbIcon,
   AcademicCapIcon,
@@ -47,17 +48,20 @@ const renderQuestionTextWithChart = (
   const doc = parser.parseFromString(sanitized, "text/html");
   const chartNode = doc.querySelector('[data-chart="true"]');
 
+  const hasScene3dMarker = Boolean(scene3d && hasStimulusMarker(sanitized));
+
   if (!chartNode) {
     return (
       <>
         <SafeHtmlStimulus
           html={sanitized}
+          scene3d={hasScene3dMarker ? scene3d : undefined}
           className={questionProseClass}
         />
         <div className="mb-4 w-full max-w-3xl mx-auto min-w-0 overflow-hidden">
           <ChartRenderer data={chartData} />
         </div>
-        {scene3d && <Scene3DViewer scene={scene3d} />}
+        {scene3d && !hasScene3dMarker && <Scene3DViewer scene={scene3d} />}
       </>
     );
   }
@@ -68,12 +72,18 @@ const renderQuestionTextWithChart = (
 
   const newHtml = doc.body.innerHTML;
   const parts = newHtml.split(marker);
+  const sceneInPartIndex = scene3d
+    ? parts.findIndex((p) => hasStimulusMarker(p))
+    : -1;
 
   return (
     <div className={questionProseClass}>
       {parts.map((part, index) => (
         <React.Fragment key={index}>
-          <SafeHtmlStimulus html={part} />
+          <SafeHtmlStimulus
+            html={part}
+            scene3d={index === sceneInPartIndex ? scene3d : undefined}
+          />
           {index < parts.length - 1 && (
             <div className="my-4 w-full max-w-3xl mx-auto min-w-0 overflow-hidden">
               <ChartRenderer data={chartData} />
@@ -81,7 +91,7 @@ const renderQuestionTextWithChart = (
           )}
         </React.Fragment>
       ))}
-      {scene3d && <Scene3DViewer scene={scene3d} />}
+      {scene3d && sceneInPartIndex === -1 && <Scene3DViewer scene={scene3d} />}
     </div>
   );
 };

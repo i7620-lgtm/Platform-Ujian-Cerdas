@@ -60,6 +60,9 @@ function makeBaseConfig(overrides: Partial<ExamConfig> = {}): ExamConfig {
 describe("Collaborator, Finish Exam Error Propagation (#13) & Safe registered_students Sync (#14)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "log").mockImplementation(() => {});
   });
 
   afterEach(() => {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
-import type { ChartData } from "../../types";
+import type { ChartData, Scene3DSpec } from "../../types";
 import {
   TrashIcon,
   XMarkIcon,
@@ -26,6 +26,7 @@ import {
   getCaretCharacterOffsetWithin,
   setCaretCharacterOffsetWithin,
 } from "./caretUtils";
+import { replaceFirstStimulusMarker } from "../../utils/stimulusMarker";
 
 export const SelectionModal: React.FC<{
   isOpen: boolean;
@@ -470,6 +471,8 @@ export const WysiwygEditor: React.FC<{
   listeningScript?: string;
   maxMediaPlays?: number;
   chartData?: ChartData;
+  scene3d?: Scene3DSpec;
+  renderScene3d?: () => React.ReactNode;
 }> = ({
   value,
   onChange,
@@ -483,6 +486,8 @@ export const WysiwygEditor: React.FC<{
   listeningScript,
   maxMediaPlays,
   chartData,
+  scene3d,
+  renderScene3d,
 }) => {
   const {
     editorRef,
@@ -534,6 +539,9 @@ export const WysiwygEditor: React.FC<{
 
   const [chartNode, setChartNode] = useState<HTMLElement | null>(null);
   const [audioNode, setAudioNode] = useState<HTMLElement | null>(null);
+  const [scene3dNode, setScene3dNode] = useState<HTMLElement | null>(null);
+  const hasScene3d = Boolean(scene3d);
+  const lastHasScene3dRef = useRef(hasScene3d);
   const lastValueRef = useRef(value);
 
   useEffect(() => {
@@ -541,11 +549,14 @@ export const WysiwygEditor: React.FC<{
       const isFocused = isEditorActive(editorRef.current);
       const currentHtml = editorRef.current.innerHTML;
 
+      const scene3dPresenceChanged = hasScene3d !== lastHasScene3dRef.current;
+
       // 1. If this incoming value was emitted by this editor instance, do NOT touch DOM
       const isSelfChange =
-        value === lastEmittedValueRef.current ||
-        (lastEmittedValueRef.current !== null &&
-          sanitizeHtml(value) === lastEmittedValueRef.current);
+        !scene3dPresenceChanged &&
+        (value === lastEmittedValueRef.current ||
+          (lastEmittedValueRef.current !== null &&
+            sanitizeHtml(value) === lastEmittedValueRef.current));
 
       if (isSelfChange) {
         lastValueRef.current = value;
@@ -553,17 +564,23 @@ export const WysiwygEditor: React.FC<{
       }
 
       // 2. If the user is actively focused and typing/pending debounce in this editor, do NOT disrupt cursor
-      if (isFocused && (isTypingRef.current || debounceRef.current !== null)) {
+      if (
+        !scene3dPresenceChanged &&
+        isFocused &&
+        (isTypingRef.current || debounceRef.current !== null)
+      ) {
         lastValueRef.current = value;
         return;
       }
 
       const propChangedExternally = value !== lastValueRef.current;
       lastValueRef.current = value;
+      lastHasScene3dRef.current = hasScene3d;
 
-      if (value !== currentHtml) {
+      if (value !== currentHtml || scene3dPresenceChanged) {
         if (
           propChangedExternally ||
+          scene3dPresenceChanged ||
           !isFocused ||
           !currentHtml ||
           currentHtml === "<p><br></p>"
@@ -613,6 +630,16 @@ export const WysiwygEditor: React.FC<{
             !newHtml.includes('data-audio="true"')
           ) {
             newHtml += AUDIO_PLACEHOLDER;
+          }
+
+          if (hasScene3d) {
+            const SCENE3D_PLACEHOLDER = `<div class="scene3d-placeholder-wrapper" contenteditable="false" data-scene3d="true" style="display: block; width: 100%; margin: 12px 0;"><div class="scene3d-placeholder-text" style="display: none; padding: 12px; background: #ecfeff; border: 1px dashed #06b6d4; text-align: center; border-radius: 8px; color: #0e7490; font-weight: 500; font-size: 12px;">Visual 3D Interaktif (Three.js)</div></div>`;
+            const replaced = replaceFirstStimulusMarker(newHtml, SCENE3D_PLACEHOLDER);
+            if (replaced.replaced) {
+              newHtml = replaced.html;
+            } else if (!newHtml.includes('data-scene3d="true"')) {
+              newHtml += SCENE3D_PLACEHOLDER;
+            }
           }
 
           // Resolve any unrendered geometry tag
@@ -682,7 +709,7 @@ export const WysiwygEditor: React.FC<{
         }
       }
     }
-  }, [value, chartData, audioUrl, listeningScript, editorRef, lastEmittedValueRef, isTypingRef, debounceRef]);
+  }, [value, chartData, audioUrl, listeningScript, hasScene3d, editorRef, lastEmittedValueRef, isTypingRef, debounceRef]);
 
   useEffect(() => {
     if (editorRef.current) {
@@ -707,8 +734,19 @@ export const WysiwygEditor: React.FC<{
         }
       }
       setAudioNode(aNode as HTMLElement);
+
+      const sNode = editorRef.current.querySelector('[data-scene3d="true"]');
+      if (sNode) {
+        const textSpan = sNode.querySelector(
+          ".scene3d-placeholder-text",
+        ) as HTMLElement;
+        if (textSpan) {
+          textSpan.style.display = hasScene3d ? "none" : "block";
+        }
+      }
+      setScene3dNode(hasScene3d ? (sNode as HTMLElement | null) : null);
     }
-  }, [value, chartData, audioUrl, listeningScript, editorRef]);
+  }, [value, chartData, audioUrl, listeningScript, hasScene3d, editorRef]);
 
   return (
     <div className="relative group rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900 transition-all focus-within:ring-2 focus-within:ring-indigo-100 dark:focus-within:ring-indigo-900 focus-within:border-indigo-300 dark:focus-within:border-indigo-700 w-full max-w-full">
@@ -824,6 +862,25 @@ export const WysiwygEditor: React.FC<{
               />
             </div>,
             audioNode,
+          )}
+        {scene3dNode &&
+          hasScene3d &&
+          renderScene3d &&
+          createPortal(
+            <div
+              contentEditable={false}
+              className="w-full pointer-events-auto my-2 select-none"
+              onInput={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+              onKeyUp={(e) => e.stopPropagation()}
+              onMouseUp={(e) => e.stopPropagation()}
+              onPaste={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              onBlur={(e) => e.stopPropagation()}
+            >
+              {renderScene3d()}
+            </div>,
+            scene3dNode,
           )}
         {inlineMathNode &&
           createPortal(

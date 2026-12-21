@@ -118,6 +118,16 @@ export const useWysiwygEditor = ({
         p.textContent = "[AUDIO_STIMULUS]";
         node.parentNode?.replaceChild(p, node);
       });
+      const scene3dNodes = clone.querySelectorAll('[data-scene3d="true"]');
+      scene3dNodes.forEach((node, idx) => {
+        if (idx === 0) {
+          const p = document.createElement("p");
+          p.textContent = "[STIMULUS]";
+          node.parentNode?.replaceChild(p, node);
+        } else {
+          node.remove();
+        }
+      });
       clone.querySelectorAll('.ai-svg-wrapper[data-ai-svg="true"]').forEach((wrapper) => {
         const svg = wrapper.querySelector("svg");
         if (svg) {
@@ -171,6 +181,16 @@ export const useWysiwygEditor = ({
         const p = document.createElement("p");
         p.textContent = "[AUDIO_STIMULUS]";
         node.parentNode?.replaceChild(p, node);
+      });
+      const scene3dNodesOnBlur = clone.querySelectorAll('[data-scene3d="true"]');
+      scene3dNodesOnBlur.forEach((node, idx) => {
+        if (idx === 0) {
+          const p = document.createElement("p");
+          p.textContent = "[STIMULUS]";
+          node.parentNode?.replaceChild(p, node);
+        } else {
+          node.remove();
+        }
       });
       clone.querySelectorAll('.ai-svg-wrapper[data-ai-svg="true"]').forEach((wrapper) => {
         const svg = wrapper.querySelector("svg");

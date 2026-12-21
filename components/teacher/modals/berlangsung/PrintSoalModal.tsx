@@ -18,6 +18,7 @@ import {
 } from "../../printDocumentUtils";
 import { storageService } from "../../../../services/storage";
 import { Scene3DViewer } from "../../../Scene3DViewer";
+import { splitHtmlByScene3dMarker } from "../../../../utils/stimulusMarker";
 import {
   BarChart,
   Bar,
@@ -1517,21 +1518,36 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                   key={q.id || idx} 
                   className="print-info-card break-inside-avoid bg-blue-50/70 border border-blue-200 print:border-blue-700/60 rounded-lg p-3 sm:p-4 print:p-[10px_14px] my-3 border-l-4 border-l-blue-600 min-w-0 max-w-full"
                 >
-                  {/* Stem / Stimulus */}
-                  <div 
-                    className="text-black font-normal text-[11.5px] sm:text-sm print:text-sm leading-relaxed min-w-0 max-w-full break-words"
-                    dangerouslySetInnerHTML={{ __html: renderFormattedHtml(q.questionText) }}
-                  />
-
-                  {/* Chart Visual Stimulus */}
-                  {q.chartData && (
-                    <PrintChartRenderer data={q.chartData} />
-                  )}
-
-                  {/* Static 3D Blueprint Stimulus for Print */}
-                  {q.scene3d && (
-                    <Scene3DViewer scene={q.scene3d} forPrint={true} />
-                  )}
+                  {/* Stem / Stimulus (dengan 3D blueprint inline pada baris [STIMULUS] bila tersedia) */}
+                  {(() => {
+                    const formatted = renderFormattedHtml(q.questionText);
+                    const split = q.scene3d
+                      ? splitHtmlByScene3dMarker(formatted)
+                      : { parts: [formatted], hasMarker: false };
+                    return (
+                      <>
+                        {split.parts.map((part, pIdx) => (
+                          <React.Fragment key={pIdx}>
+                            <div
+                              className="text-black font-normal text-[11.5px] sm:text-sm print:text-sm leading-relaxed min-w-0 max-w-full break-words"
+                              dangerouslySetInnerHTML={{ __html: part }}
+                            />
+                            {pIdx < split.parts.length - 1 && q.scene3d && (
+                              <Scene3DViewer scene={q.scene3d} forPrint={true} />
+                            )}
+                          </React.Fragment>
+                        ))}
+                        {/* Chart Visual Stimulus */}
+                        {q.chartData && (
+                          <PrintChartRenderer data={q.chartData} />
+                        )}
+                        {/* Static 3D Blueprint Stimulus fallback */}
+                        {q.scene3d && !split.hasMarker && (
+                          <Scene3DViewer scene={q.scene3d} forPrint={true} />
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {/* Image Stimulus */}
                   {getSafeImageUrl(q.imageUrl) && (
@@ -1565,21 +1581,36 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                     {questionNumber}.
                   </span>
                   <div className="flex-1 min-w-0 max-w-full text-[11.5px] sm:text-sm print:text-sm text-black leading-relaxed break-words">
-                    {/* Question Stem / Stimulus */}
-                    <div 
-                      className="text-black font-normal min-w-0 max-w-full"
-                      dangerouslySetInnerHTML={{ __html: renderFormattedHtml(q.questionText) }}
-                    />
-
-                    {/* Chart Visual Stimulus (Dedicated Print Chart Renderer) */}
-                    {q.chartData && (
-                      <PrintChartRenderer data={q.chartData} />
-                    )}
-
-                    {/* Static 3D Blueprint Stimulus for Print */}
-                    {q.scene3d && (
-                      <Scene3DViewer scene={q.scene3d} forPrint={true} />
-                    )}
+                    {/* Question Stem / Stimulus (dengan 3D blueprint inline pada baris [STIMULUS] bila tersedia) */}
+                    {(() => {
+                      const formatted = renderFormattedHtml(q.questionText);
+                      const split = q.scene3d
+                        ? splitHtmlByScene3dMarker(formatted)
+                        : { parts: [formatted], hasMarker: false };
+                      return (
+                        <>
+                          {split.parts.map((part, pIdx) => (
+                            <React.Fragment key={pIdx}>
+                              <div
+                                className="text-black font-normal min-w-0 max-w-full"
+                                dangerouslySetInnerHTML={{ __html: part }}
+                              />
+                              {pIdx < split.parts.length - 1 && q.scene3d && (
+                                <Scene3DViewer scene={q.scene3d} forPrint={true} />
+                              )}
+                            </React.Fragment>
+                          ))}
+                          {/* Chart Visual Stimulus (Dedicated Print Chart Renderer) */}
+                          {q.chartData && (
+                            <PrintChartRenderer data={q.chartData} />
+                          )}
+                          {/* Static 3D Blueprint Stimulus fallback */}
+                          {q.scene3d && !split.hasMarker && (
+                            <Scene3DViewer scene={q.scene3d} forPrint={true} />
+                          )}
+                        </>
+                      );
+                    })()}
 
                     {/* Image Stimulus */}
                     {getSafeImageUrl(q.imageUrl) && (

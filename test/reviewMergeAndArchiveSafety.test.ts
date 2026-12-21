@@ -9,6 +9,7 @@ import type { Exam, Result } from "../types";
 describe("StudentResultPage Review Merge & Safe Archive Summary Replacement", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
   afterEach(() => {

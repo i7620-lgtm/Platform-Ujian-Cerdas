@@ -226,14 +226,22 @@ export const QuestionResultDetailPopover: React.FC<
             const parser = new DOMParser();
             const doc = parser.parseFromString(processedHtml, "text/html");
             const chartNode = doc.querySelector('[data-chart="true"]');
+            const hasScene3dMarker = Boolean(
+              question.scene3d && /\\?\[\s*(?:ai_svg|STIMULUS)(?::\s*[^\]]*)?\s*\\?\]/i.test(processedHtml),
+            );
             if (!chartNode) {
               return (
                 <>
-                  <SafeHtmlStimulus html={processedHtml} className={proseClass} />
+                  <SafeHtmlStimulus
+                    html={processedHtml}
+                    scene3d={hasScene3dMarker ? question.scene3d : undefined}
+                    compact3d={true}
+                    className={proseClass}
+                  />
                   <div className="my-2 w-full max-w-md mx-auto">
                     <ChartRenderer data={question.chartData} />
                   </div>
-                  {question.scene3d && (
+                  {question.scene3d && !hasScene3dMarker && (
                     <Scene3DViewer scene={question.scene3d} compact={true} />
                   )}
                 </>
@@ -244,11 +252,20 @@ export const QuestionResultDetailPopover: React.FC<
             chartNode.insertAdjacentText("beforebegin", marker);
             chartNode.remove();
             const parts = doc.body.innerHTML.split(marker);
+            const sceneInPartIndex = question.scene3d
+              ? parts.findIndex((p) =>
+                  /\\?\[\s*(?:ai_svg|STIMULUS)(?::\s*[^\]]*)?\s*\\?\]/i.test(p),
+                )
+              : -1;
             return (
               <div className={proseClass}>
                 {parts.map((part, pIdx) => (
                   <React.Fragment key={pIdx}>
-                    <SafeHtmlStimulus html={part} />
+                    <SafeHtmlStimulus
+                      html={part}
+                      scene3d={pIdx === sceneInPartIndex ? question.scene3d : undefined}
+                      compact3d={true}
+                    />
                     {pIdx < parts.length - 1 && (
                       <div className="my-2 w-full max-w-md mx-auto">
                         <ChartRenderer data={question.chartData} />
@@ -256,7 +273,7 @@ export const QuestionResultDetailPopover: React.FC<
                     )}
                   </React.Fragment>
                 ))}
-                {question.scene3d && (
+                {question.scene3d && sceneInPartIndex === -1 && (
                   <Scene3DViewer scene={question.scene3d} compact={true} />
                 )}
               </div>

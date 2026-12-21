@@ -34,6 +34,8 @@ describe("Main Audit Fixes #1-#4: Decimal Matching, SQL Parity & Auth Error Prop
     vi.stubGlobal("localStorage", fakeLocalStorage);
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
   afterEach(() => {

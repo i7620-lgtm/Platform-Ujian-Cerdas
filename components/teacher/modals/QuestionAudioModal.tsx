@@ -11,9 +11,17 @@ import {
   Check,
   AlertCircle,
   HelpCircle,
+  Users,
 } from "lucide-react";
 import { showAlertModal, showConfirmModal } from "../../../stores/feedbackStore";
 import { isWhitelistedAudioUrl } from "../../../utils/mediaWhitelist";
+import {
+  parseDialogueScript,
+  assignVoicesToSpeakers,
+  applySpeakerGenderTagToScript,
+  detectScriptLanguage,
+  type SpeakerGender,
+} from "../../../utils/dialogueSpeech";
 
 export interface QuestionAudioModalProps {
   isOpen: boolean;
@@ -49,16 +57,81 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
 
   // Tab 2: Text-to-Speech state
   const [script, setScript] = useState(initialScript || "");
-  const initialLanguage = (initialScript && /\b(the|is|are|you|what|where|how|listen|conversation|speaker|excuse|hello|please)\b/i.test(initialScript))
-    ? "en-US"
-    : "id-ID";
+  const initialLanguage = detectScriptLanguage(initialScript || "");
   const [language, setLanguage] = useState<"id-ID" | "en-US">(initialLanguage);
   const [speechRate, setSpeechRate] = useState<number>(0.95);
   const [isTestingSpeech, setIsTestingSpeech] = useState(false);
+  const [activePreviewSpeaker, setActivePreviewSpeaker] = useState<string | null>(null);
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        return window.speechSynthesis.getVoices?.() || [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  });
+  const speechSessionRef = useRef(0);
+  const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const parsedDialogue = React.useMemo(
+    () => parseDialogueScript(script),
+    [script],
+  );
+  const voiceAssignments = React.useMemo(
+    () => assignVoicesToSpeakers(parsedDialogue.speakers, availableVoices, language),
+    [parsedDialogue.speakers, availableVoices, language],
+  );
+  const langVoiceCount = React.useMemo(() => {
+    const prefix = language.slice(0, 2).toLowerCase();
+    return availableVoices.filter((v) =>
+      v.lang.toLowerCase().startsWith(prefix),
+    ).length;
+  }, [availableVoices, language]);
+
+  // Load voices & keep fresh when browser finishes initializing speech engine
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const syncVoices = () => {
+      try {
+        setAvailableVoices(window.speechSynthesis.getVoices?.() || []);
+      } catch {
+        setAvailableVoices([]);
+      }
+    };
+    syncVoices();
+    const synth = window.speechSynthesis;
+    if (typeof synth.addEventListener === "function") {
+      synth.addEventListener("voiceschanged", syncVoices);
+      return () => {
+        synth.removeEventListener("voiceschanged", syncVoices);
+      };
+    }
+    return undefined;
+  }, []);
+
+  const stopTestSpeech = () => {
+    speechSessionRef.current += 1;
+    if (speechTimerRef.current) {
+      clearTimeout(speechTimerRef.current);
+      speechTimerRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsTestingSpeech(false);
+    setActivePreviewSpeaker(null);
+  };
 
   // Clean up speech synthesis when unmounted
   useEffect(() => {
     return () => {
+      speechSessionRef.current += 1;
+      if (speechTimerRef.current) {
+        clearTimeout(speechTimerRef.current);
+        speechTimerRef.current = null;
+      }
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -100,31 +173,90 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
     }
 
     if (isTestingSpeech) {
-      window.speechSynthesis.cancel();
-      setIsTestingSpeech(false);
-    } else {
-      window.speechSynthesis.cancel();
-      const textToSpeak = script.trim();
-      if (!textToSpeak) {
-        void showAlertModal({
-          title: "Naskah Belum Diisi",
-          message: "Silakan ketik atau tempel naskah teks yang ingin dibacakan terlebih dahulu.",
-          tone: "warning",
-        });
+      stopTestSpeech();
+      return;
+    }
+
+    stopTestSpeech();
+    const textToSpeak = script.trim();
+    if (!textToSpeak) {
+      void showAlertModal({
+        title: "Naskah Belum Diisi",
+        message: "Silakan ketik atau tempel naskah teks yang ingin dibacakan terlebih dahulu.",
+        tone: "warning",
+      });
+      return;
+    }
+
+    const parsed = parseDialogueScript(textToSpeak);
+    const chunks = parsed.chunks;
+    if (chunks.length === 0) return;
+
+    const liveVoices =
+      window.speechSynthesis.getVoices?.() || availableVoices || [];
+    const voiceMap = assignVoicesToSpeakers(parsed.speakers, liveVoices, language);
+    const sessionId = ++speechSessionRef.current;
+    setIsTestingSpeech(true);
+
+    const speakChunk = (idx: number) => {
+      if (speechSessionRef.current !== sessionId || idx >= chunks.length) {
+        if (speechSessionRef.current === sessionId) {
+          setIsTestingSpeech(false);
+          setActivePreviewSpeaker(null);
+        }
         return;
       }
 
-      const utterance = new SpeechSynthesisUtterance(textToSpeak);
+      const chunk = chunks[idx];
+      const assigned = voiceMap.get(chunk.speakerKey);
+      setActivePreviewSpeaker(parsed.isDialogue ? chunk.speakerLabel : null);
+
+      const utterance = new SpeechSynthesisUtterance(chunk.text);
       utterance.lang = language;
-      utterance.rate = speechRate;
-      utterance.pitch = 1.0;
+      if (assigned?.voice) utterance.voice = assigned.voice;
+      utterance.rate = Math.max(
+        0.7,
+        Math.min(1.3, speechRate * (assigned?.rateMultiplier ?? 1)),
+      );
+      utterance.pitch = assigned?.pitch ?? 1.0;
 
-      utterance.onstart = () => setIsTestingSpeech(true);
-      utterance.onend = () => setIsTestingSpeech(false);
-      utterance.onerror = () => setIsTestingSpeech(false);
+      const advance = () => {
+        if (speechSessionRef.current !== sessionId) return;
+        if (idx + 1 < chunks.length) {
+          const next = chunks[idx + 1];
+          const isSwitch =
+            parsed.isDialogue &&
+            next.isTurnStart &&
+            next.speakerKey !== chunk.speakerKey;
+          speechTimerRef.current = setTimeout(
+            () => speakChunk(idx + 1),
+            isSwitch ? 300 : 40,
+          );
+        } else {
+          setIsTestingSpeech(false);
+          setActivePreviewSpeaker(null);
+        }
+      };
 
-      window.speechSynthesis.speak(utterance);
-    }
+      utterance.onend = advance;
+      utterance.onerror = () => {
+        if (speechSessionRef.current === sessionId) {
+          setIsTestingSpeech(false);
+          setActivePreviewSpeaker(null);
+        }
+      };
+
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        if (speechSessionRef.current === sessionId) {
+          setIsTestingSpeech(false);
+          setActivePreviewSpeaker(null);
+        }
+      }
+    };
+
+    speakChunk(0);
   };
 
   const getParsedMaxPlays = (): number | undefined => {
@@ -136,9 +268,7 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
   };
 
   const handleSave = () => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
+    stopTestSpeech();
     const maxMediaPlays = getParsedMaxPlays();
 
     if (activeTab === "upload") {
@@ -191,9 +321,7 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
       confirmLabel: "Hapus Audio",
     });
     if (confirmed) {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopTestSpeech();
       onSave({
         audioUrl: undefined,
         listeningScript: undefined,
@@ -237,10 +365,7 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
               type="button"
               onClick={() => {
                 setActiveTab("upload");
-                if (typeof window !== "undefined" && "speechSynthesis" in window) {
-                  window.speechSynthesis.cancel();
-                  setIsTestingSpeech(false);
-                }
+                stopTestSpeech();
               }}
               className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-all ${
                 activeTab === "upload"
@@ -350,9 +475,17 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
 
               {/* Script Textarea */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Naskah Dialog / Monolog Narasi yang Dibacakan:
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Naskah Dialog / Monolog Narasi yang Dibacakan:
+                  </label>
+                  {parsedDialogue.isDialogue && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                      <Users className="w-3 h-3" />
+                      {parsedDialogue.speakers.length} Vokal Berbeda
+                    </span>
+                  )}
+                </div>
                 <textarea
                   rows={5}
                   value={script}
@@ -360,7 +493,78 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
                   placeholder={"Contoh dialog:\nSpeaker A: Excuse me, where is the library?\nSpeaker B: Go straight ahead and turn right at the traffic light.\nSpeaker A: Thank you very much!"}
                   className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none leading-relaxed font-sans"
                 />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Tips multi-vokal: tulis nama pembicara di awal baris (mis. <b>Andi:</b> dan <b>Siti:</b>, atau <b>Man:</b> dan <b>Woman:</b>). Label nama tidak ikut dibacakan dan setiap tokoh otomatis memakai vokal berbeda.
+                </p>
               </div>
+
+              {/* Multi-speaker voice profile controls */}
+              {parsedDialogue.isDialogue && (
+                <div className="p-3 bg-indigo-50/60 dark:bg-indigo-950/25 rounded-xl border border-indigo-200/80 dark:border-indigo-900/60 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                      <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                      Pengaturan Vokal per Pembicara
+                    </span>
+                    <span className="text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+                      {langVoiceCount >= 2
+                        ? `${langVoiceCount} suara perangkat tersedia`
+                        : "Separasi nada & tempo aktif"}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {parsedDialogue.speakers.map((sp) => {
+                      const assigned = voiceAssignments.get(sp.key);
+                      const isActive = activePreviewSpeaker === sp.label;
+                      const currentSelection: SpeakerGender | "auto" =
+                        sp.genderOverride || "auto";
+                      return (
+                        <div
+                          key={sp.key}
+                          className={`flex items-center justify-between gap-2 p-2 rounded-lg border transition-colors ${
+                            isActive
+                              ? "bg-white dark:bg-slate-800 border-indigo-400 dark:border-indigo-500"
+                              : "bg-white/80 dark:bg-slate-900/70 border-indigo-100 dark:border-indigo-900/50"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block truncate">
+                              {sp.label}
+                            </span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">
+                              {assigned?.voiceLabel || "Vokal otomatis"}
+                            </span>
+                          </div>
+                          <select
+                            aria-label={`Pilih jenis vokal untuk ${sp.label}`}
+                            value={currentSelection}
+                            onChange={(e) => {
+                              const nextGender = e.target.value as SpeakerGender | "auto";
+                              setScript((prev) =>
+                                applySpeakerGenderTagToScript(prev, sp.label, nextGender),
+                              );
+                            }}
+                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold text-slate-800 dark:text-slate-200 outline-none focus:border-indigo-500"
+                          >
+                            <option value="auto">
+                              Otomatis (
+                              {sp.effectiveGender === "male"
+                                ? "Pria"
+                                : sp.effectiveGender === "female"
+                                  ? "Wanita"
+                                  : "Netral"}
+                              )
+                            </option>
+                            <option value="male">Vokal Pria</option>
+                            <option value="female">Vokal Wanita</option>
+                            <option value="neutral">Vokal Netral</option>
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Language and Speed settings */}
               <div className="grid grid-cols-2 gap-3">
@@ -402,7 +606,9 @@ export const QuestionAudioModal: React.FC<QuestionAudioModalProps> = ({
                     Uji Dengar Suara Narasi
                   </span>
                   <span className="text-[10px] text-slate-400">
-                    Pastikan suara terdengar jelas sebelum disematkan ke soal siswa.
+                    {isTestingSpeech && activePreviewSpeaker
+                      ? `Sedang memutar vokal: ${activePreviewSpeaker}`
+                      : "Pastikan suara terdengar jelas sebelum disematkan ke soal siswa."}
                   </span>
                 </div>
                 <button
