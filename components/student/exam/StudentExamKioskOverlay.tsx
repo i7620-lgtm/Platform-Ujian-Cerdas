@@ -8,7 +8,7 @@ import {
 
 export interface KioskViolationOverlayState {
   active: boolean;
-  reason: "fullscreen_exit" | "window_resized";
+  reason: "fullscreen_exit" | "window_resized" | "tab_hidden";
   message: string;
 }
 
@@ -30,6 +30,9 @@ export const StudentExamKioskOverlay: React.FC<StudentExamKioskOverlayProps> = (
   onReenterFullscreen,
   onDismissNotice,
 }) => {
+  const isTabHidden = violationOverlay?.reason === "tab_hidden";
+  const isWindowResized = violationOverlay?.reason === "window_resized";
+
   return (
     <>
       {statusNotice && (
@@ -74,9 +77,11 @@ export const StudentExamKioskOverlay: React.FC<StudentExamKioskOverlayProps> = (
               id="kiosk-recovery-title"
               className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight text-balance"
             >
-              {violationOverlay.reason === "window_resized"
-                ? "Kembalikan Layar Penuh Ujian"
-                : "Mode Layar Penuh Terhenti"}
+              {isTabHidden
+                ? "Anda Keluar dari Halaman Ujian"
+                : isWindowResized
+                  ? "Kembalikan Layar Penuh Ujian"
+                  : "Mode Layar Penuh Terhenti"}
             </h2>
 
             <p className="mt-2.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -85,7 +90,9 @@ export const StudentExamKioskOverlay: React.FC<StudentExamKioskOverlayProps> = (
 
             <div className="mt-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 text-left">
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Kejadian ini telah dicatat ke riwayat pengawasan ujian. Tutup jendela melayang atau layar terbelah lalu ketuk tombol di bawah untuk melanjutkan.
+                {isTabHidden
+                  ? "Kejadian ini telah dicatat ke riwayat pengawasan ujian. Tetap berada di halaman ujian agar sesi Anda tidak terkunci otomatis."
+                  : "Kejadian ini telah dicatat ke riwayat pengawasan ujian. Tutup jendela melayang atau layar terbelah lalu ketuk tombol di bawah untuk melanjutkan."}
               </p>
             </div>
 
@@ -95,7 +102,7 @@ export const StudentExamKioskOverlay: React.FC<StudentExamKioskOverlayProps> = (
               className="mt-5 w-full min-h-[48px] px-5 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md transition-colors active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
             >
               <Maximize2 className="w-5 h-5 shrink-0" />
-              <span>Kembali ke Layar Penuh</span>
+              <span>{isTabHidden ? "Lanjutkan Ujian" : "Kembali ke Layar Penuh"}</span>
             </button>
           </div>
         </div>

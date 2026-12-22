@@ -121,23 +121,23 @@ const INFO_CONTENT: Record<Exclude<ConfigInfoTopic, null>, InfoEntry> = {
   bank_soal: {
     title: "Sistem Bank Soal & Panduan Level",
     summary:
-      "Mengacak dan memilih sebagian soal secara otomatis untuk setiap siswa berdasarkan proporsi tingkat kesulitan.",
+      "Mengacak dan memilih sebagian soal secara otomatis untuk setiap siswa berdasarkan proporsi tingkat kesulitan, serta menjaga konsistensi paket soal siswa di server.",
     points: [
       {
-        label: "Kata Kunci Level Mudah",
-        text: 'Gunakan salah satu pada editor soal: "mudah", "lots", "1", "easy", atau "rendah".',
+        label: "Level Mudah",
+        text: 'Mendukung label: "Mudah", "LOTS", "Level 1", "Level 1 - Pemahaman", "L1", "C1–C2", "Easy", atau "Rendah".',
       },
       {
-        label: "Kata Kunci Level Sedang",
-        text: 'Gunakan salah satu pada editor soal: "sedang", "mots", "2", "medium", atau "menengah".',
+        label: "Level Sedang",
+        text: 'Mendukung label: "Sedang", "MOTS", "Level 2", "Level 2 - Penerapan", "L2", "C3–C4", "Medium", atau "Menengah".',
       },
       {
-        label: "Kata Kunci Level Sulit",
-        text: 'Gunakan salah satu pada editor soal: "sulit", "hots", "3", "hard", atau "tinggi".',
+        label: "Level Sulit",
+        text: 'Mendukung label: "Sulit", "HOTS", "Level 3", "Level 3 - Penalaran", "L3", "C5–C6", "Hard", atau "Tinggi".',
       },
       {
-        label: "Pastikan Ketersediaan",
-        text: "Pastikan jumlah soal di editor mencukupi target 'Jumlah Soal Ditampilkan' beserta komposisi persentasenya.",
+        label: "Stimulus & Kuisioner",
+        text: "Blok INFO tetap menempel pada soal terpilih dan kuisioner selalu disertakan di akhir tanpa mengurangi kuota jumlah soal bernilai.",
       },
     ],
   },

@@ -28,6 +28,41 @@ import { getSafeAudioUrl, getSafeVideoUrl } from "../../utils/mediaWhitelist";
 import { Scene3DViewer } from "../Scene3DViewer";
 import { validateAndNormalizeScene3D } from "../../utils/scene3dValidator";
 import { stripStimulusMarkers } from "../../utils/stimulusMarker";
+import { getBankSoalLevelCategory } from "../../utils/bankSoal";
+
+const BANK_SOAL_LEVEL_SUGGESTIONS = [
+  "Mudah (LOTS)",
+  "Sedang (MOTS)",
+  "Sulit (HOTS)",
+  "Level 1 - Pemahaman",
+  "Level 2 - Penerapan",
+  "Level 3 - Penalaran",
+  "C1 - Mengingat",
+  "C2 - Memahami",
+  "C3 - Mengaplikasikan",
+  "C4 - Menganalisis",
+  "C5 - Mengevaluasi",
+  "C6 - Mencipta",
+];
+
+const LEVEL_CATEGORY_META = {
+  mudah: {
+    label: "Mudah",
+    className: "text-emerald-600 dark:text-emerald-400",
+  },
+  sedang: {
+    label: "Sedang",
+    className: "text-amber-600 dark:text-amber-400",
+  },
+  sulit: {
+    label: "Sulit",
+    className: "text-rose-600 dark:text-rose-400",
+  },
+  unassigned: {
+    label: "Belum terbaca",
+    className: "text-slate-400 dark:text-slate-500",
+  },
+} as const;
 
 interface QuestionCardProps {
   q: Question;
@@ -304,30 +339,59 @@ export const QuestionCard = React.memo(
                           )}
                         </div>
                         <div>
-                          <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">
-                            Level Soal <span className="text-red-500 font-black">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            value={q.level || ""}
-                            onChange={(e) => {
-                              handleLevelChange(q.id, e.target.value);
-                              if (validation?.level) {
-                                clearQuestionValidationField(q.id, "level");
-                              }
-                            }}
-                            className={`w-full p-2 bg-slate-50 dark:bg-slate-900 border rounded-lg text-xs font-medium focus:ring-1 focus:ring-primary outline-none text-slate-800 dark:text-slate-200 placeholder:text-slate-400 transition-all ${
-                              validation?.level
-                                ? "border-red-500 ring-2 ring-red-200 dark:ring-red-900/50 bg-red-50/30"
-                                : "border-gray-200 dark:border-slate-700"
-                            }`}
-                            placeholder="Contoh: Level 1, Level 2, HOTS"
-                          />
-                          {validation?.level && (
-                            <p className="text-[10px] text-red-600 dark:text-red-400 font-semibold mt-1">
-                              * Wajib diisi
-                            </p>
-                          )}
+                          {(() => {
+                            const trimmedLevel = (q.level || "").trim();
+                            const levelCategory = getBankSoalLevelCategory(trimmedLevel);
+                            const showCategory =
+                              q.questionType !== "INFO" &&
+                              q.questionType !== "QUESTIONNAIRE" &&
+                              trimmedLevel.length > 0;
+                            const datalistId = `bank-soal-level-suggestions-${q.id}`;
+                            return (
+                              <>
+                                <div className="flex items-center justify-between gap-2 mb-1">
+                                  <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+                                    Level Soal <span className="text-red-500 font-black">*</span>
+                                  </label>
+                                  {showCategory && (
+                                    <span
+                                      className={`text-[10px] font-bold tracking-wide ${LEVEL_CATEGORY_META[levelCategory].className}`}
+                                      title="Klasifikasi otomatis untuk proporsi Bank Soal"
+                                    >
+                                      {LEVEL_CATEGORY_META[levelCategory].label}
+                                    </span>
+                                  )}
+                                </div>
+                                <input
+                                  type="text"
+                                  list={datalistId}
+                                  value={q.level || ""}
+                                  onChange={(e) => {
+                                    handleLevelChange(q.id, e.target.value);
+                                    if (validation?.level) {
+                                      clearQuestionValidationField(q.id, "level");
+                                    }
+                                  }}
+                                  className={`w-full p-2 bg-slate-50 dark:bg-slate-900 border rounded-lg text-xs font-medium focus:ring-1 focus:ring-primary outline-none text-slate-800 dark:text-slate-200 placeholder:text-slate-400 transition-all ${
+                                    validation?.level
+                                      ? "border-red-500 ring-2 ring-red-200 dark:ring-red-900/50 bg-red-50/30"
+                                      : "border-gray-200 dark:border-slate-700"
+                                  }`}
+                                  placeholder="Contoh: Level 1, Sedang, HOTS"
+                                />
+                                <datalist id={datalistId}>
+                                  {BANK_SOAL_LEVEL_SUGGESTIONS.map((option) => (
+                                    <option key={option} value={option} />
+                                  ))}
+                                </datalist>
+                                {validation?.level && (
+                                  <p className="text-[10px] text-red-600 dark:text-red-400 font-semibold mt-1">
+                                    * Wajib diisi
+                                  </p>
+                                )}
+                              </>
+                            );
+                          })()}
                         </div>
                         <div>
                           <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest block mb-1">

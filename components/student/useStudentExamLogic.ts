@@ -18,6 +18,8 @@ import {
   isLocalProgressCompatibleWithSession,
   shouldRefreshStartTimeOnStart,
 } from "../../utils/examSessionGuard";
+import { getServerNowMs } from "../../utils/serverClock";
+import { serializeQuestionOrder } from "../../utils/bankSoal";
 
 export const sortSubItemAnswerObject = (
   parsed: Record<string, unknown>,
@@ -611,7 +613,8 @@ export const useStudentExamLogic = ({
   const handleStartExam = useCallback(() => {
     const currentAnswers = answersRef.current;
     if (shouldRefreshStartTimeOnStart(currentAnswers)) {
-      const nowStr = Date.now().toString();
+      const serverNow = getServerNowMs();
+      const nowStr = serverNow.toString();
       const updated: Record<string, string> = {
         ...currentAnswers,
         _startTime: nowStr,
@@ -1046,6 +1049,15 @@ export const useStudentExamLogic = ({
                 })
                 .catch(() => {});
             }
+            if (
+              activeExam.config.useBankSoal &&
+              !loadedAnswers["_qOrder"] &&
+              activeExam.questions.length > 0
+            ) {
+              loadedAnswers["_qOrder"] = serializeQuestionOrder(
+                activeExam.questions.map((q) => q.id),
+              );
+            }
             setAnswers(loadedAnswers);
             answersRef.current = loadedAnswers;
             if (
@@ -1115,6 +1127,15 @@ export const useStudentExamLogic = ({
             if (!loadedAnswers["_deviceId"]) {
               loadedAnswers["_deviceId"] = deviceId;
             }
+            if (
+              activeExam.config.useBankSoal &&
+              !loadedAnswers["_qOrder"] &&
+              activeExam.questions.length > 0
+            ) {
+              loadedAnswers["_qOrder"] = serializeQuestionOrder(
+                activeExam.questions.map((q) => q.id),
+              );
+            }
             setAnswers(loadedAnswers);
             answersRef.current = loadedAnswers;
             lastSyncedSignatureRef.current = getQuestionAnswersSignature(loadedAnswers);
@@ -1126,6 +1147,13 @@ export const useStudentExamLogic = ({
               _enteredAt: Date.now().toString(),
               _examStarted: "0",
               _deviceId: deviceId,
+              ...(activeExam.config.useBankSoal && activeExam.questions.length > 0
+                ? {
+                    _qOrder: serializeQuestionOrder(
+                      activeExam.questions.map((q) => q.id),
+                    ),
+                  }
+                : {}),
             };
             setAnswers(loadedAnswers);
             answersRef.current = loadedAnswers;
@@ -1140,7 +1168,7 @@ export const useStudentExamLogic = ({
       await loadPromiseRef.current;
     };
     loadState();
-  }, [STORAGE_KEY, CACHED_EXAM_KEY, initialData, exam, activeExam.questions, student.class, student.fullName, student.studentId]);
+  }, [STORAGE_KEY, CACHED_EXAM_KEY, initialData, exam, activeExam.config.useBankSoal, activeExam.questions, student.class, student.fullName, student.studentId]);
 
   useEffect(() => {
     isSubmittingRef.current = isSubmitting;

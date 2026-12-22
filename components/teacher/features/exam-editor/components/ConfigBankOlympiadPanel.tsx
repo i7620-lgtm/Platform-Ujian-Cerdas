@@ -1,5 +1,9 @@
-import React from "react";
-import type { ExamConfig } from "../../../../../types";
+import React, { useMemo } from "react";
+import type { ExamConfig, Question } from "../../../../../types";
+import {
+  computeBankSoalStockSummary,
+  normalizeBankSoalProportions,
+} from "../../../../../utils/bankSoal";
 import { CompactSwitchRow } from "./ConfigSharedControls";
 
 interface ConfigBankOlympiadPanelProps {
@@ -20,15 +24,56 @@ export const ConfigBankOlympiadPanel: React.FC<
   const sulitPct = config.bankSoalProportions?.sulit ?? 20;
   const totalPct = mudahPct + sedangPct + sulitPct;
 
-  const qCount = store?.questions
-    ? store.questions.filter((q: any) => q.questionType !== "INFO").length
-    : 0;
-  const countToUse = qCount > 0 ? qCount : 10;
+  const rawQuestions = store?.questions;
+
+  const bankSummary = useMemo(
+    () =>
+      computeBankSoalStockSummary(
+        Array.isArray(rawQuestions) ? (rawQuestions as Question[]) : [],
+        config,
+      ),
+    [rawQuestions, config],
+  );
+
+  const qCount = bankSummary.totalGradable;
+  const countToUse = config.useBankSoal
+    ? bankSummary.effectiveDrawCount || (qCount > 0 ? qCount : 10)
+    : qCount > 0
+      ? qCount
+      : 10;
   const cMul = config.olympiadScoring?.correctMultiplier ?? 4;
   const wMul = config.olympiadScoring?.wrongMultiplier ?? -1;
   const eMul = config.olympiadScoring?.emptyMultiplier ?? 0;
   const maxPt = countToUse * cMul;
   const minPt = countToUse * wMul;
+
+  const clampPercent = (rawValue: string): number => {
+    const parsed = parseInt(rawValue, 10);
+    if (!Number.isFinite(parsed)) return 0;
+    return Math.min(100, Math.max(0, parsed));
+  };
+
+  const handleBankCountChange = (rawValue: string) => {
+    const parsed = parseInt(rawValue, 10);
+    const nextCount = Number.isFinite(parsed) ? Math.max(1, parsed) : 1;
+    if (typeof store.handleConfigChangeManual === "function") {
+      store.handleConfigChangeManual((prev: ExamConfig) => ({
+        ...prev,
+        bankSoalCount: nextCount,
+      }));
+    }
+  };
+
+  const handleNormalizeProportions = () => {
+    if (typeof store.handleConfigChangeManual === "function") {
+      store.handleConfigChangeManual((prev: ExamConfig) => ({
+        ...prev,
+        bankSoalProportions: normalizeBankSoalProportions(
+          prev.bankSoalProportions,
+        ),
+      }));
+    }
+  };
 
   const setOlympiadPreset = (
     correctMultiplier: number,
@@ -70,8 +115,10 @@ export const ConfigBankOlympiadPanel: React.FC<
                 <input
                   type="number"
                   name="bankSoalCount"
-                  value={config.bankSoalCount || 10}
-                  onChange={handleConfigChange}
+                  min={1}
+                  max={qCount > 0 ? qCount : undefined}
+                  value={config.bankSoalCount ?? 10}
+                  onChange={(e) => handleBankCountChange(e.target.value)}
                   className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-indigo-500/30 text-xs font-bold tabular-nums text-slate-800 dark:text-slate-100"
                 />
               </div>
@@ -81,12 +128,14 @@ export const ConfigBankOlympiadPanel: React.FC<
                 </label>
                 <input
                   type="number"
+                  min={0}
+                  max={100}
                   value={mudahPct}
                   onChange={(e) =>
                     store.handleConfigChangeManual((prev: ExamConfig) => ({
                       ...prev,
                       bankSoalProportions: {
-                        mudah: parseInt(e.target.value, 10) || 0,
+                        mudah: clampPercent(e.target.value),
                         sedang: prev.bankSoalProportions?.sedang ?? 50,
                         sulit: prev.bankSoalProportions?.sulit ?? 20,
                       },
@@ -101,13 +150,15 @@ export const ConfigBankOlympiadPanel: React.FC<
                 </label>
                 <input
                   type="number"
+                  min={0}
+                  max={100}
                   value={sedangPct}
                   onChange={(e) =>
                     store.handleConfigChangeManual((prev: ExamConfig) => ({
                       ...prev,
                       bankSoalProportions: {
                         mudah: prev.bankSoalProportions?.mudah ?? 30,
-                        sedang: parseInt(e.target.value, 10) || 0,
+                        sedang: clampPercent(e.target.value),
                         sulit: prev.bankSoalProportions?.sulit ?? 20,
                       },
                     }))
@@ -121,6 +172,8 @@ export const ConfigBankOlympiadPanel: React.FC<
                 </label>
                 <input
                   type="number"
+                  min={0}
+                  max={100}
                   value={sulitPct}
                   onChange={(e) =>
                     store.handleConfigChangeManual((prev: ExamConfig) => ({
@@ -128,7 +181,7 @@ export const ConfigBankOlympiadPanel: React.FC<
                       bankSoalProportions: {
                         mudah: prev.bankSoalProportions?.mudah ?? 30,
                         sedang: prev.bankSoalProportions?.sedang ?? 50,
-                        sulit: parseInt(e.target.value, 10) || 0,
+                        sulit: clampPercent(e.target.value),
                       },
                     }))
                   }
@@ -137,18 +190,94 @@ export const ConfigBankOlympiadPanel: React.FC<
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-              <span>Pastikan level soal sudah diisi di editor.</span>
-              <span
-                className={`font-bold tabular-nums ${
-                  totalPct === 100
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : "text-amber-600 dark:text-amber-400"
-                }`}
-              >
-                Total Proporsi: {totalPct}%
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>
+                Stok tersedia:{" "}
+                <strong className="text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  Mudah {bankSummary.stock.mudah}
+                </strong>
+                {" · "}
+                <strong className="text-amber-700 dark:text-amber-400 tabular-nums">
+                  Sedang {bankSummary.stock.sedang}
+                </strong>
+                {" · "}
+                <strong className="text-rose-700 dark:text-rose-400 tabular-nums">
+                  Sulit {bankSummary.stock.sulit}
+                </strong>
+                {bankSummary.stock.unassigned > 0 && (
+                  <>
+                    {" · "}
+                    <strong className="text-slate-700 dark:text-slate-300 tabular-nums">
+                      Belum terbaca {bankSummary.stock.unassigned}
+                    </strong>
+                  </>
+                )}
               </span>
+              <div className="flex items-center gap-2">
+                {totalPct !== 100 && (
+                  <button
+                    type="button"
+                    onClick={handleNormalizeProportions}
+                    className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700/60 font-bold hover:bg-amber-200/80 dark:hover:bg-amber-900/60 transition-colors cursor-pointer"
+                  >
+                    Normalisasi ke 100%
+                  </button>
+                )}
+                <span
+                  className={`font-bold tabular-nums ${
+                    totalPct === 100
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-amber-600 dark:text-amber-400"
+                  }`}
+                >
+                  Total Proporsi: {totalPct}%
+                </span>
+              </div>
             </div>
+
+            {qCount > 0 && (
+              <div className="px-3 py-2 rounded-lg bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">
+                  Estimasi per siswa ({bankSummary.effectiveDrawCount} dari {qCount} soal bernilai):
+                </span>
+                <span className="font-mono font-bold tabular-nums">
+                  Mudah {bankSummary.targets.mudah} · Sedang {bankSummary.targets.sedang} · Sulit{" "}
+                  {bankSummary.targets.sulit}
+                </span>
+              </div>
+            )}
+
+            {(bankSummary.infoCount > 0 || bankSummary.questionnaireCount > 0) && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Catatan: {bankSummary.infoCount > 0 ? `${bankSummary.infoCount} stimulus INFO tetap menempel pada soal terpilih` : ""}
+                {bankSummary.infoCount > 0 && bankSummary.questionnaireCount > 0 ? " dan " : ""}
+                {bankSummary.questionnaireCount > 0 ? `${bankSummary.questionnaireCount} kuisioner selalu disertakan di akhir` : ""}
+                {" "}tanpa memotong kuota soal.
+              </p>
+            )}
+
+            {bankSummary.isCountExceedingStock && (
+              <div className="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                Target jumlah soal ({config.bankSoalCount}) melebihi stok soal bernilai ({qCount}). Semua {qCount} soal akan ditampilkan ke siswa.
+              </div>
+            )}
+
+            {!bankSummary.isCountExceedingStock && bankSummary.hasAnyDeficit && (
+              <div className="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                Stok kurang pada level:{" "}
+                {[
+                  bankSummary.deficits.mudah > 0 &&
+                    `Mudah (kurang ${bankSummary.deficits.mudah})`,
+                  bankSummary.deficits.sedang > 0 &&
+                    `Sedang (kurang ${bankSummary.deficits.sedang})`,
+                  bankSummary.deficits.sulit > 0 &&
+                    `Sulit (kurang ${bankSummary.deficits.sulit})`,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+                . Kekurangan akan otomatis dilengkapi dari sisa soal lain.
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -34,6 +34,11 @@ import { evaluateExamContentScheduleGate } from '../shared/examScheduleGate';
 import { safeLocalStorage } from '../utils/legacyPolyfills';
 import { hasMissingAudioStimulusData } from '../utils/audioStimulusHelper';
 import {
+    parseStoredQuestionOrder,
+    resolveOrderedQuestions,
+    selectBankSoalQuestions,
+} from '../utils/bankSoal';
+import {
     doesStudentBelongToTargetTag,
     isSessionTargetTagEquivalent,
 } from '../components/teacher/dailySessionClassUtils';
@@ -226,70 +231,6 @@ function shuffleArray<T>(array: T[]): T[] {
         [newArr[i], newArr[j]] = [newArr[j], newArr[i]];
     }
     return newArr;
-}
-
-function selectBankSoalQuestions(questions: Question[], config: ExamConfig): Question[] {
-    if (!config.useBankSoal || !config.bankSoalCount || config.bankSoalCount >= questions.length) {
-        return questions;
-    }
-
-    const totalNeeded = config.bankSoalCount;
-    const props = config.bankSoalProportions || { mudah: 30, sedang: 50, sulit: 20 };
-    
-    const getLevelCategory = (level?: string) => {
-        if (!level) return 'unassigned';
-        const l = level.toLowerCase().trim();
-        if (['mudah', 'lots', '1', 'easy', 'rendah'].includes(l)) return 'mudah';
-        if (['sedang', 'mots', '2', 'medium', 'menengah'].includes(l)) return 'sedang';
-        if (['sulit', 'hots', '3', 'hard', 'tinggi'].includes(l)) return 'sulit';
-        return 'unassigned';
-    };
-
-    const grouped = {
-        mudah: questions.filter(q => getLevelCategory(q.level) === 'mudah'),
-        sedang: questions.filter(q => getLevelCategory(q.level) === 'sedang'),
-        sulit: questions.filter(q => getLevelCategory(q.level) === 'sulit'),
-        unassigned: questions.filter(q => getLevelCategory(q.level) === 'unassigned')
-    };
-
-    let targetMudah = Math.round((props.mudah / 100) * totalNeeded);
-    let targetSedang = Math.round((props.sedang / 100) * totalNeeded);
-    let targetSulit = Math.round((props.sulit / 100) * totalNeeded);
-
-    let currentTotal = targetMudah + targetSedang + targetSulit;
-    while (currentTotal < totalNeeded) { targetSedang++; currentTotal++; }
-    while (currentTotal > totalNeeded) {
-        if (targetSedang > 0) targetSedang--;
-        else if (targetMudah > 0) targetMudah--;
-        else targetSulit--;
-        currentTotal--;
-    }
-
-    const shuffledMudah = shuffleArray(grouped.mudah);
-    const shuffledSedang = shuffleArray(grouped.sedang);
-    const shuffledSulit = shuffleArray(grouped.sulit);
-    const shuffledUnassigned = shuffleArray(grouped.unassigned);
-
-    const selected: Question[] = [];
-
-    const take = (arr: Question[], count: number) => {
-        const taken = arr.splice(0, count);
-        selected.push(...taken);
-        return count - taken.length;
-    };
-
-    const deficitMudah = take(shuffledMudah, targetMudah);
-    const deficitSedang = take(shuffledSedang, targetSedang);
-    const deficitSulit = take(shuffledSulit, targetSulit);
-
-    const totalDeficit = deficitMudah + deficitSedang + deficitSulit;
-    const remaining = [...shuffledMudah, ...shuffledSedang, ...shuffledSulit, ...shuffledUnassigned];
-    
-    if (totalDeficit > 0) {
-        take(remaining, totalDeficit);
-    }
-
-    return selected;
 }
 
 export class ExamService {
@@ -545,7 +486,12 @@ export class ExamService {
         }
     }
 
-    sanitizeExamForStudent(exam: Exam, studentId?: string, includeAnswers = false): Exam {
+    sanitizeExamForStudent(
+        exam: Exam,
+        studentId?: string,
+        includeAnswers = false,
+        preferredQOrderRaw?: string | null,
+    ): Exam {
         if (studentId === 'monitor') {
             return {
                 ...exam,
@@ -583,6 +529,15 @@ export class ExamService {
             if (stored) orderMap = JSON.parse(stored);
         } catch { /* ignore */ }
 
+        const serverQOrder = exam.config.useBankSoal
+            ? parseStoredQuestionOrder(preferredQOrderRaw)
+            : null;
+        if (serverQOrder) {
+            const existingOptOrders = orderMap?.optOrders || {};
+            orderMap = { qOrder: serverQOrder, optOrders: existingOptOrders };
+            try { safeLocalStorage.setItem(STORAGE_KEY_ORDER, JSON.stringify(orderMap)); } catch { /* ignore */ }
+        }
+
         if (!orderMap) {
             let questionsToProcess = selectBankSoalQuestions([...exam.questions], exam.config);
             if (exam.config.shuffleQuestions) {
@@ -604,18 +559,11 @@ export class ExamService {
             try { safeLocalStorage.setItem(STORAGE_KEY_ORDER, JSON.stringify(orderMap)); } catch { /* ignore */ }
         }
 
-        const questionMap = new Map(exam.questions.map(q => [q.id, q]));
-        const orderedQuestions: Question[] = [];
-        
-        orderMap.qOrder.forEach(qid => {
-            const q = questionMap.get(qid);
-            if (q) {
-                orderedQuestions.push(q);
-                questionMap.delete(qid);
-            }
-        });
-
-        questionMap.forEach(q => orderedQuestions.push(q));
+        const orderedQuestions = resolveOrderedQuestions(
+            exam.questions,
+            orderMap.qOrder,
+            exam.config,
+        );
 
         const finalQuestions = orderedQuestions.map(q => {
             const sanitizedQ = { ...q, options: q.options ? [...q.options] : undefined } as Question;
@@ -1518,7 +1466,12 @@ export class ExamService {
         };
     }
 
-    async getExamForStudent(code: string, studentId?: string, isPreview = false): Promise<Exam | null> {
+    async getExamForStudent(
+        code: string,
+        studentId?: string,
+        isPreview = false,
+        preferredQOrderRaw?: string | null,
+    ): Promise<Exam | null> {
         const cleanCode = (code || '').trim().toUpperCase();
 
         // 0. FAST PATH FOR PREVIEW MODE (0ms latency, resilient against any DB schema/network issues)
@@ -1530,7 +1483,7 @@ export class ExamService {
                     if (rawPreview) {
                         const parsed = JSON.parse(rawPreview) as Exam;
                         if (parsed && Array.isArray(parsed.questions) && parsed.questions.length > 0) {
-                            return this.sanitizeExamForStudent(parsed, studentId, true);
+                            return this.sanitizeExamForStudent(parsed, studentId, true, preferredQOrderRaw);
                         }
                     }
                 }
@@ -1540,7 +1493,7 @@ export class ExamService {
 
             const localExams = await this.getLocalTeacherExamsAsync();
             if (localExams[cleanCode] && Array.isArray(localExams[cleanCode].questions) && localExams[cleanCode].questions.length > 0) {
-                return this.sanitizeExamForStudent(localExams[cleanCode], studentId, true);
+                return this.sanitizeExamForStudent(localExams[cleanCode], studentId, true, preferredQOrderRaw);
             }
         }
 
@@ -1725,14 +1678,14 @@ export class ExamService {
                     const rawPreview = safeLocalStorage.getItem(`ujiancerdas_preview_exam_${cleanCode}`);
                     if (rawPreview) {
                         const parsed = JSON.parse(rawPreview) as Exam;
-                        return this.sanitizeExamForStudent(parsed, studentId, isPreview);
+                        return this.sanitizeExamForStudent(parsed, studentId, isPreview, preferredQOrderRaw);
                     }
                 }
             } catch { /* ignore */ }
 
             const offlineExam = await offlineService.getLocalProgress(`offline_exam_${cleanCode}`) as Exam | null;
             if (offlineExam) {
-                return this.sanitizeExamForStudent(offlineExam, studentId, isPreview);
+                return this.sanitizeExamForStudent(offlineExam, studentId, isPreview, preferredQOrderRaw);
             }
             const edgeBundle = await offlineService.getLocalProgress(`edge_bundle_${cleanCode}`) as {
                 config?: ExamConfig;
@@ -1747,11 +1700,11 @@ export class ExamService {
                     status: edgeBundle.config.isFinished ? 'closed' : 'PUBLISHED',
                     version: edgeBundle.version || 1,
                 };
-                return this.sanitizeExamForStudent(reconstructed, studentId, isPreview);
+                return this.sanitizeExamForStudent(reconstructed, studentId, isPreview, preferredQOrderRaw);
             }
             const localExams = await this.getLocalTeacherExamsAsync();
             if (localExams[cleanCode]) {
-                return this.sanitizeExamForStudent(localExams[cleanCode], studentId, isPreview);
+                return this.sanitizeExamForStudent(localExams[cleanCode], studentId, isPreview, preferredQOrderRaw);
             }
             throw new Error("EXAM_NOT_FOUND");
         }
@@ -1961,7 +1914,7 @@ export class ExamService {
 
         const includeAnswers = false;
 
-        return this.sanitizeExamForStudent(exam, studentId, includeAnswers);
+        return this.sanitizeExamForStudent(exam, studentId, includeAnswers, preferredQOrderRaw);
     }
 
     /**

@@ -396,6 +396,11 @@ DECLARE
     v_match_pairs JSONB;
 
     v_is_olympiad BOOLEAN := FALSE;
+    v_use_bank_soal BOOLEAN := FALSE;
+    v_q_order_raw TEXT;
+    v_q_order_json JSONB;
+    v_selected_ids TEXT[] := ARRAY[]::TEXT[];
+    v_has_q_order BOOLEAN := FALSE;
     v_correct_mult NUMERIC := 4;
     v_wrong_mult NUMERIC := -1;
     v_empty_mult NUMERIC := 0;
@@ -432,10 +437,32 @@ DECLARE
 BEGIN
     IF p_config IS NOT NULL THEN
         v_is_olympiad := COALESCE(public._uc_parse_bool(p_config->>'isOlympiadMode'), FALSE);
+        v_use_bank_soal := COALESCE(public._uc_parse_bool(p_config->>'useBankSoal'), FALSE);
         IF v_is_olympiad AND p_config->'olympiadScoring' IS NOT NULL THEN
             v_correct_mult := public._uc_safe_numeric(p_config->'olympiadScoring'->>'correctMultiplier', 4);
             v_wrong_mult := public._uc_safe_numeric(p_config->'olympiadScoring'->>'wrongMultiplier', -1);
             v_empty_mult := public._uc_safe_numeric(p_config->'olympiadScoring'->>'emptyMultiplier', 0);
+        END IF;
+    END IF;
+
+    IF v_use_bank_soal THEN
+        v_q_order_raw := NULLIF(TRIM(COALESCE(v_answers->>'_qOrder', '')), '');
+        IF v_q_order_raw IS NOT NULL THEN
+            BEGIN
+                v_q_order_json := v_q_order_raw::JSONB;
+                IF jsonb_typeof(v_q_order_json) = 'array' THEN
+                    SELECT COALESCE(array_agg(DISTINCT TRIM(val)), ARRAY[]::TEXT[])
+                    INTO v_selected_ids
+                    FROM jsonb_array_elements_text(v_q_order_json) AS val
+                    WHERE TRIM(val) <> '';
+                    IF COALESCE(array_length(v_selected_ids, 1), 0) > 0 THEN
+                        v_has_q_order := TRUE;
+                    END IF;
+                END IF;
+            EXCEPTION WHEN OTHERS THEN
+                v_has_q_order := FALSE;
+                v_selected_ids := ARRAY[]::TEXT[];
+            END;
         END IF;
     END IF;
 
@@ -446,8 +473,12 @@ BEGIN
             CONTINUE;
         END IF;
 
-        v_total_questions := v_total_questions + 1;
         v_q_id := v_question->>'id';
+        IF v_use_bank_soal AND v_has_q_order AND NOT (COALESCE(v_q_id, '') = ANY(v_selected_ids)) THEN
+            CONTINUE;
+        END IF;
+
+        v_total_questions := v_total_questions + 1;
         v_weight := public._uc_safe_numeric(v_question->>'scoreWeight', 1);
         IF v_weight <= 0 THEN v_weight := 1; END IF;
 
@@ -1050,12 +1081,16 @@ BEGIN
         END LOOP;
     END IF;
 
-    -- Gabungkan koreksi manual guru (_grade_*) yang sudah tersimpan di database agar tidak hilang saat sinkronisasi ulang
+    -- Gabungkan koreksi manual guru (_grade_*) serta kunci _qOrder (Bank Soal) agar tidak dapat ditukar klien
     IF v_existing_answers IS NOT NULL AND jsonb_typeof(v_existing_answers) = 'object' THEN
         FOR v_kv IN SELECT * FROM jsonb_each(v_existing_answers)
         LOOP
             IF LEFT(v_kv.key, 7) = '_grade_' AND (NOT v_is_author OR NOT (v_answers ? v_kv.key)) THEN
                 v_answers := jsonb_set(v_answers, ARRAY[v_kv.key], v_kv.value);
+            ELSIF v_kv.key = '_qOrder' AND NOT v_is_author THEN
+                IF v_kv.value IS NOT NULL AND jsonb_typeof(v_kv.value) = 'string' AND TRIM(v_kv.value #>> '{}') <> '' THEN
+                    v_answers := jsonb_set(v_answers, ARRAY['_qOrder'], v_kv.value);
+                END IF;
             END IF;
         END LOOP;
     END IF;

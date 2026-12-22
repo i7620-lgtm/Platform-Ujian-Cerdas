@@ -58,6 +58,7 @@ async function startServer() {
       status: "ok",
       port: PORT,
       env: process.env.NODE_ENV || "development",
+      timestamp: Date.now(),
       ...(turso ? { turso } : {}),
     });
   });

@@ -244,7 +244,7 @@ export const captureViewportBaseline = (): KioskScreenBaseline => {
   };
 };
 
-const isTypingElementFocused = (): boolean => {
+export const isTypingElementFocused = (): boolean => {
   if (typeof document === "undefined") return false;
   const activeEl = document.activeElement as HTMLElement | null;
   if (!activeEl) return false;
@@ -255,6 +255,42 @@ const isTypingElementFocused = (): boolean => {
     tag === "SELECT" ||
     activeEl.isContentEditable
   );
+};
+
+export interface OrientationFlipInput {
+  baseW: number;
+  baseH: number;
+  curW: number;
+  curH: number;
+  isTouch: boolean;
+}
+
+/**
+ * Detects genuine portrait <-> landscape device rotation on touch devices so
+ * rotating a phone or tablet refreshes the baseline instead of triggering a
+ * false split-screen violation.
+ */
+export const isTouchOrientationFlip = ({
+  baseW,
+  baseH,
+  curW,
+  curH,
+  isTouch,
+}: OrientationFlipInput): boolean => {
+  if (!isTouch || baseW <= 0 || baseH <= 0 || curW <= 0 || curH <= 0) {
+    return false;
+  }
+  const baseIsLandscape = baseW > baseH * 1.12;
+  const baseIsPortrait = baseH > baseW * 1.12;
+  const curIsLandscape = curW > curH * 1.12;
+  const curIsPortrait = curH > curW * 1.12;
+
+  const flipped =
+    (baseIsLandscape && curIsPortrait) || (baseIsPortrait && curIsLandscape);
+  if (!flipped) return false;
+
+  const expectedRotatedWidth = baseIsLandscape ? Math.min(baseW, baseH) : Math.max(baseW, baseH);
+  return curW >= expectedRotatedWidth * 0.72;
 };
 
 /**
@@ -367,7 +403,7 @@ export const detectViewportShrinkAnomaly = (
 };
 
 export const AI_EXTENSION_PATTERN =
-  /monica|sider|liner|harpa|chatgpt|openai|claude|perplexity|merlin|maxai|quillbot|copilot|voila|elmo|gimme-summary|ai-sidebar|chatgpt-sidebar|cici|blackbox|questionai|gauth|brainly|photomath|deepai|phind/i;
+  /\b(?:monica|sider|liner|harpa|chatgpt|openai|claude|perplexity|merlin|maxai|quillbot|copilot|voila|elmo|gimme-summary|ai-sidebar|chatgpt-sidebar|cici|blackbox|questionai|gauth|brainly|photomath|deepai|phind)\b/i;
 
 export const BENIGN_EXTENSION_PATTERN =
   /bitwarden|1password|onepassword|lastpass|dashlane|keeper|protonpass|roboform|nordpass|enpass|darkreader|dark-reader|grammarly|languagetool|ublock|adblock|adguard|kaspersky|avast|mcafee|norton|malwarebytes|volume-master|loom|screencastify|autofill|password-manager|accessibility|read-aloud|aria-live|honey|rakuten|metamask|phantom|idm|internet-download-manager/i;

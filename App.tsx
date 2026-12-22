@@ -34,6 +34,7 @@ import {
   hasQuestionAnswers,
   resolveSessionStartTimeMs,
 } from './utils/examSessionGuard';
+import { serializeQuestionOrder } from './utils/bankSoal';
 import { safeLocalStorage, safeSessionStorage } from './utils/legacyPolyfills';
 import { FeedbackHost } from './components/FeedbackHost';
 import { showAlertModal, showConfirmModal, showToast } from './stores/feedbackStore';
@@ -382,9 +383,15 @@ const App: React.FC = () => {
       examCode: string,
       student: Student,
       fallbackConfig?: ExamConfig | null,
+      preferredQOrderRaw?: string | null,
     ): Promise<Exam | null> => {
       try {
-        const fetched = await storageService.getExamForStudent(examCode, student.studentId, false);
+        const fetched = await storageService.getExamForStudent(
+          examCode,
+          student.studentId,
+          false,
+          preferredQOrderRaw,
+        );
         if (fetched) return fetched;
       } catch {
         // Fallback below if offline or questions unavailable
@@ -469,7 +476,12 @@ const App: React.FC = () => {
         }
 
         const resolvedStudent = resolvedResult.student || student;
-        const examObj = await loadExamForResultView(cleanCode, resolvedStudent, fallbackConfig);
+        const examObj = await loadExamForResultView(
+          cleanCode,
+          resolvedStudent,
+          fallbackConfig,
+          resolvedResult.answers?._qOrder,
+        );
         if (!examObj) {
           showAppDialog(
             "error",
@@ -517,24 +529,37 @@ const App: React.FC = () => {
     setIsSyncing(true);
     try {
       const cleanCode = String(examCode || '').trim().toUpperCase();
-      // Pass studentId to ensure consistent shuffling (Fix #2)
-      let exam: Exam | null = null;
-      let examLoadError: unknown = null;
-      try {
-        exam = await storageService.getExamForStudent(cleanCode, student.studentId, isPreview);
-      } catch (err) {
-        examLoadError = err;
-      }
-
       const { result: res, isNetworkError: isResultNetErr } =
         await storageService.getStudentResultStatus(cleanCode, student.studentId, student);
       const queuedFinal = !isPreview
         ? storageService.findQueuedSubmission(cleanCode, res?.student || student, { onlyFinal: true })
         : null;
+      const serverQOrderRaw = !isPreview
+        ? res?.answers?._qOrder ?? queuedFinal?.answers?._qOrder
+        : undefined;
+
+      // Pass studentId + server _qOrder to keep Bank Soal subsets consistent across devices
+      let exam: Exam | null = null;
+      let examLoadError: unknown = null;
+      try {
+        exam = await storageService.getExamForStudent(
+          cleanCode,
+          student.studentId,
+          isPreview,
+          serverQOrderRaw,
+        );
+      } catch (err) {
+        examLoadError = err;
+      }
 
       if (!exam) {
         if (!isPreview && (res?.status === 'completed' || queuedFinal?.status === 'completed')) {
-          const fallbackExam = await loadExamForResultView(cleanCode, res?.student || student);
+          const fallbackExam = await loadExamForResultView(
+            cleanCode,
+            res?.student || student,
+            null,
+            serverQOrderRaw,
+          );
           if (fallbackExam) {
             const targetRes = queuedFinal
               ? { ...queuedFinal, isSynced: false }
@@ -592,6 +617,14 @@ const App: React.FC = () => {
               return;
           }
           await clearExamAttemptArtifacts(cleanCode, resolvedStudent);
+          if (exam.config.useBankSoal) {
+            try {
+              const freshExam = await storageService.getExamForStudent(cleanCode, resolvedStudent.studentId, false);
+              if (freshExam) exam = freshExam;
+            } catch {
+              /* ignore retake refresh failure */
+            }
+          }
           setStudentResult(null);
           setResumedResult(null);
       }
@@ -790,6 +823,9 @@ const App: React.FC = () => {
             _enteredAt: Date.now().toString(),
             _examStarted: '0',
             ...(deviceId ? { _deviceId: deviceId } : {}),
+            ...(exam.config.useBankSoal && exam.questions.length > 0
+              ? { _qOrder: serializeQuestionOrder(exam.questions.map((q) => q.id)) }
+              : {}),
           },
           score: 0,
           totalQuestions: exam.questions.length,

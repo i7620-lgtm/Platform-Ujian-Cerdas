@@ -96,8 +96,8 @@ class StorageService {
       return examService.checkLiveExamStatusForStudent(code);
   }
 
-  async getExamForStudent(code: string, studentId?: string, isPreview = false): Promise<Exam | null> {
-      return examService.getExamForStudent(code, studentId, isPreview);
+  async getExamForStudent(code: string, studentId?: string, isPreview = false, preferredQOrderRaw?: string | null): Promise<Exam | null> {
+      return examService.getExamForStudent(code, studentId, isPreview, preferredQOrderRaw);
   }
 
   async getExamConfig(code: string): Promise<ExamConfig | null> {

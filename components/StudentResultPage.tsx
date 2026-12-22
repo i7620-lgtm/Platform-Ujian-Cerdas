@@ -99,6 +99,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
             currentExam.code,
             currentResult.student.studentId,
             false,
+            latest.answers?._qOrder,
           );
           if (refreshedExam) setExamOverride({ base: exam, next: refreshedExam });
         } catch {
@@ -307,6 +308,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
             currentExam.code,
             currentResult.student.studentId,
             false,
+            latest.answers?._qOrder,
           );
           if (refreshedExam) setExamOverride({ base: exam, next: refreshedExam });
         } catch {
