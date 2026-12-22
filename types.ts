@@ -322,13 +322,49 @@ export interface ExamConfig {
   scorableQuestionCount?: number;
   totalQuestionCount?: number;
   version?: number;
-  certificateSettings?: {
-    enabled: boolean;
-    backgroundUrl: string; 
-    positions: {
-      studentName: { x: number; y: number; fontSize: number; color: string; visible: boolean };
-      score: { x: number; y: number; fontSize: number; color: string; visible: boolean };
-    };
+  certificateSettings?: CertificateSettings;
+}
+
+export type CertificateThemeId = "navy-gold" | "emerald-gold" | "slate-indigo";
+export type CertificateSignerIdType = "NONE" | "NIP" | "NIPPPK" | "NUPTK";
+
+export interface CertificatePositionDef {
+  x: number;
+  y: number;
+  fontSize: number;
+  color: string;
+  visible: boolean;
+}
+
+export interface CertificateSigner {
+  id: string;
+  role: string;
+  name?: string;
+  idType?: CertificateSignerIdType;
+  idNumber?: string;
+  signatureUrl?: string;
+  signatureTransparent?: boolean;
+}
+
+export interface CertificateSettings {
+  enabled: boolean;
+  backgroundUrl: string;
+  signatureUrl?: string;
+  signatureTransparent?: boolean;
+  theme?: CertificateThemeId;
+  headerTitle?: string;
+  subtitleText?: string;
+  cityName?: string;
+  showQrCode?: boolean;
+  signerRole?: string;
+  signerName?: string;
+  signerIdType?: CertificateSignerIdType;
+  signerIdNumber?: string;
+  signers?: CertificateSigner[];
+  positions: {
+    studentName: CertificatePositionDef;
+    score: CertificatePositionDef;
+    signature: CertificatePositionDef;
   };
 }
 

@@ -65,7 +65,7 @@ export const ExamConfigSettings: React.FC<ExamConfigSettingsProps> = ({
     : Number(config.timeLimit) > 0
       ? `Ujian · ${config.timeLimit}m`
       : "Ujian";
-  const securityHint = config.disableRealtime ? "Stabil" : "Realtime";
+  const securityHint = config.disableRealtime === false ? "Realtime" : "Stabil";
   const bankHint =
     config.useBankSoal && config.isOlympiadMode
       ? "Bank + OSN"

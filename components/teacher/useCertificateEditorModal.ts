@@ -1,68 +1,40 @@
-import { useEffect, useRef, useCallback, useState } from "react";
+import { useEffect, useRef, useCallback, useState, useMemo } from "react";
+import type {
+  CertificateSettings,
+  CertificateSigner,
+  CertificateThemeId,
+} from "../../types";
 import { processTransparentImage } from "../../utils/imageProcessor";
 import { showAlertModal } from "../../stores/feedbackStore";
+import {
+  DEFAULT_CERTIFICATE_POSITIONS,
+  createEmptyCertificateSigner,
+  getCertificateTheme,
+  getCertificateVerticalLayout,
+  getMaxCertificateSigners,
+  isValidCertificateImageFile,
+  normalizeCertificateSettings,
+  syncLegacySignerFields,
+} from "../certificate/certificatePresets";
 
-export interface PositionDef {
-  x: number;
-  y: number;
-  fontSize: number;
-  color: string;
-  visible: boolean;
-}
-
-export interface CertificateSettings {
-  enabled: boolean;
-  backgroundUrl: string;
-  signatureUrl?: string;
-  signatureTransparent?: boolean;
-  positions: {
-    studentName: PositionDef;
-    score: PositionDef;
-    signature: PositionDef;
-  };
-}
+export type {
+  CertificateSettings,
+  CertificatePositionDef,
+  CertificateSigner,
+} from "../../types";
 
 interface UseCertificateEditorModalProps {
   isOpen: boolean;
   settings?: CertificateSettings;
 }
 
-const defaultSettings: CertificateSettings = {
-  enabled: true,
-  backgroundUrl: "",
-  signatureUrl: "",
-  signatureTransparent: true,
-  positions: {
-    studentName: { x: 50, y: 36, fontSize: 50, color: "#1e3a8a", visible: true },
-    score: { x: 50, y: 57, fontSize: 40, color: "#ef4444", visible: true },
-    signature: { x: 37.4, y: 81, fontSize: 16, color: "#000000", visible: true },
-  },
-};
-
 export const useCertificateEditorModal = ({
   isOpen,
   settings,
 }: UseCertificateEditorModalProps) => {
-  const [current, setCurrent] = useState<CertificateSettings | null>(() => {
-    if (settings) {
-      const parsed = JSON.parse(JSON.stringify(settings));
-      if (!parsed.positions.signature) {
-        parsed.positions.signature = JSON.parse(JSON.stringify(defaultSettings.positions.signature));
-      } else if (parsed.positions.signature.x === 33.7 || parsed.positions.signature.x === 35 || parsed.positions.signature.x === 38 || parsed.positions.signature.y === 85.7 || parsed.positions.signature.x === 50 || parsed.positions.signature.y === 84.6 || parsed.positions.signature.y === 85.5) {
-        // Auto-fix old offset issue
-        parsed.positions.signature.x = 37.4;
-        parsed.positions.signature.y = 81;
-      }
-      if (parsed.signatureUrl === undefined) {
-        parsed.signatureUrl = defaultSettings.signatureUrl;
-      }
-      if (parsed.signatureTransparent === undefined) {
-        parsed.signatureTransparent = defaultSettings.signatureTransparent;
-      }
-      return parsed;
-    }
-    return JSON.parse(JSON.stringify(defaultSettings));
-  });
+  const [current, setCurrent] = useState<CertificateSettings>(() =>
+    normalizeCertificateSettings(settings),
+  );
   const [activeItem, setActiveItem] = useState<
     keyof CertificateSettings["positions"] | null
   >(null);
@@ -72,7 +44,7 @@ export const useCertificateEditorModal = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  const getDefaultSettings = useCallback(() => JSON.parse(JSON.stringify(defaultSettings)), []);
+  const signers = useMemo(() => current.signers || [], [current.signers]);
 
   useEffect(() => {
     if (!isOpen || !wrapperRef.current) return;
@@ -82,7 +54,9 @@ export const useCertificateEditorModal = ({
       const entry = entries[entries.length - 1];
       if (!entry) return;
       const { width, height } = entry.contentRect;
-      const nextScale = Math.min(width / 1000, height / 707, 1);
+      const availW = Math.max(200, width - 24);
+      const availH = Math.max(150, height - 24);
+      const nextScale = Math.min(availW / 1000, availH / 707, 1);
       if (rafId) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
         rafId = 0;
@@ -97,30 +71,36 @@ export const useCertificateEditorModal = ({
     };
   }, [isOpen]);
 
-  const [processedSignatureUrl, setProcessedSignatureUrl] = useState<string | null>(null);
+  const [processedSignatures, setProcessedSignatures] = useState<
+    Record<string, string | null>
+  >({});
 
   useEffect(() => {
     let isMounted = true;
-    if (current?.signatureUrl) {
-      if (current.signatureTransparent) {
-        processTransparentImage(current.signatureUrl).then(url => {
-          if (isMounted) setProcessedSignatureUrl(url);
-        });
-      } else {
-        // use a microtask to avoid synchronous setState warning
-        Promise.resolve().then(() => {
-          if (isMounted) setProcessedSignatureUrl(current.signatureUrl);
-        });
-      }
-    } else {
-      Promise.resolve().then(() => {
-        if (isMounted) setProcessedSignatureUrl(null);
-      });
-    }
-    return () => { isMounted = false; };
-  }, [current?.signatureUrl, current?.signatureTransparent]);
+    const run = async () => {
+      const nextMap: Record<string, string | null> = {};
+      await Promise.all(
+        signers.map(async (signer) => {
+          if (!signer.signatureUrl) {
+            nextMap[signer.id] = null;
+            return;
+          }
+          if (signer.signatureTransparent !== false) {
+            nextMap[signer.id] = await processTransparentImage(signer.signatureUrl);
+          } else {
+            nextMap[signer.id] = signer.signatureUrl;
+          }
+        }),
+      );
+      if (isMounted) setProcessedSignatures(nextMap);
+    };
+    void run();
+    return () => {
+      isMounted = false;
+    };
+  }, [signers]);
 
-  const backgroundUrl = current?.backgroundUrl;
+  const backgroundUrl = current.backgroundUrl;
 
   useEffect(() => {
     if (backgroundUrl) {
@@ -129,12 +109,59 @@ export const useCertificateEditorModal = ({
         setBgImageSize({ width: img.width, height: img.height });
       };
       img.src = backgroundUrl;
+    } else {
+      Promise.resolve().then(() => setBgImageSize({ width: 0, height: 0 }));
     }
   }, [backgroundUrl]);
 
-  const handleSignatureUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
+  const updateSigner = useCallback(
+    (signerId: string, patch: Partial<CertificateSigner>) => {
+      setCurrent((prev) => {
+        const nextSigners = (prev.signers || []).map((s) =>
+          s.id === signerId ? { ...s, ...patch } : s,
+        );
+        return syncLegacySignerFields({ ...prev, signers: nextSigners });
+      });
+    },
+    [],
+  );
+
+  const addSigner = useCallback((): string | null => {
+    const currentList = current.signers || [];
+    const maxAllowed = getMaxCertificateSigners(current.showQrCode);
+    if (currentList.length >= maxAllowed) return null;
+    const newSigner = createEmptyCertificateSigner(currentList.length);
+    setCurrent((prev) => {
+      const list = prev.signers || [];
+      if (list.length >= getMaxCertificateSigners(prev.showQrCode)) return prev;
+      return syncLegacySignerFields({ ...prev, signers: [...list, newSigner] });
+    });
+    return newSigner.id;
+  }, [current.showQrCode, current.signers]);
+
+  const removeSigner = useCallback((signerId: string) => {
+    setCurrent((prev) => {
+      const list = prev.signers || [];
+      if (list.length <= 1) return prev;
+      const nextList = list.filter((s) => s.id !== signerId);
+      return syncLegacySignerFields({ ...prev, signers: nextList });
+    });
+  }, []);
+
+  const handleSignerSignatureUpload = useCallback(
+    (signerId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+
+      if (!isValidCertificateImageFile(file)) {
+        void showAlertModal({
+          title: "Format Gambar Tidak Didukung",
+          message: "Gunakan berkas gambar PNG, JPEG, atau WebP.",
+          tone: "warning",
+        });
+        return;
+      }
       if (file.size > 1 * 1024 * 1024) {
         void showAlertModal({
           title: "Ukuran Gambar Terlalu Besar",
@@ -143,39 +170,115 @@ export const useCertificateEditorModal = ({
         });
         return;
       }
+
       const reader = new FileReader();
       reader.onload = (event) => {
         const url = event.target?.result as string;
-        setCurrent((prev) => (prev ? { ...prev, signatureUrl: url } : null));
+        if (!url) return;
+        setCurrent((prev) => {
+          const nextSigners = (prev.signers || []).map((s) =>
+            s.id === signerId ? { ...s, signatureUrl: url } : s,
+          );
+          return syncLegacySignerFields({
+            ...prev,
+            signers: nextSigners,
+            positions: {
+              ...prev.positions,
+              signature: {
+                ...prev.positions.signature,
+                visible: true,
+              },
+            },
+          });
+        });
       };
       reader.readAsDataURL(file);
-    }
-  };
+    },
+    [],
+  );
+
+  const clearSignerSignature = useCallback(
+    (signerId: string) => {
+      updateSigner(signerId, { signatureUrl: "" });
+    },
+    [updateSigner],
+  );
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        void showAlertModal({
-          title: "Ukuran Gambar Terlalu Besar",
-          message: "Ukuran gambar latar belakang sertifikat maksimal 2MB.",
-          tone: "warning",
-        });
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const url = event.target?.result as string;
-        setCurrent((prev) => (prev ? { ...prev, backgroundUrl: url } : null));
-        const img = new Image();
-        img.onload = () => {
-          setBgImageSize({ width: img.width, height: img.height });
-        };
-        img.src = url;
-      };
-      reader.readAsDataURL(file);
+    e.target.value = "";
+    if (!file) return;
+
+    if (!isValidCertificateImageFile(file)) {
+      void showAlertModal({
+        title: "Format Gambar Tidak Didukung",
+        message: "Gunakan berkas gambar PNG, JPEG, atau WebP.",
+        tone: "warning",
+      });
+      return;
     }
+    if (file.size > 2 * 1024 * 1024) {
+      void showAlertModal({
+        title: "Ukuran Gambar Terlalu Besar",
+        message: "Ukuran gambar latar belakang sertifikat maksimal 2MB.",
+        tone: "warning",
+      });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const url = event.target?.result as string;
+      if (!url) return;
+      setCurrent((prev) => ({ ...prev, backgroundUrl: url }));
+    };
+    reader.readAsDataURL(file);
   };
+
+  const clearBackground = useCallback(() => {
+    setCurrent((prev) => ({ ...prev, backgroundUrl: "" }));
+  }, []);
+
+  const applyTheme = useCallback((themeId: CertificateThemeId) => {
+    const theme = getCertificateTheme(themeId);
+    setCurrent((prev) => ({
+      ...prev,
+      theme: themeId,
+      positions: {
+        ...prev.positions,
+        studentName: {
+          ...prev.positions.studentName,
+          color: theme.primaryText,
+        },
+        score: {
+          ...prev.positions.score,
+          color: theme.scoreColor,
+        },
+      },
+    }));
+  }, []);
+
+  const resetPositions = useCallback(() => {
+    setCurrent((prev) => {
+      const theme = getCertificateTheme(prev.theme);
+      return {
+        ...prev,
+        positions: {
+          studentName: {
+            ...DEFAULT_CERTIFICATE_POSITIONS.studentName,
+            color: theme.primaryText,
+          },
+          score: {
+            ...DEFAULT_CERTIFICATE_POSITIONS.score,
+            color: theme.scoreColor,
+          },
+          signature: {
+            ...DEFAULT_CERTIFICATE_POSITIONS.signature,
+          },
+        },
+      };
+    });
+  }, []);
 
   const handleDragStart = useCallback(
     (item: keyof CertificateSettings["positions"]) => {
@@ -190,42 +293,42 @@ export const useCertificateEditorModal = ({
     ) => {
       if (!activeItem || !containerRef.current) return;
 
-      if (e.type === "touchmove") {
-        if (e.cancelable) e.preventDefault();
+      if (e.type === "touchmove" && e.cancelable) {
+        e.preventDefault();
       }
 
       const rect = containerRef.current.getBoundingClientRect();
-      let clientX = 0;
-      let clientY = 0;
+      if (rect.width <= 0 || rect.height <= 0) return;
 
-      if ("touches" in e) {
-        clientX = e.touches[0].clientX;
-        clientY = e.touches[0].clientY;
-      } else {
-        clientX = (e as React.MouseEvent).clientX;
-        clientY = (e as React.MouseEvent).clientY;
-      }
+      const clientX = "touches" in e ? e.touches[0].clientX : e.clientX;
+      const clientY = "touches" in e ? e.touches[0].clientY : e.clientY;
 
-      const x = ((clientX - rect.left) / rect.width) * 100;
-      const y = ((clientY - rect.top) / rect.height) * 100;
+      const rawX = ((clientX - rect.left) / rect.width) * 100;
+      const rawY = ((clientY - rect.top) / rect.height) * 100;
+      const x = Math.round(Math.min(98, Math.max(2, rawX)) * 10) / 10;
 
-      if (x >= 0 && x <= 100 && y >= 0 && y <= 100) {
-        setCurrent((prev) =>
-          prev
-            ? {
-                ...prev,
-                positions: {
-                  ...prev.positions,
-                  [activeItem]: {
-                    ...prev.positions[activeItem],
-                    x,
-                    y,
-                  },
-                },
-              }
-            : null,
-        );
-      }
+      setCurrent((prev) => {
+        const vLayout = getCertificateVerticalLayout(prev);
+        const shiftY =
+          activeItem === "studentName"
+            ? vLayout.studentNameShiftY
+            : activeItem === "score"
+              ? vLayout.scoreShiftY
+              : 0;
+        const y = Math.round(Math.min(98, Math.max(2, rawY - shiftY)) * 10) / 10;
+
+        return {
+          ...prev,
+          positions: {
+            ...prev.positions,
+            [activeItem]: {
+              ...prev.positions[activeItem],
+              x,
+              y,
+            },
+          },
+        };
+      });
     },
     [activeItem],
   );
@@ -235,42 +338,65 @@ export const useCertificateEditorModal = ({
   }, []);
 
   const updatePosition = useCallback(
-    (
-      key: keyof CertificateSettings["positions"],
-      field: string,
-      value: any,
+    <K extends keyof CertificateSettings["positions"]>(
+      key: K,
+      field: keyof CertificateSettings["positions"][K],
+      value: CertificateSettings["positions"][K][typeof field],
     ) => {
-      setCurrent((prev) =>
-        prev
-          ? {
-              ...prev,
-              positions: {
-                ...prev.positions,
-                [key]: {
-                  ...prev.positions[key],
-                  [field]: value,
-                },
-              },
-            }
-          : null,
-      );
+      setCurrent((prev) => {
+        let nextValue = value;
+        if (field === "fontSize") {
+          const parsed = Number(value);
+          nextValue = (Number.isFinite(parsed)
+            ? Math.min(120, Math.max(8, parsed))
+            : prev.positions[key].fontSize) as typeof value;
+        } else if (field === "x" || field === "y") {
+          const parsed = Number(value);
+          nextValue = (Number.isFinite(parsed)
+            ? Math.min(100, Math.max(0, Math.round(parsed * 10) / 10))
+            : prev.positions[key][field]) as typeof value;
+        }
+
+        return {
+          ...prev,
+          positions: {
+            ...prev.positions,
+            [key]: {
+              ...prev.positions[key],
+              [field]: nextValue,
+            },
+          },
+        };
+      });
     },
     [],
   );
 
-  const updateCurrent = setCurrent;
+  const primarySigner = signers[0];
+  const processedSignatureUrl = primarySigner
+    ? processedSignatures[primarySigner.id] ?? null
+    : null;
 
   return {
     current,
+    signers,
+    processedSignatures,
     processedSignatureUrl,
     activeItem,
     bgImageSize,
     scale,
-    updateCurrent,
+    updateCurrent: setCurrent,
     containerRef,
     wrapperRef,
+    addSigner,
+    updateSigner,
+    removeSigner,
+    handleSignerSignatureUpload,
+    clearSignerSignature,
     handleImageUpload,
-    handleSignatureUpload,
+    clearBackground,
+    applyTheme,
+    resetPositions,
     handleDragStart,
     handleDrag,
     handleDragEnd,

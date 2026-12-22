@@ -174,15 +174,15 @@ const INFO_CONTENT: Record<Exclude<ConfigInfoTopic, null>, InfoEntry> = {
   operation_mode: {
     title: "Mode Operasi (Stabil vs Realtime)",
     summary:
-      "Menentukan frekuensi pengiriman data jawaban siswa ke server selama ujian berlangsung.",
+      "Menentukan cara penyimpanan dan pengiriman jawaban siswa ke server selama ujian berlangsung.",
     points: [
       {
         label: "Mode Stabil (Rekomendasi)",
-        text: "Menyimpan jawaban lokal di perangkat dan mengirim ke server pada interval aman / saat selesai / tab ditutup. Sangat hemat kuota dan tahan ratusan peserta bersamaan.",
+        text: "Menyimpan jawaban di perangkat dan mengirim berkala ke server secara hemat kuota. Mendukung hingga sekitar 500–1.000+ siswa sekaligus.",
       },
       {
         label: "Mode Realtime",
-        text: "Mengirim pembaruan jawaban ke server secara langsung. Membutuhkan koneksi internet siswa yang kuat dan stabil.",
+        text: "Memperbarui progres dan status online siswa secara langsung. Mendukung hingga sekitar 150–180 siswa sekaligus (maksimal 200 termasuk guru/pengawas) dan butuh koneksi stabil.",
       },
     ],
   },
@@ -211,7 +211,7 @@ export const ConfigInfoModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[2px] animate-fade-in"
+      className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-slate-900/55"
       onClick={() => setConfigInfoTopic(null)}
       role="dialog"
       aria-modal="true"

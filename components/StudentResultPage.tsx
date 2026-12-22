@@ -570,10 +570,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     if (isWaitingForServer) return;
     setIsUnlocking(true);
     try {
-      const certConfig = currentExam.config.certificateSettings || {
-        enabled: true,
-        backgroundUrl: "",
-      };
+      const certConfig = currentExam.config.certificateSettings || {};
       const examDateStr =
         currentExam.config.startDate ||
         currentExam.config.date ||

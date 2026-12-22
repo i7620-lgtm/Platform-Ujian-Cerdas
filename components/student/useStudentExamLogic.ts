@@ -723,7 +723,7 @@ export const useStudentExamLogic = ({
 
       if (student.resultId) {
         resultChannel = supabase
-          .channel(`student-result-${student.resultId}`)
+          .channel(`student-result-status-${student.resultId}`)
           .on(
             "postgres_changes",
             {
@@ -1336,7 +1336,7 @@ export const useStudentExamLogic = ({
 
   const broadcastProgress = useCallback(() => {
     // HARD BLOCK: If realtime is disabled, we don't even attempt to call the service.
-    if (activeExam.config.disableRealtime) return;
+    if (activeExam.config.disableRealtime !== false) return;
 
     const totalQ = activeExam.questions.filter(
       (q) => q.questionType !== "INFO",
@@ -1379,7 +1379,7 @@ export const useStudentExamLogic = ({
         scheduleLocalSave(qId, delayMs);
       }
 
-      if (student.class !== "PREVIEW" && !activeExam.config.disableRealtime) {
+      if (student.class !== "PREVIEW" && activeExam.config.disableRealtime === false) {
         const now = Date.now();
         if (now - lastBroadcastTimeRef.current > 2000) {
           broadcastProgress();

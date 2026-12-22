@@ -307,7 +307,7 @@ const App: React.FC = () => {
     const isRealtimeEnabled = currentExam?.config?.disableRealtime === false;
     
     if ((view === 'STUDENT_EXAM' || view === 'STUDENT_RESULT') && currentStudent && currentStudent.resultId && currentStudent.class !== 'PREVIEW' && currentExam && isRealtimeEnabled) {
-      const channel = supabase.channel(`student-result-${currentStudent.resultId}`)
+      const channel = supabase.channel(`student-result-identity-${currentStudent.resultId}`)
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'results', filter: `id=eq.${currentStudent.resultId}` }, async (payload) => {
             const newStudentName = payload.new.student_name;
             const newClassName = payload.new.class_name;

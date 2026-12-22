@@ -519,7 +519,7 @@ export const ExamEditor: React.FC<ExamEditorProps> = ({
           <CertificateEditorModal
             isOpen={store.isCertificateModalOpen}
             onClose={() => store.setCertificateModalOpen(false)}
-            settings={config.certificateSettings as any}
+            settings={config.certificateSettings}
             onSave={(newSettings) =>
               store.handleConfigChangeManual((prev) => ({
                 ...prev,

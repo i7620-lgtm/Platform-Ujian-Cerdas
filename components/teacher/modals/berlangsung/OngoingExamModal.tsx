@@ -788,13 +788,13 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-lg text-[10px] font-black uppercase border border-emerald-200 dark:border-emerald-800 shadow-sm">
                                     <span className="w-2 h-2 bg-emerald-500 rounded-full"></span>
                                     <span>Sedang Mengerjakan</span>
-                                    {isOnline && !displayExam?.config?.disableRealtime ? (
+                                    {isOnline && displayExam?.config?.disableRealtime === false ? (
                                       <span className="text-[8px] px-1.5 py-0.5 bg-emerald-200/60 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300 rounded font-black tracking-widest ml-0.5">
                                         ONLINE
                                       </span>
                                     ) : null}
                                   </span>
-                                  {!displayExam?.config?.disableRealtime && totalQuestions > 0 && (
+                                  {displayExam?.config?.disableRealtime === false && totalQuestions > 0 && (
                                     <div className="flex items-center gap-1.5 text-[9px] text-slate-400 dark:text-slate-500 font-bold pl-0.5">
                                       <div className="w-16 h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
                                         <div

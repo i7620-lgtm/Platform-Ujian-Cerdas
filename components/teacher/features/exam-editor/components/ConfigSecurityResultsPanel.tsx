@@ -26,9 +26,8 @@ export const ConfigSecurityResultsPanel: React.FC<
   const isOvertimeDisabled = isPRMode || !(Number(config.timeLimit) > 0);
   const isLockViolationDisabled = isPRMode || !config.detectBehavior;
 
-  const operationModeValue: "STABIL" | "REALTIME" = config.disableRealtime
-    ? "STABIL"
-    : "REALTIME";
+  const operationModeValue: "STABIL" | "REALTIME" =
+    config.disableRealtime === false ? "REALTIME" : "STABIL";
 
   return (
     <div className="space-y-4">

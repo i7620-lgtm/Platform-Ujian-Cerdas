@@ -303,7 +303,7 @@ export const useOngoingExamModal = ({
   }, [displayExam, isPrintModalOpen, isKisiKisiModalOpen, kisiKisiQuestions.length]);
 
   const currentExamCode = displayExam?.code;
-  const disableRealtime = displayExam?.config?.disableRealtime;
+  const disableRealtime = displayExam?.config?.disableRealtime !== false;
 
   const fetchLatest = useCallback(
     async (silent = false) => {
@@ -376,7 +376,7 @@ export const useOngoingExamModal = ({
       if (typeof document !== "undefined" && document.hidden) return;
       try {
         const cursor = lastPollCursorRef.current;
-        const isLargeScaleMode = Boolean(displayExam.config?.disableRealtime);
+        const isLargeScaleMode = displayExam.config?.disableRealtime !== false;
 
         if (!cursor) {
           const full = await storageService.getOngoingExamResults(
@@ -604,7 +604,7 @@ export const useOngoingExamModal = ({
 
     const examCode = displayExam.code;
 
-    if (displayExam.config?.disableRealtime) {
+    if (displayExam.config?.disableRealtime !== false) {
       console.log("Realtime disabled (Normal Mode). Relying on polling.");
       return;
     }
@@ -1373,7 +1373,7 @@ export const useOngoingExamModal = ({
     return "";
   }, [currentExamCode]);
 
-  const isLargeScale = !!displayExam?.config?.disableRealtime;
+  const isLargeScale = displayExam?.config?.disableRealtime !== false;
 
   const lockedCount = useMemo(
     () => scopedResults.filter((r) => r.status === "force_closed").length,

@@ -24,9 +24,34 @@ export async function broadcastForceSubmitOverChannel(
   const flushDelayMs = options?.flushDelayMs ?? 400;
   const timeoutMs = options?.timeoutMs ?? 2500;
 
+  const channelName = `exam-room-${cleanCode}`;
+  const expectedTopic = `realtime:${channelName}`;
+  const existingChannel =
+    typeof supabase.getChannels === 'function'
+      ? supabase
+          .getChannels()
+          .find((ch) => ch.topic === expectedTopic && ch.state === 'joined')
+      : undefined;
+
+  // Reuse active monitor/exam channel without calling removeChannel() on it
+  if (existingChannel) {
+    try {
+      await Promise.resolve(
+        existingChannel.send({
+          type: 'broadcast',
+          event: 'force_submit_exam',
+          payload,
+        }),
+      );
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+
   let channel: RealtimeChannel | null = null;
   try {
-    channel = supabase.channel(`exam-room-${cleanCode}`);
+    channel = supabase.channel(channelName);
   } catch {
     return;
   }
@@ -839,7 +864,7 @@ export class ResultService {
 
       try {
           const { data: examData } = await supabase.from('exams').select('config').eq('code', cleanCode).maybeSingle();
-          if (examData?.config?.disableRealtime) return;
+          if (examData?.config?.disableRealtime !== false) return;
 
           // Broadcast to specific student to force submit immediately with guaranteed cleanup
           await broadcastForceSubmitOverChannel(cleanCode, {
@@ -939,7 +964,7 @@ export class ResultService {
       }
 
       // 3. Update exam config to isFinished: true and adjusted end date in Supabase DB
-      let isRealtimeDisabled = Boolean(candidateExam?.config?.disableRealtime);
+      let isRealtimeDisabled = candidateExam?.config?.disableRealtime !== false;
       let updatedExam: Exam | null = candidateExam;
 
       const hasHydratedQuestions = Boolean(
@@ -971,7 +996,7 @@ export class ResultService {
               : 1;
           const newVer = existingVersion + 1;
           (newConfig as any).version = newVer;
-          isRealtimeDisabled = Boolean(newConfig.disableRealtime);
+          isRealtimeDisabled = newConfig.disableRealtime !== false;
 
           const { error: updateError } = await supabase
               .from('exams')
