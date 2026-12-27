@@ -1,18 +1,18 @@
 {
-  "tag": "cdn-3712e6e82564",
-  "cdnBaseUrl": "https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-3712e6e82564/dist",
-  "builtAt": "2026-12-27T02:16:58.796Z",
+  "tag": "cdn-749c87b30455",
+  "cdnBaseUrl": "https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-749c87b30455/dist",
+  "builtAt": "2026-12-27T14:21:39.013Z",
   "entryAssets": [
-    "assets/index-CpOcAr2R.js",
+    "assets/index-uXiEtZdi.js",
     "assets/vendor-state-BkdiDyJR.js",
-    "assets/vendor-react-core-BmcHlROe.js",
-    "assets/vendor-jspdf-DZFHDtFu.js",
+    "assets/vendor-react-core-oElpFKbd.js",
+    "assets/vendor-jspdf-CYJ0XCVb.js",
     "assets/vendor-supabase-CE-RBHCd.js",
-    "assets/vendor-math-markdown-ClhHDaTZ.js",
-    "assets/vendor-charts-GC3UkNnE.js",
+    "assets/vendor-math-markdown-CEGgxQmN.js",
+    "assets/vendor-charts-CTEGVnOp.js",
     "assets/vendor-xlsx-DBOTn8CS.js",
-    "assets/vendor-math-markdown-BC15wIcD.css",
-    "assets/index-1RoiQRma.css"
+    "assets/vendor-math-markdown-CWQD6m_I.css",
+    "assets/index-DcDwyHUK.css"
   ],
   "rootFiles": [
     "apple-touch-icon.png",
