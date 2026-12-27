@@ -1,18 +1,18 @@
 {
-  "tag": "cdn-90e96e843e5b",
-  "cdnBaseUrl": "https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-90e96e843e5b/dist",
-  "builtAt": "2026-12-22T11:08:42.350Z",
+  "tag": "cdn-3712e6e82564",
+  "cdnBaseUrl": "https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-3712e6e82564/dist",
+  "builtAt": "2026-12-27T02:16:58.796Z",
   "entryAssets": [
-    "assets/index-CJkT_dxL.js",
+    "assets/index-CpOcAr2R.js",
     "assets/vendor-state-BkdiDyJR.js",
     "assets/vendor-react-core-BmcHlROe.js",
-    "assets/vendor-jspdf-CLkNeZUg.js",
+    "assets/vendor-jspdf-DZFHDtFu.js",
     "assets/vendor-supabase-CE-RBHCd.js",
-    "assets/vendor-math-markdown-CVserkeD.js",
+    "assets/vendor-math-markdown-ClhHDaTZ.js",
     "assets/vendor-charts-GC3UkNnE.js",
     "assets/vendor-xlsx-DBOTn8CS.js",
-    "assets/vendor-math-markdown-COxBtlTd.css",
-    "assets/index-Dz2MlSxw.css"
+    "assets/vendor-math-markdown-BC15wIcD.css",
+    "assets/index-1RoiQRma.css"
   ],
   "rootFiles": [
     "apple-touch-icon.png",
