@@ -46,12 +46,15 @@ describe("HTML, SMIL 2D SVG & Media Whitelist Security", () => {
     expect(isWhitelistedImageUrl("data:image/png;base64,iVBORw0KGgo=")).toBe(true);
     expect(isWhitelistedImageUrl("https://res.cloudinary.com/demo/image/upload/a.png")).toBe(true);
     expect(isWhitelistedImageUrl("https://evil.example.com/tracker.png")).toBe(false);
+    expect(isWhitelistedImageUrl("https://user:pass@res.cloudinary.com/demo/image/upload/a.png")).toBe(false);
 
     expect(isWhitelistedAudioUrl("https://res.cloudinary.com/demo/video/upload/audio.mp3")).toBe(true);
     expect(isWhitelistedAudioUrl("https://evil.example.com/a.mp3")).toBe(false);
+    expect(isWhitelistedAudioUrl("https://user:pass@res.cloudinary.com/demo/video/upload/audio.mp3")).toBe(false);
 
     expect(isWhitelistedVideoUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe(true);
     expect(isWhitelistedVideoUrl("https://evil.example.com/v.mp4")).toBe(false);
+    expect(isWhitelistedVideoUrl("https://user:pass@www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe(false);
 
     expect(isExternalRehostableImageUrl("https://upload.wikimedia.org/pic.png")).toBe(true);
     expect(isExternalRehostableImageUrl("http://127.0.0.1/secret.png")).toBe(false);

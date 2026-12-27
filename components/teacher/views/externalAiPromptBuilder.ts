@@ -1,3 +1,5 @@
+import { QUESTION_TYPE_MARKER_META } from "../../../utils/questionTypeInstruction";
+
 export type AssessmentStandard = "kurikulum_merdeka" | "tka_bskap";
 export type CognitiveFramework = "TKA" | "BLOOM";
 
@@ -228,6 +230,37 @@ Karena opsi audio/listening aktif atau materi pelajaran berkaitan dengan keteram
     strictTypeRules += `4. **KUISIONER / ANGKET:** Gunakan tipe \`"QUESTIONNAIRE"\`, \`"questionnaireFormat": "scale"\`, \`"isReflective": true\`, dan \`"correctAnswer": ""\`.\n`;
   }
 
+  const markerRuleLines: string[] = [];
+  if (hasPgTunggal) {
+    markerRuleLines.push(`- **\`MULTIPLE_CHOICE\`:** ${QUESTION_TYPE_MARKER_META.MULTIPLE_CHOICE.promptRule}`);
+  }
+  if (hasPgKompleks) {
+    markerRuleLines.push(`- **\`COMPLEX_MULTIPLE_CHOICE\`:** ${QUESTION_TYPE_MARKER_META.COMPLEX_MULTIPLE_CHOICE.promptRule}`);
+  }
+  if (hasBenarSalah) {
+    markerRuleLines.push(`- **\`TRUE_FALSE\`:** ${QUESTION_TYPE_MARKER_META.TRUE_FALSE.promptRule}`);
+  }
+  if (hasMenjodohkan) {
+    markerRuleLines.push(`- **\`MATCHING\`:** ${QUESTION_TYPE_MARKER_META.MATCHING.promptRule}`);
+  }
+  if (hasIsian) {
+    markerRuleLines.push(`- **\`FILL_IN_THE_BLANK\`:** ${QUESTION_TYPE_MARKER_META.FILL_IN_THE_BLANK.promptRule}`);
+  }
+  if (hasEsai) {
+    markerRuleLines.push(`- **\`ESSAY\`:** ${QUESTION_TYPE_MARKER_META.ESSAY.promptRule}`);
+  }
+  if (hasKuisioner) {
+    markerRuleLines.push(`- **\`QUESTIONNAIRE\`:** ${QUESTION_TYPE_MARKER_META.QUESTIONNAIRE.promptRule}`);
+  }
+
+  const specialTypeTaggingRules =
+    markerRuleLines.length > 0
+      ? `### 🏷️ ATURAN PENANDAAN & TEKS KHUSUS TIAP BENTUK SOAL (WAJIB DIPATUHI):
+Agar sistem impor dan siswa langsung mengenali soal khusus, beri penanda tipe yang tepat dan **WAJIB tuliskan teks instruksi khusus di akhir \`questionText\`** memakai tag \`<i>(...)</i>\` (bukan di \`hint\`, karena \`hint\` bisa disembunyikan guru). Anda juga boleh mengisi properti opsional \`"questionInstruction"\` tanpa tanda kurung:
+${markerRuleLines.join("\n")}
+- **Catatan Penting:** Jangan menaruh tag kurung siku mentah seperti \`[PGK]\` di dalam kalimat untuk siswa; gunakan kolom \`"questionType"\` dan kalimat instruksi \`<i>(...)</i>\` di atas.`
+      : "";
+
   const weightingRules = config.enableScoreWeighting
     ? `### ⚖️ ATURAN WAJIB PEMBOBOTAN PER OPSI JAWABAN (AKTIF):
 Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Kuisioner), \`"trueWeight"/"falseWeight"\` (untuk Benar/Salah), atau \`"weight"\` per pasangan (untuk Menjodohkan), dengan \`"scoreWeight": 1\`.\n`
@@ -275,12 +308,13 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
 
   if (hasPgKompleks) {
     const defaultPgkText = isVisual2dActive || isVisual3dActive
-      ? `Cermatilah stimulus visual berikut!\\n\\n[STIMULUS]\\n\\nBerdasarkan stimulus tersebut, berilah tanda centang pada setiap pernyataan yang tepat!`
-      : `Sajikan stimulus narasi & pertanyaan di sini (DILARANG menuliskan pilihan A, B, C, D di sini!).`;
+      ? `Cermatilah stimulus visual berikut!\\n\\n[STIMULUS]\\n\\nBerdasarkan stimulus tersebut, pernyataan mana saja yang benar?\\n\\n<i>(Pilih lebih dari satu jawaban yang benar)</i>`
+      : `Sajikan stimulus narasi & pertanyaan di sini (DILARANG menuliskan pilihan A, B, C, D di sini!).\\n\\n<i>(Pilih lebih dari satu jawaban yang benar)</i>`;
 
     jsonExamples.push(`  {
     "questionText": "${defaultPgkText}",
     "questionType": "COMPLEX_MULTIPLE_CHOICE",
+    "questionInstruction": "Pilih lebih dari satu jawaban yang benar",
     "scoreWeight": 1,
     "options": [
       "Pernyataan 1",
@@ -298,8 +332,9 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
 
   if (hasBenarSalah) {
     jsonExamples.push(`  {
-    "questionText": "Tentukan Benar atau Salah untuk setiap pernyataan berikut!",
+    "questionText": "Cermatilah pernyataan-pernyataan berikut!\\n\\n<i>(Tentukan Benar atau Salah untuk setiap pernyataan)</i>",
     "questionType": "TRUE_FALSE",
+    "questionInstruction": "Tentukan Benar atau Salah untuk setiap pernyataan",
     "scoreWeight": 1,
     "useCustomWeights": ${config.enableScoreWeighting ? "true" : "false"},
     "categoryLabels": ["Benar", "Salah"],
@@ -313,8 +348,9 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
 
   if (hasMenjodohkan) {
     jsonExamples.push(`  {
-    "questionText": "Jodohkanlah item di sebelah kiri dengan pasangan yang tepat di sebelah kanan!",
+    "questionText": "Jodohkanlah item berikut secara tepat!\\n\\n<i>(Pasangkan setiap pernyataan di kiri dengan jawaban yang tepat di kanan)</i>",
     "questionType": "MATCHING",
+    "questionInstruction": "Pasangkan setiap pernyataan di kiri dengan jawaban yang tepat di kanan",
     "scoreWeight": 1,
     "useCustomWeights": ${config.enableScoreWeighting ? "true" : "false"},
     "matchingPairs": [
@@ -327,8 +363,9 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
 
   if (hasIsian) {
     jsonExamples.push(`  {
-    "questionText": "Pertanyaan isian singkat...",
+    "questionText": "Pertanyaan isian singkat...\\n\\n<i>(Tuliskan jawaban singkat yang tepat)</i>",
     "questionType": "FILL_IN_THE_BLANK",
+    "questionInstruction": "Tuliskan jawaban singkat yang tepat",
     "scoreWeight": 1,
     "correctAnswer": "Jawaban Singkat",
     "explanation": "Pembahasan konseptual dan perhitungan eksak..."
@@ -337,8 +374,9 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
 
   if (hasEsai) {
     jsonExamples.push(`  {
-    "questionText": "Pertanyaan uraian terbuka...",
+    "questionText": "Pertanyaan uraian terbuka...\\n\\n<i>(Jawablah dengan uraian yang jelas dan lengkap)</i>",
     "questionType": "ESSAY",
+    "questionInstruction": "Jawablah dengan uraian yang jelas dan lengkap",
     "scoreWeight": 1,
     "explanation": "Rubrik penilaian lengkap dan jawaban ideal..."
   }`);
@@ -346,8 +384,9 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
 
   if (hasKuisioner) {
     jsonExamples.push(`  {
-    "questionText": "Bagaimana pendapat atau pengalaman Anda terhadap pembelajaran ini?",
+    "questionText": "Bagaimana pendapat atau pengalaman Anda terhadap pembelajaran ini?\\n\\n<i>(Tidak ada jawaban benar atau salah — pilih sesuai pendapat Anda)</i>",
     "questionType": "QUESTIONNAIRE",
+    "questionInstruction": "Tidak ada jawaban benar atau salah — pilih sesuai pendapat Anda",
     "questionnaireFormat": "scale",
     "scaleMin": 1,
     "scaleMax": 5,
@@ -379,6 +418,8 @@ ${kisiKisi ? `- **Kisi-kisi / Indikator Capaian:** ${kisiKisi}` : ""}
 - **Konfigurasi Stimulus Visual:** Visual 2D SVG (${isVisual2dActive ? "AKTIF" : "NONAKTIF"})${isVisual2dActive ? ` | Animasikan 2D / SMIL (${isSmilActive ? "AKTIF" : "NONAKTIF"})` : ""} | Visual 3D Three.js (${isVisual3dActive ? "AKTIF" : "NONAKTIF"})${isVisual3dActive ? ` | Animasikan 3D (${is3dAnimated ? "AKTIF" : "NONAKTIF"})` : ""}
 
 ${strictTypeRules}
+
+${specialTypeTaggingRules}
 
 ${weightingRules}
 

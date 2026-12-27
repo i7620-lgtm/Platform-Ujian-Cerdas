@@ -1684,9 +1684,13 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                   {/* Complex Multiple Choice Options */}
                   {q.questionType === "COMPLEX_MULTIPLE_CHOICE" && q.options && (
                     <div className="print-question-options space-y-1.5 mt-2 pl-2 sm:pl-6 print:pl-6 min-w-0 max-w-full">
-                      <p className="text-[10.5px] sm:text-[11px] print:text-[11px] italic text-slate-600 mb-1">
-                        *(Pilihlah semua pernyataan yang benar - Jawaban lebih dari satu)*
-                      </p>
+                      {!/lebih\s+dari\s+satu|pilih(?:lah)?\s+(?:semua|beberapa|dua|2|tiga|3|empat|4)\s+(?:jawaban|pernyataan|opsi|pilihan)|centang(?:lah)?\s+(?:pada\s+)?(?:setiap|semua|lebih\s+dari\s+satu)/i.test(
+                        (q.questionText || "").replace(/<[^>]+>/g, " "),
+                      ) && (
+                        <p className="text-[10.5px] sm:text-[11px] print:text-[11px] italic text-slate-600 mb-1">
+                          (Pilih lebih dari satu jawaban yang benar)
+                        </p>
+                      )}
                       {q.options.map((opt, oIdx) => (
                         <div key={oIdx} className="print-option-row flex gap-2 items-start text-[11px] sm:text-[13px] print:text-[13px] min-w-0 max-w-full">
                           <div className="w-3.5 h-3.5 border border-black rounded-sm shrink-0 mt-0.5"></div>

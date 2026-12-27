@@ -407,23 +407,32 @@ export function validateAndNormalizeSchoolRegistration(
 
   const students: NormalizedRegistrationStudent[] = [];
   const seenStudentKeys = new Set<string>();
-  const classSet = new Set<string>();
+  const classMap = new Map<string, string>();
+
+  const registerClassName = (rawName: string): string => {
+    const cleaned = cleanStr(rawName, 80);
+    if (!cleaned) return "";
+    const key = cleaned.toLowerCase();
+    const existing = classMap.get(key);
+    if (existing) return existing;
+    classMap.set(key, cleaned);
+    return cleaned;
+  };
 
   if (Array.isArray(raw?.classes)) {
     for (const c of raw.classes) {
-      const cleaned = cleanStr(c, 80);
-      if (cleaned) classSet.add(cleaned);
+      registerClassName(c);
     }
   }
 
   for (const s of rawStudents) {
     if (!s || typeof s !== "object") continue;
     const fullName = cleanStr(s.fullName || s.student_name, 160);
-    const className = cleanStr(s.className || s.class_name, 80);
+    const rawClassName = cleanStr(s.className || s.class_name, 80);
+    const className = rawClassName ? registerClassName(rawClassName) : "";
     const absentNumber = cleanStr(s.absentNumber ?? s.absent_number ?? "", 30);
     const studentSchool = cleanStr(s.schoolName || s.school_name || schoolName, 160) || schoolName;
     if (!fullName && !className) continue;
-    if (className) classSet.add(className);
     if (!fullName) continue;
 
     const key = studentDedupeKey(studentSchool, className, fullName, absentNumber);
@@ -442,7 +451,7 @@ export function validateAndNormalizeSchoolRegistration(
     });
   }
 
-  const classes = Array.from(classSet);
+  const classes = Array.from(classMap.values());
   const { startDate, endDate } = getCoreExamDateBounds(examConfig);
   const defaultStart = cleanStr(examConfig?.startTime || "08:00", 10) || "08:00";
   const defaultEnd = cleanStr(examConfig?.endTime || "10:00", 10) || "10:00";

@@ -25,6 +25,22 @@ const makeQuestion = (
 });
 
 const baseConfig: ExamConfig = {
+  examMode: "UJIAN",
+  date: "2026-12-24",
+  startTime: "08:00",
+  allowRetakes: false,
+  detectBehavior: true,
+  autoSubmitInactive: false,
+  autoSaveInterval: 10,
+  shuffleQuestions: true,
+  shuffleAnswers: false,
+  continueWithPermission: true,
+  showResultToStudent: true,
+  showCorrectAnswer: false,
+  enablePublicStream: false,
+  disableRealtime: false,
+  trackLocation: false,
+  description: "Tes Bank Soal Tahap 1",
   subject: "Matematika",
   classLevel: "10",
   examType: "UH",

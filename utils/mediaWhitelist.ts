@@ -126,6 +126,7 @@ export function isWhitelistedImageUrl(raw: unknown): boolean {
 
   try {
     const parsed = new URL(url);
+    if (parsed.username || parsed.password) return false;
     if (parsed.protocol === 'https:') {
       if (isSameOriginUrl(parsed)) return true;
       return isOfficialCdnHostname(parsed.hostname, parsed.pathname);
@@ -154,6 +155,7 @@ export function isWhitelistedAudioUrl(raw: unknown): boolean {
 
   try {
     const parsed = new URL(url);
+    if (parsed.username || parsed.password) return false;
     if (parsed.protocol === 'https:') {
       if (isSameOriginUrl(parsed)) return true;
       const host = parsed.hostname.toLowerCase();
@@ -189,6 +191,7 @@ export function isWhitelistedVideoUrl(raw: unknown): boolean {
 
   try {
     const parsed = new URL(url);
+    if (parsed.username || parsed.password) return false;
     if (parsed.protocol === 'https:') {
       if (isSameOriginUrl(parsed)) return true;
       if (YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase())) return true;

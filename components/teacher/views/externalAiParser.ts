@@ -8,6 +8,11 @@ import {
 } from "../../../utils/mediaWhitelist";
 import { repairAndSanitizeAiSvgInHtml } from "../../../utils/svgRepair";
 import { validateAndNormalizeScene3D } from "../../../utils/scene3dValidator";
+import {
+  detectExplicitQuestionTypeMarker,
+  ensureSpecialQuestionInstruction,
+  hasMultiAnswerCueInText,
+} from "../../../utils/questionTypeInstruction";
 
 export interface ParseResult {
   success: boolean;
@@ -148,6 +153,73 @@ export const insertSvgIntoQuestionText = (
  * Strips duplicate multiple-choice options (A. ... B. ...) that AI erroneously appended
  * to the end of the questionText when options are already present.
  */
+const cleanCompareText = (raw: string): string =>
+  (raw || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/^(?:[A-E]|[1-9])(?:[.)]|\s)\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+const getItemMatchNeedle = (raw: string): string => {
+  const cleaned = cleanCompareText(raw);
+  if (!cleaned) return "";
+  // Use up to 24 chars or first 3 words so common single words like "air" don't cause false positives
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return words.slice(0, 3).join(" ");
+  }
+  return cleaned.slice(0, 24);
+};
+
+const closeDanglingParagraphIfNeeded = (candidate: string, removedTail: string): string => {
+  const trimmed = candidate.replace(/<p[^>]*>\s*$/i, "").trim();
+  if (!trimmed) return trimmed;
+  const openCount = (trimmed.match(/<p\b[^>]*>/gi) || []).length;
+  const closeCount = (trimmed.match(/<\/p>/gi) || []).length;
+  if (openCount > closeCount && /<\/p>\s*$/i.test(removedTail)) {
+    return `${trimmed}</p>`;
+  }
+  return trimmed;
+};
+
+const pickFirstNonEmptyValue = (...candidates: unknown[]): unknown => {
+  for (const c of candidates) {
+    if (c === undefined || c === null) continue;
+    if (typeof c === "string" && c.trim() === "") continue;
+    return c;
+  }
+  return "";
+};
+
+const parseTrueFalseKey = (raw: unknown): boolean => {
+  if (typeof raw === "boolean") return raw;
+  if (typeof raw === "number") return raw === 1;
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s) return false;
+  if (
+    s === "false" ||
+    s === "0" ||
+    s === "s" ||
+    s === "f" ||
+    s.startsWith("tidak") ||
+    s.startsWith("bukan") ||
+    /\b(?:salah|false|incorrect|wrong|no|tidak\s+sesuai|tidak\s+benar|kurang\s+tepat|kurang\s+sesuai)\b/.test(s)
+  ) {
+    return false;
+  }
+  if (
+    s === "true" ||
+    s === "1" ||
+    s === "b" ||
+    s === "t" ||
+    /\b(?:benar|sesuai|ya|yes|true|correct|right|tepat|setuju|fakta)\b/.test(s)
+  ) {
+    return true;
+  }
+  return false;
+};
+
 export const stripDuplicateOptionsFromQuestionText = (
   qText: string,
   options?: string[]
@@ -155,21 +227,36 @@ export const stripDuplicateOptionsFromQuestionText = (
   if (!qText || !options || options.length < 2) return qText;
   const text = qText.trim();
 
-  // Find where option list starts (e.g., "A." or "A)" or "[A]")
-  const matchA = text.search(/(?:^|[\n\s])(?:A\.|A\)|\[A\]|\(A\))\s+/i);
-  if (matchA !== -1) {
-    const substringFromA = text.substring(matchA);
-    // Confirm presence of "B." / "B)" as well
-    const hasB = /(?:^|[\n\s])(?:B\.|B\)|\[B\]|\(B\))\s+/i.test(substringFromA);
-    if (hasB) {
-      const firstOptClean = options[0].replace(/^(?:[A-E]\.|\([A-E]\)|[A-E]\))\s*/i, "").trim().toLowerCase();
-      const firstWord = firstOptClean.split(/\s+/)[0] || "";
-      if (firstWord.length > 1 && substringFromA.toLowerCase().includes(firstWord)) {
-        return text.substring(0, matchA).trim();
-      } else if (firstOptClean.length <= 12) {
-        return text.substring(0, matchA).trim();
-      }
-    }
+  // Require option A marker to start on a new line, paragraph/break tag, or immediately after : ? !
+  // so inline references like "Bandingkan A. 10 dan B. 20" are never truncated.
+  const startRegex = /(?:^|\n|<br\s*\/?>|<p[^>]*>|[:?!][ \t]+)(?:A\.|A\)|\[A\]|\(A\))\s+/i;
+  const matchObj = startRegex.exec(text);
+  if (!matchObj) return text;
+
+  const boundaryPrefix = matchObj[0].match(/^(?:[:?!])/);
+  const cutIndex = boundaryPrefix ? matchObj.index + 1 : matchObj.index;
+  const substringFromA = text.substring(cutIndex);
+  const isNewlineBlock = /(?:^|\n|<br\s*\/?>|<p[^>]*>)/i.test(matchObj[0]);
+
+  // Require B marker (and for inline after punctuation, require C marker too when >= 3 options exist)
+  const hasB = isNewlineBlock
+    ? /(?:^|[\n\s]|<br\s*\/?>|<p[^>]*>)(?:B\.|B\)|\[B\]|\(B\))\s+/i.test(substringFromA)
+    : /\s+(?:B\.|B\)|\[B\]|\(B\))\s+/i.test(substringFromA);
+  if (!hasB) return text;
+
+  if (!isNewlineBlock && options.length >= 3) {
+    const hasC = /\s+(?:C\.|C\)|\[C\]|\(C\))\s+/i.test(substringFromA);
+    if (!hasC) return text;
+  }
+
+  const normalizedBlock = cleanCompareText(substringFromA);
+  const needleA = getItemMatchNeedle(options[0]);
+  const needleB = getItemMatchNeedle(options[1]);
+  if (!needleA || !needleB) return text;
+
+  if (normalizedBlock.includes(needleA) && normalizedBlock.includes(needleB)) {
+    const candidate = closeDanglingParagraphIfNeeded(text.substring(0, cutIndex), substringFromA);
+    return candidate || text;
   }
 
   return text;
@@ -186,19 +273,30 @@ export const stripDuplicateStatementsFromQuestionText = (
   if (!qText || !tfRows || tfRows.length < 2) return qText;
   const text = qText.trim();
 
-  // Find where numbered statements start (e.g., "1." or "1)" or "[1]")
-  const match1 = text.search(/(?:^|[\n\s])(?:1\.|1\)|\[1\]|\(1\))\s+/);
-  if (match1 !== -1) {
-    const substringFrom1 = text.substring(match1);
-    // Confirm presence of "2." as well
-    const has2 = /(?:^|[\n\s])(?:2\.|2\)|\[2\]|\(2\))\s+/.test(substringFrom1);
-    if (has2) {
-      const firstRowClean = (tfRows[0].text || "").trim().toLowerCase();
-      const firstWord = firstRowClean.split(/\s+/)[0] || "";
-      if (firstWord.length > 1 && substringFrom1.toLowerCase().includes(firstWord)) {
-        return text.substring(0, match1).trim();
-      }
-    }
+  // Require statement "1." to start on a new line, paragraph/break tag, or immediately after : ? !
+  // so prose like "Pada percobaan 1. air dipanaskan dan percobaan 2. air didinginkan..." is never truncated.
+  const startRegex = /(?:^|\n|<br\s*\/?>|<p[^>]*>|[:?!][ \t]+)(?:1\.|1\)|\[1\]|\(1\))\s+/;
+  const matchObj = startRegex.exec(text);
+  if (!matchObj) return text;
+
+  const boundaryPrefix = matchObj[0].match(/^(?:[:?!])/);
+  const cutIndex = boundaryPrefix ? matchObj.index + 1 : matchObj.index;
+  const substringFrom1 = text.substring(cutIndex);
+  const isNewlineBlock = /(?:^|\n|<br\s*\/?>|<p[^>]*>)/i.test(matchObj[0]);
+
+  const has2 = isNewlineBlock
+    ? /(?:^|[\n\s]|<br\s*\/?>|<p[^>]*>)(?:2\.|2\)|\[2\]|\(2\))\s+/.test(substringFrom1)
+    : /\s+(?:2\.|2\)|\[2\]|\(2\))\s+/.test(substringFrom1);
+  if (!has2) return text;
+
+  const normalizedBlock = cleanCompareText(substringFrom1);
+  const needle1 = getItemMatchNeedle(tfRows[0].text || "");
+  const needle2 = getItemMatchNeedle(tfRows[1].text || "");
+  if (!needle1 || !needle2) return text;
+
+  if (normalizedBlock.includes(needle1) && normalizedBlock.includes(needle2)) {
+    const candidate = closeDanglingParagraphIfNeeded(text.substring(0, cutIndex), substringFrom1);
+    return candidate || text;
   }
 
   return text;
@@ -265,26 +363,65 @@ const normalizeQuestionType = (
   item?: any,
   requestedTypes?: string[]
 ): QuestionType => {
-  // Check if answer key is multiple or single
-  const rawKey = String(item?.correctAnswer || item?.kunciJawaban || item?.kunci || "").trim();
-  const isMultiKey = rawKey.includes(",") || (rawKey.length > 1 && !rawKey.startsWith("{") && !rawKey.includes(" "));
+  // Check if answer key is multiple or single (never treat a single option containing a comma,
+  // such as Indonesian decimal "1,5", as a multi-key answer)
+  const rawKey = String(
+    pickFirstNonEmptyValue(item?.correctAnswer, item?.kunciJawaban, item?.kunci),
+  ).trim();
+  const normalizedRawKey = cleanCompareText(rawKey);
+  const matchesSingleOption =
+    Boolean(normalizedRawKey) &&
+    Array.isArray(item?.options) &&
+    item.options.some((opt: unknown) => {
+      const optStr = typeof opt === "string" ? opt : String((opt as any)?.text || (opt as any)?.label || "");
+      return cleanCompareText(optStr) === normalizedRawKey;
+    });
+  const isMultiKey =
+    !matchesSingleOption &&
+    (rawKey.includes(",") ||
+      /^[A-E]{2,5}$/.test(rawKey) ||
+      /^[1-5]{2,5}$/.test(rawKey));
 
   const onlySingleChoiceRequested =
     requestedTypes &&
     requestedTypes.includes("Pilihan Ganda") &&
     !requestedTypes.includes("Pilihan Ganda Kompleks");
 
+  const combinedMarkerText = [
+    item?.questionText,
+    item?.soal,
+    item?.pertanyaan,
+    item?.questionInstruction,
+    item?.specialInstruction,
+    item?.instruksi,
+    item?.instruction,
+  ]
+    .filter((v) => typeof v === "string" && v.trim())
+    .join("\n");
+
+  const explicitMarker = detectExplicitQuestionTypeMarker(combinedMarkerText);
+  const hasMultiCue = hasMultiAnswerCueInText(combinedMarkerText);
+
+  if (explicitMarker) {
+    if (explicitMarker === "COMPLEX_MULTIPLE_CHOICE" && onlySingleChoiceRequested && !isMultiKey) {
+      return "MULTIPLE_CHOICE";
+    }
+    return explicitMarker;
+  }
+
   if (!typeStr && item) {
     if (item.questionnaireFormat || item.scaleMin !== undefined || item.scaleLabels || item.isReflective) return "QUESTIONNAIRE";
     if (Array.isArray(item.trueFalseRows) || item.pernyataanKategori) return "TRUE_FALSE";
     if (Array.isArray(item.matchingPairs) || item.pasangan) return "MATCHING";
     if (item.options && item.options.length > 0) {
-      if (isMultiKey && !onlySingleChoiceRequested) {
+      if ((isMultiKey || hasMultiCue) && !onlySingleChoiceRequested) {
         return "COMPLEX_MULTIPLE_CHOICE";
       }
       return "MULTIPLE_CHOICE";
     }
-    if (item.correctAnswer) return "FILL_IN_THE_BLANK";
+    if (pickFirstNonEmptyValue(item.correctAnswer, item.kunciJawaban, item.kunci) !== "") {
+      return "FILL_IN_THE_BLANK";
+    }
     return "ESSAY";
   }
 
@@ -293,6 +430,7 @@ const normalizeQuestionType = (
   // If questionnaire / angket / survei
   if (
     upper.includes("KUISIONER") ||
+    upper.includes("KUESIONER") ||
     upper.includes("ANGKET") ||
     upper.includes("SURVEI") ||
     upper.includes("SURVEY") ||
@@ -305,8 +443,9 @@ const normalizeQuestionType = (
 
   // If AI labeled as COMPLEX or PGK:
   if (upper.includes("COMPLEX") || upper.includes("PGK") || upper.includes("MULTI")) {
-    // Auto-correct: If only single key exists (e.g. "A") or if only single choice was requested by the teacher:
-    if (!isMultiKey || onlySingleChoiceRequested) {
+    // Auto-correct only when key is single AND there is no multi-answer cue or only single-choice was requested.
+    // Never silently downgrade a genuine multi-key question (e.g. "A,B") into single-choice MULTIPLE_CHOICE.
+    if (!isMultiKey && (!hasMultiCue || onlySingleChoiceRequested)) {
       return "MULTIPLE_CHOICE";
     }
     return "COMPLEX_MULTIPLE_CHOICE";
@@ -328,8 +467,12 @@ const normalizeQuestionType = (
     return "INFO";
   }
 
-  // If labeled MULTIPLE_CHOICE but has multi-key (and user asked for PGK)
-  if (isMultiKey && requestedTypes?.includes("Pilihan Ganda Kompleks") && !onlySingleChoiceRequested) {
+  // If labeled MULTIPLE_CHOICE but has multi-key or explicit multi-answer instruction
+  if (
+    (isMultiKey || hasMultiCue) &&
+    requestedTypes?.includes("Pilihan Ganda Kompleks") &&
+    !onlySingleChoiceRequested
+  ) {
     return "COMPLEX_MULTIPLE_CHOICE";
   }
 
@@ -387,6 +530,19 @@ export const parseExternalAiOutput = (
       };
     }
 
+    itemsArray = itemsArray.filter(
+      (entry): entry is Record<string, any> =>
+        entry !== null && typeof entry === "object" && !Array.isArray(entry),
+    );
+    if (itemsArray.length === 0) {
+      return {
+        success: false,
+        questions: [],
+        totalParsed: 0,
+        error: "Data JSON ditemukan tetapi tidak berisi butir soal yang valid.",
+      };
+    }
+
     const parsedQuestions: Question[] = itemsArray.map((item, index) => {
       const qType = normalizeQuestionType(
         item.questionType || item.bentukSoal || item.tipe,
@@ -402,7 +558,7 @@ export const parseExternalAiOutput = (
       let opts: string[] | undefined = undefined;
       if (Array.isArray(item.options)) {
         opts = item.options.map((o: any) =>
-          String(o || "")
+          String(o ?? "")
             .replace(/^(?:[A-E]\.|\([A-E]\)|[A-E]\))\s*/i, "")
             .trim()
         );
@@ -466,7 +622,7 @@ export const parseExternalAiOutput = (
 
           return {
             text,
-            answer: r.answer !== undefined ? Boolean(r.answer) : (r.kunci === "Benar" || r.kunci === true),
+            answer: r.answer !== undefined ? parseTrueFalseKey(r.answer) : parseTrueFalseKey(r.kunci),
             trueWeight: tw,
             falseWeight: fw,
           };
@@ -489,7 +645,7 @@ export const parseExternalAiOutput = (
 
           return {
             text,
-            answer: String(r.kunci || "").toLowerCase().includes("benar") || String(r.kunci || "").toLowerCase().includes("sesuai") || r.kunci === true,
+            answer: r.answer !== undefined ? parseTrueFalseKey(r.answer) : parseTrueFalseKey(r.kunci),
             trueWeight: tw,
             falseWeight: fw,
           };
@@ -512,10 +668,17 @@ export const parseExternalAiOutput = (
         }));
       }
 
-      // Correct answer string formatting
-      let cAnswer = item.correctAnswer || item.kunciJawaban || item.kunci || "";
-      if (typeof cAnswer === "object") cAnswer = JSON.stringify(cAnswer);
-      cAnswer = String(cAnswer).trim();
+      // Correct answer string formatting (preserve numeric 0 and other falsy non-empty values)
+      const rawCAnswer = pickFirstNonEmptyValue(
+        item.correctAnswer,
+        item.kunciJawaban,
+        item.kunci,
+      );
+      let cAnswer = (
+        typeof rawCAnswer === "object" && rawCAnswer !== null
+          ? JSON.stringify(rawCAnswer)
+          : String(rawCAnswer)
+      ).trim();
 
       // If MULTIPLE_CHOICE, ensure answer is normalized to single letter if in format "A. ..."
       if (qType === "MULTIPLE_CHOICE" && cAnswer.length > 1 && !cAnswer.includes(",")) {
@@ -675,6 +838,24 @@ export const parseExternalAiOutput = (
       finalQuestionText = listeningPurge.cleanedText;
       const safeListeningScript = listeningPurge.listeningScript || finalListeningScript || undefined;
 
+      const normalizedCategoryLabels =
+        Array.isArray(item.categoryLabels) && item.categoryLabels.length >= 2
+          ? [String(item.categoryLabels[0]), String(item.categoryLabels[1])]
+          : ["Benar", "Salah"];
+
+      const rawCustomInstruction =
+        item.questionInstruction ||
+        item.specialInstruction ||
+        item.instruksi ||
+        item.instruction ||
+        "";
+
+      finalQuestionText = ensureSpecialQuestionInstruction(finalQuestionText, qType, {
+        customInstruction:
+          typeof rawCustomInstruction === "string" ? rawCustomInstruction : "",
+        categoryLabels: normalizedCategoryLabels,
+      });
+
       const rawImgUrl = item.imageUrl || item.image_url || item.gambar || "";
       const candidateImageUrl = typeof rawImgUrl === "string" ? rawImgUrl.trim() : "";
       const finalImageUrl =
@@ -696,7 +877,7 @@ export const parseExternalAiOutput = (
         videoUrl: finalVideoUrl || undefined,
         scene3d: validatedScene3d,
         visualStimulusType: inferredStimulusType,
-        categoryLabels: item.categoryLabels || ["Benar", "Salah"],
+        categoryLabels: normalizedCategoryLabels,
         category: item.category || item.elemen || item.topik || "",
         level: item.level || item.levelKognitif || "",
         kisiKisi: item.kisiKisi || item.indikator || "",

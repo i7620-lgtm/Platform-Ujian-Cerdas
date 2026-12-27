@@ -2,6 +2,10 @@ import React, { useState, useEffect, useMemo } from "react";
 import type { Question } from "../../../types";
 import { ChevronDownIcon } from "../../Icons";
 import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
+import {
+  QUESTION_TYPE_MARKER_META,
+  hasQuestionTypeInstruction,
+} from "../../../utils/questionTypeInstruction";
 
 interface MatchingViewProps {
   question: Question;
@@ -86,8 +90,18 @@ export const MatchingView: React.FC<MatchingViewProps> = React.memo(({
     setOpenDropdownIdx(i);
   };
 
+  const showFallbackInstruction = !hasQuestionTypeInstruction(
+    question.questionText,
+    "MATCHING",
+  );
+
   return (
     <div className="space-y-3">
+      {showFallbackInstruction && (
+        <p className="text-xs italic font-medium text-indigo-700 dark:text-indigo-300">
+          ({QUESTION_TYPE_MARKER_META.MATCHING.defaultInstruction})
+        </p>
+      )}
       {matchingPairs.map((pair, i) => {
         const selectedValue = currentAnsObj[i] || "";
         const isOpen = openDropdownIdx === i;

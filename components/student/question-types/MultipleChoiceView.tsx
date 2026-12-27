@@ -2,6 +2,10 @@ import React from "react";
 import type { Question } from "../../../types";
 import { parseList } from "../../teacher/examUtils";
 import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
+import {
+  QUESTION_TYPE_MARKER_META,
+  hasQuestionTypeInstruction,
+} from "../../../utils/questionTypeInstruction";
 
 interface MultipleChoiceViewProps {
   question: Question;
@@ -62,8 +66,18 @@ export const MultipleChoiceView: React.FC<MultipleChoiceViewProps> = React.memo(
 
   if (questionType === "COMPLEX_MULTIPLE_CHOICE") {
     const currentAns = parseList(answerValue);
+    const showFallbackInstruction = !hasQuestionTypeInstruction(
+      question.questionText,
+      "COMPLEX_MULTIPLE_CHOICE",
+    );
     return (
-      <div role="group" aria-label="Pilihan ganda kompleks, pilih satu atau lebih" className="grid grid-cols-1 gap-3">
+      <div className="space-y-2.5">
+        {showFallbackInstruction && (
+          <p className="text-xs italic font-medium text-indigo-700 dark:text-indigo-300">
+            ({QUESTION_TYPE_MARKER_META.COMPLEX_MULTIPLE_CHOICE.defaultInstruction})
+          </p>
+        )}
+        <div role="group" aria-label="Pilihan ganda kompleks, pilih lebih dari satu jawaban" className="grid grid-cols-1 gap-3">
         {options.map((opt, i) => {
           const isSelected = currentAns.includes(opt);
           const letter = String.fromCharCode(65 + i);
@@ -106,6 +120,7 @@ export const MultipleChoiceView: React.FC<MultipleChoiceViewProps> = React.memo(
             </button>
           );
         })}
+        </div>
       </div>
     );
   }

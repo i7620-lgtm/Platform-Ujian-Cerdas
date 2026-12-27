@@ -1429,23 +1429,32 @@ function validateAndNormalizeSchoolRegistration(raw: any, examConfig?: Record<st
 
   const students: any[] = [];
   const seenStudentKeys = new Set<string>();
-  const classSet = new Set<string>();
+  const classMap = new Map<string, string>();
+
+  const registerClassName = (rawName: string): string => {
+    const cleaned = cleanRegStr(rawName, 80);
+    if (!cleaned) return '';
+    const key = cleaned.toLowerCase();
+    const existing = classMap.get(key);
+    if (existing) return existing;
+    classMap.set(key, cleaned);
+    return cleaned;
+  };
 
   if (Array.isArray(raw?.classes)) {
     for (const c of raw.classes) {
-      const cleaned = cleanRegStr(c, 80);
-      if (cleaned) classSet.add(cleaned);
+      registerClassName(c);
     }
   }
 
   for (const s of rawStudents) {
     if (!s || typeof s !== 'object') continue;
     const fullName = cleanRegStr(s.fullName || s.student_name, 160);
-    const className = cleanRegStr(s.className || s.class_name, 80);
+    const rawClassName = cleanRegStr(s.className || s.class_name, 80);
+    const className = rawClassName ? registerClassName(rawClassName) : '';
     const absentNumber = cleanRegStr(s.absentNumber ?? s.absent_number ?? '', 30);
     const studentSchool = cleanRegStr(s.schoolName || s.school_name || schoolName, 160) || schoolName;
     if (!fullName && !className) continue;
-    if (className) classSet.add(className);
     if (!fullName) continue;
 
     const key = regStudentDedupeKey(studentSchool, className, fullName, absentNumber);
@@ -1464,7 +1473,7 @@ function validateAndNormalizeSchoolRegistration(raw: any, examConfig?: Record<st
     });
   }
 
-  const classes = Array.from(classSet);
+  const classes = Array.from(classMap.values());
   const { startDate, endDate } = getRegExamDateBounds(examConfig);
   const defaultStart = cleanRegStr(examConfig?.startTime || '08:00', 10) || '08:00';
   const defaultEnd = cleanRegStr(examConfig?.endTime || '10:00', 10) || '10:00';

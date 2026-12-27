@@ -2,6 +2,10 @@ import React, { useMemo } from "react";
 import type { Question } from "../../../types";
 import { CheckCircleIcon } from "../../Icons";
 import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
+import {
+  getDefaultQuestionInstruction,
+  hasQuestionTypeInstruction,
+} from "../../../utils/questionTypeInstruction";
 
 interface TrueFalseViewProps {
   question: Question;
@@ -32,8 +36,19 @@ export const TrueFalseView: React.FC<TrueFalseViewProps> = React.memo(({
 
   if (!trueFalseRows) return null;
 
+  const showFallbackInstruction = !hasQuestionTypeInstruction(
+    question.questionText,
+    "TRUE_FALSE",
+    categoryLabels,
+  );
+
   return (
     <div className="space-y-3">
+      {showFallbackInstruction && (
+        <p className="text-xs italic font-medium text-indigo-700 dark:text-indigo-300">
+          ({getDefaultQuestionInstruction("TRUE_FALSE", categoryLabels)})
+        </p>
+      )}
       {trueFalseRows.map((row, i) => {
         const isTrue = currentAnsObj[i] === true;
         const isFalse = currentAnsObj[i] === false;

@@ -31,6 +31,7 @@ import { showAlertModal } from "../../../stores/feedbackStore";
 import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
 import { sanitizeHtml } from "../examUtils";
 import { hasSmilAnimationInHtml } from "../../../utils/svgRepair";
+import { QUESTION_TYPE_MARKER_META } from "../../../utils/questionTypeInstruction";
 
 interface ExternalAiPromptPanelProps {
   onQuestionsGenerated: (questions: Question[], mode: "manual" | "auto") => void;
@@ -840,7 +841,7 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                 <div className="flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-2 rounded-lg border border-emerald-200 dark:border-emerald-800/60">
                   <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span className="font-semibold text-[11px] leading-tight">
-                    Prompt mewajibkan AI menyertakan kunci & pembahasan jawaban lengkap untuk tiap soal.
+                    Prompt otomatis mengajarkan penanda &amp; teks khusus (mis. PG Kompleks, Benar/Salah, Menjodohkan) serta pembahasan lengkap.
                   </span>
                 </div>
 
@@ -989,6 +990,21 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                         </span>
                         <span>{parseResult.totalParsed} Butir Soal</span>
                       </div>
+                      {(() => {
+                        const counts = new Map<string, number>();
+                        for (const q of parseResult.questions) {
+                          const label = QUESTION_TYPE_MARKER_META[q.questionType]?.shortLabel || q.questionType;
+                          counts.set(label, (counts.get(label) || 0) + 1);
+                        }
+                        if (counts.size === 0) return null;
+                        return (
+                          <div className="text-[10px] font-semibold text-emerald-900/80 dark:text-emerald-200/90 pt-0.5 border-t border-emerald-200 dark:border-emerald-900/50 leading-snug">
+                            {Array.from(counts.entries())
+                              .map(([label, n]) => `${label}: ${n}`)
+                              .join(" · ")}
+                          </div>
+                        );
+                      })()}
                       {parseResult.questions.some(q =>
                         q.useCustomWeights ||
                         (q.optionWeights && q.optionWeights.length > 0) ||
@@ -1074,7 +1090,9 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                         className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2"
                       >
                         <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                          <span>Soal #{qIdx + 1}</span>
+                          <span>
+                            Soal #{qIdx + 1} · {QUESTION_TYPE_MARKER_META[q.questionType]?.shortLabel || q.questionType}
+                          </span>
                           <span>
                             {q.scene3d
                               ? "Visual 3D Interaktif"

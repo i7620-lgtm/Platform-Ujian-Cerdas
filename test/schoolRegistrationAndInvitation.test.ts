@@ -493,4 +493,32 @@ describe("School Self-Registration & Invitation Session Flow", () => {
     expect(sman5).toBeDefined();
     expect(sman5?.sessions.map((s) => s.id)).toEqual(["s_morning", "s_afternoon"]);
   });
+
+  it("deduplicates class names case-insensitively and aligns student class labels", () => {
+    const res = validateAndNormalizeSchoolRegistration(
+      {
+        schoolName: "SDN 2 Denpasar",
+        classes: ["6A", "6a", " 6A "],
+        students: [
+          { fullName: "Ani", absentNumber: "1", className: "6a" },
+          { fullName: "Budi", absentNumber: "2", className: "6A" },
+        ],
+      },
+      {
+        examMode: "UJIAN",
+        startDate: "2026-12-26",
+        endDate: "2026-12-26",
+        startTime: "07:00",
+        endTime: "12:00",
+        timezone: "WIB",
+      },
+    );
+
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.data.classes).toEqual(["6A"]);
+      expect(Object.keys(res.data.assignments)).toEqual(["6A"]);
+      expect(res.data.students.map((s) => s.className)).toEqual(["6A", "6A"]);
+    }
+  });
 });

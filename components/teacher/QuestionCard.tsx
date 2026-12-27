@@ -343,7 +343,6 @@ export const QuestionCard = React.memo(
                             const trimmedLevel = (q.level || "").trim();
                             const levelCategory = getBankSoalLevelCategory(trimmedLevel);
                             const showCategory =
-                              q.questionType !== "INFO" &&
                               q.questionType !== "QUESTIONNAIRE" &&
                               trimmedLevel.length > 0;
                             const datalistId = `bank-soal-level-suggestions-${q.id}`;
