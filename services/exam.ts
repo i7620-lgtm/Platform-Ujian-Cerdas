@@ -1452,7 +1452,20 @@ export class ExamService {
             };
         }
 
-        // 3. Fallback: Supabase
+        // 3. Fallback: Sanitized metadata RPC (never reads raw collaborator tokens from anon)
+        const { data: pubMetaData, error: pubMetaError } = await supabase.rpc('get_exam_public_metadata', {
+            p_exam_code: cleanCode,
+        });
+        if (!pubMetaError) {
+            const metaRow = pubMetaData as { status?: string; config?: ExamConfig } | null;
+            if (!metaRow?.config) return null;
+            return {
+                status: metaRow.status || 'PUBLISHED',
+                config: this.sanitizeConfigForStudent(metaRow.config, metaRow.status),
+            };
+        }
+
+        // Legacy fallback when RPC is not yet installed on older Supabase schemas
         const { data, error } = await supabase
             .from('exams')
             .select('status, config')
@@ -2060,7 +2073,7 @@ export class ExamService {
                     c =>
                         Boolean(c?.token) &&
                         String(c.token).trim() === trimmedProctorToken &&
-                        (c.role === 'editor' || c.role === 'viewer')
+                        c.role === 'editor'
                 );
             } else if (studentId && studentId !== 'monitor' && isSolutionsAllowed) {
                 const { data: resultRow } = await supabase
@@ -2199,6 +2212,13 @@ export class ExamService {
         if (edgeMeta.ok && edgeMeta.data?.config) {
             return edgeMeta.data.config;
         }
+        const { data: pubMetaData, error: pubMetaError } = await supabase.rpc('get_exam_public_metadata', {
+            p_exam_code: cleanCode,
+        });
+        if (!pubMetaError) {
+            const metaRow = pubMetaData as { config?: ExamConfig; status?: string } | null;
+            return metaRow?.config ? this.sanitizeConfigForStudent(metaRow.config, metaRow.status) : null;
+        }
         const { data, error } = await supabase.from('exams').select('config').eq('code', cleanCode).maybeSingle();
         if (error || !data) return null;
         return this.sanitizeConfigForStudent(data.config);
@@ -2240,7 +2260,20 @@ export class ExamService {
                 return { config: null, isNetworkError: false };
             }
 
-            // Fallback: Query Supabase safe config column if Edge missed/unavailable
+            // Fallback: Query sanitized metadata RPC (never reads raw collaborator tokens from anon)
+            const { data: pubMetaData, error: pubMetaError } = await supabase.rpc('get_exam_public_metadata', {
+                p_exam_code: cleanCode,
+            });
+            if (!pubMetaError) {
+                const metaRow = pubMetaData as { config?: ExamConfig; status?: string } | null;
+                if (!metaRow?.config) {
+                    return { config: null, isNetworkError: false };
+                }
+                const resolvedConfig = this.sanitizeConfigForStudent(metaRow.config, metaRow.status);
+                return { config: resolvedConfig, isNetworkError: false };
+            }
+
+            // Legacy fallback when RPC is not yet installed on older Supabase schemas
             const { data, error } = await supabase.from('exams').select('config, status').eq('code', cleanCode).maybeSingle();
             if (error) {
                 const msg = String(error.message || '').toLowerCase();
@@ -2870,44 +2903,82 @@ export class ExamService {
     }
 
     async saveCollaboratorExam(exam: Exam, token: string): Promise<void> {
-        console.log("Saving exam as collaborator...", { code: exam.code, token });
         const examCode = exam.code;
-
-        const { data: existingExam, error: fetchError } = await supabase
-            .from('exams')
-            .select('code, config, status')
-            .eq('code', exam.code)
-            .single();
-
-        if (fetchError || !existingExam) {
-            console.error("Collaborator save failed: Exam not found", fetchError);
-            throw new Error("Ujian tidak ditemukan.");
+        const cleanToken = (token || '').trim();
+        if (!cleanToken) {
+            throw new Error("Token kolaborator tidak valid.");
         }
 
-        const config = existingExam.config as ExamConfig;
-        const collaborators = config.collaborators || [];
-        const collaborator = collaborators.find(c => c.token === token);
+        // Verify collaborator token via server-side RPC (avoids exposing raw collaborators list to anon)
+        let config: ExamConfig | null = null;
+        let existingStatus: string | undefined;
+        let existingQuestionsFromRpc: Question[] | null = null;
 
-        if (!collaborator || collaborator.role !== 'editor') {
-            throw new Error("Akses ditolak. Token kolaborator tidak valid atau Anda hanya memiliki akses 'viewer'.");
+        const { data: verifiedData, error: verifyError } = await supabase.rpc('get_exam_by_collaborator_token', {
+            p_exam_code: examCode,
+            p_token: cleanToken,
+        });
+
+        if (!verifyError) {
+            const payload = verifiedData as { role?: string; config?: ExamConfig; status?: string; questions?: Question[] } | null;
+            if (!payload || payload.role !== 'editor') {
+                throw new Error("Akses ditolak. Token kolaborator tidak valid atau Anda hanya memiliki akses 'viewer'.");
+            }
+            config = (payload.config || {}) as ExamConfig;
+            existingStatus = payload.status;
+            existingQuestionsFromRpc = Array.isArray(payload.questions) ? payload.questions : null;
+        } else {
+            const errCode = String((verifyError as { code?: string })?.code || '');
+            const errMsg = String(verifyError.message || '').toLowerCase();
+            const isMissingRpc =
+                errCode === 'PGRST202' ||
+                errCode === '42883' ||
+                errMsg.includes('does not exist') ||
+                errMsg.includes('could not find the function');
+            if (!isMissingRpc) {
+                throw new Error("Ujian tidak ditemukan atau akses ditolak.");
+            }
+
+            const { data: existingExam, error: fetchError } = await supabase
+                .from('exams')
+                .select('code, config, status')
+                .eq('code', examCode)
+                .single();
+
+            if (fetchError || !existingExam) {
+                console.error("Collaborator save failed: Exam not found", fetchError);
+                throw new Error("Ujian tidak ditemukan.");
+            }
+
+            config = existingExam.config as ExamConfig;
+            existingStatus = existingExam.status;
+            const collaborators = config.collaborators || [];
+            const collaborator = collaborators.find(c => c.token === cleanToken);
+
+            if (!collaborator || collaborator.role !== 'editor') {
+                throw new Error("Akses ditolak. Token kolaborator tidak valid atau Anda hanya memiliki akses 'viewer'.");
+            }
         }
 
         if (hasOnlyStubQuestions(exam.questions)) {
             throw new Error("Data soal tidak lengkap (hanya kisi-kisi). Penyimpanan kolaborator dibatalkan.");
         }
-        const currentVersion = typeof (config as any).version === 'number' ? (config as any).version : 1;
+        const currentVersion = typeof (config as any)?.version === 'number' ? (config as any).version : 1;
         const nextVersion = currentVersion + 1;
         let questionsToProcess = Array.isArray(exam.questions) ? exam.questions : [];
         let skipPrepare = false;
         if (exam.questionsDeferred || !hasValidExamQuestions(questionsToProcess)) {
-            const { data: existingQData } = await supabase
-                .from('exams')
-                .select('questions')
-                .eq('code', exam.code)
-                .maybeSingle();
-            const existingQuestions = Array.isArray((existingQData as { questions?: unknown } | null)?.questions)
-                ? ((existingQData as { questions: Question[] }).questions)
-                : [];
+            let existingQuestions: Question[] = existingQuestionsFromRpc || [];
+            if (!hasValidExamQuestions(existingQuestions)) {
+                const { data: existingQData } = await supabase
+                    .from('exams')
+                    .select('questions')
+                    .eq('code', examCode)
+                    .maybeSingle();
+                existingQuestions = Array.isArray((existingQData as { questions?: unknown } | null)?.questions)
+                    ? ((existingQData as { questions: Question[] }).questions)
+                    : [];
+            }
             if (hasValidExamQuestions(existingQuestions)) {
                 questionsToProcess = existingQuestions;
                 skipPrepare = true;
@@ -2921,9 +2992,12 @@ export class ExamService {
 
         const nextConfig = this.withQuestionCountMetadata({
             ...exam.config,
-            collaborators: config.collaborators,
+            ...(Array.isArray(config?.collaborators) && config.collaborators.some(c => Boolean(c?.token))
+                ? { collaborators: config.collaborators }
+                : {}),
             version: nextVersion
         }, processedQuestions);
+        const existingExam = { status: existingStatus };
 
         const { error: rpcError } = await supabase.rpc('save_collaborator_exam', {
             p_exam_code: exam.code,
@@ -3468,7 +3542,78 @@ export class ExamService {
 
     async getExamByCollaboratorToken(code: string, token: string): Promise<{ exam: Exam, role: 'editor' | 'viewer' | 'public' } | null> {
         const cleanCode = (code || '').trim().toUpperCase();
+        const cleanToken = (token || '').trim();
+        if (!cleanCode || !cleanToken) return null;
 
+        // Primary: Verify collaborator token server-side via SECURITY DEFINER RPC
+        const { data: rpcData, error: rpcError } = await supabase.rpc('get_exam_by_collaborator_token', {
+            p_exam_code: cleanCode,
+            p_token: cleanToken,
+        });
+
+        if (!rpcError) {
+            const payload = rpcData as {
+                role?: 'editor' | 'viewer' | 'public';
+                code?: string;
+                author_id?: string;
+                school?: string;
+                status?: 'DRAFT' | 'PUBLISHED' | 'closed';
+                config?: ExamConfig;
+                questions?: Question[];
+            } | null;
+
+            if (!payload || !payload.role || !payload.code) {
+                return null;
+            }
+
+            const role = payload.role;
+            const cfg = (payload.config || {}) as ExamConfig;
+            let fetchedQuestions: Question[] = Array.isArray(payload.questions) ? payload.questions : [];
+
+            if (role === 'viewer' && fetchedQuestions.length === 0) {
+                const version = (cfg as any)?.version || 1;
+                try {
+                    const edgeRes = await fetch(
+                        `/api/exam-content/${cleanCode}/test?v=${version}&preview=${payload.status === 'DRAFT'}`,
+                        { headers: { 'X-Proctor-Token': cleanToken } }
+                    );
+                    const ct = edgeRes.headers.get('content-type') || '';
+                    if (edgeRes.ok && ct.includes('application/json')) {
+                        const json = await edgeRes.json();
+                        if (json.success && Array.isArray(json.questions)) {
+                            fetchedQuestions = json.questions;
+                        }
+                    }
+                } catch { /* ignore */ }
+            }
+
+            return {
+                exam: {
+                    code: payload.code,
+                    authorId: payload.author_id || '',
+                    authorName: (cfg as any)?.authorName || 'Pengajar Utama',
+                    authorSchool: payload.school || '',
+                    config: cfg,
+                    questions: fetchedQuestions,
+                    status: payload.status || 'PUBLISHED',
+                },
+                role,
+            };
+        }
+
+        const errCode = String((rpcError as { code?: string })?.code || '');
+        const errMsg = String(rpcError.message || '').toLowerCase();
+        const isMissingRpc =
+            errCode === 'PGRST202' ||
+            errCode === '42883' ||
+            errMsg.includes('does not exist') ||
+            errMsg.includes('could not find the function');
+
+        if (!isMissingRpc) {
+            return null;
+        }
+
+        // Legacy fallback when RPC is not yet installed on older Supabase schemas
         const { data, error } = await supabase
             .from('exams')
             .select('code, author_id, school, config, questions, status')
@@ -3487,44 +3632,9 @@ export class ExamService {
                 status: data.status
             };
         } else {
-            // Anon column permissions revoke SELECT on `questions`: query safe columns and hydrate questions from Vercel Edge
-            const { data: metaRow } = await supabase
-                .from('exams')
-                .select('code, author_id, school, config, status')
-                .eq('code', cleanCode)
-                .maybeSingle();
-
-            if (metaRow) {
-                const version = (metaRow.config as any)?.version || 1;
-                let fetchedQuestions: Question[] = [];
-                try {
-                    const edgeRes = await fetch(
-                        `/api/exam-content/${cleanCode}/test?v=${version}&preview=${metaRow.status === 'DRAFT'}`,
-                        { headers: { 'X-Proctor-Token': token } }
-                    );
-                    const ct = edgeRes.headers.get('content-type') || '';
-                    if (edgeRes.ok && ct.includes('application/json')) {
-                        const json = await edgeRes.json();
-                        if (json.success && Array.isArray(json.questions)) {
-                            fetchedQuestions = json.questions;
-                        }
-                    }
-                } catch { /* ignore */ }
-
-                exam = {
-                    code: metaRow.code,
-                    authorId: metaRow.author_id,
-                    authorName: (metaRow.config as any)?.authorName || 'Pengajar Utama',
-                    authorSchool: metaRow.school,
-                    config: metaRow.config,
-                    questions: fetchedQuestions,
-                    status: metaRow.status
-                };
-            } else {
-                const localExams = await this.getLocalTeacherExamsAsync();
-                if (localExams[cleanCode]) {
-                    exam = localExams[cleanCode];
-                }
+            const localExams = await this.getLocalTeacherExamsAsync();
+            if (localExams[cleanCode]) {
+                exam = localExams[cleanCode];
             }
         }
 
@@ -3532,7 +3642,7 @@ export class ExamService {
 
         const config = exam.config as ExamConfig;
         const collaborators = config?.collaborators || [];
-        const collaborator = collaborators.find(c => c.token === token);
+        const collaborator = collaborators.find(c => c.token === cleanToken);
 
         if (!collaborator) return null;
 

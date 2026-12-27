@@ -18,6 +18,9 @@ import {
   Headphones,
   Box,
   PlayCircle,
+  Landmark,
+  ShieldCheck,
+  History,
 } from "lucide-react";
 import type { Question } from "../../../types";
 import {
@@ -32,6 +35,18 @@ import { SafeHtmlStimulus } from "../../SafeHtmlStimulus";
 import { sanitizeHtml } from "../examUtils";
 import { hasSmilAnimationInHtml } from "../../../utils/svgRepair";
 import { QUESTION_TYPE_MARKER_META } from "../../../utils/questionTypeInstruction";
+import {
+  SKD_CPNS_FOCUS_OPTIONS,
+  SKD_CPNS_FORMASI_LIST,
+  SKD_CPNS_TOTAL_QUESTIONS,
+  computeSkdCpnsDistribution,
+  getDefaultSkdCpnsMaterialIds,
+  getMaterialsForSubtest,
+  getSkdCpnsFormasiMeta,
+  type SkdCpnsFocusProfile,
+  type SkdCpnsFormasi,
+  type SkdCpnsSubtest,
+} from "../../../utils/skdCpnsPresets";
 
 interface ExternalAiPromptPanelProps {
   onQuestionsGenerated: (questions: Question[], mode: "manual" | "auto") => void;
@@ -242,6 +257,15 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
   const [includeAudioVideo, setIncludeAudioVideo] = useState(false);
   const [showVisualPreview, setShowVisualPreview] = useState(false);
 
+  // State khusus standar SKD CPNS
+  const [cpnsSubtest, setCpnsSubtest] = useState<SkdCpnsSubtest>("CAMPURAN");
+  const [cpnsIncludeLegacy, setCpnsIncludeLegacy] = useState(false);
+  const [cpnsSelectedMaterials, setCpnsSelectedMaterials] = useState<string[]>(() =>
+    getDefaultSkdCpnsMaterialIds("CAMPURAN", false),
+  );
+  const [cpnsFocusProfile, setCpnsFocusProfile] = useState<SkdCpnsFocusProfile>("STANDAR_CAT");
+  const [cpnsFormasi, setCpnsFormasi] = useState<SkdCpnsFormasi>("umum");
+
   const [copied, setCopied] = useState(false);
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
 
@@ -249,8 +273,85 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
   const [parseResult, setParseResult] = useState<ParseResult | null>(null);
   const [isDeploying, setIsDeploying] = useState(false);
 
+  const isCpns = standard === "skd_cpns";
+
+  const cpnsAvailableMaterials = useMemo(
+    () => getMaterialsForSubtest(cpnsSubtest, cpnsIncludeLegacy),
+    [cpnsSubtest, cpnsIncludeLegacy],
+  );
+
+  const cpnsGroupedMaterials = useMemo(() => {
+    const map = new Map<string, typeof cpnsAvailableMaterials>();
+    for (const item of cpnsAvailableMaterials) {
+      const list = map.get(item.group) || [];
+      list.push(item);
+      map.set(item.group, list);
+    }
+    return Array.from(map.entries());
+  }, [cpnsAvailableMaterials]);
+
+  const cpnsDistribution = useMemo(
+    () => computeSkdCpnsDistribution(count, cpnsSubtest),
+    [count, cpnsSubtest],
+  );
+
+  const cpnsFormasiMeta = useMemo(
+    () => getSkdCpnsFormasiMeta(cpnsFormasi),
+    [cpnsFormasi],
+  );
+
   const activeCognitiveLevels =
     cognitiveFramework === "TKA" ? selectedTkaLevels : selectedBloomLevels;
+
+  const handleSelectStandard = (next: AssessmentStandard) => {
+    setStandard(next);
+    if (next === "skd_cpns") {
+      if (count < 10) setCount(10);
+      setIncludeAudioVideo(false);
+    } else if (count > 50) {
+      setCount(50);
+    }
+  };
+
+  const handleSelectCpnsSubtest = (nextSubtest: SkdCpnsSubtest) => {
+    setCpnsSubtest(nextSubtest);
+    setCpnsSelectedMaterials(getDefaultSkdCpnsMaterialIds(nextSubtest, cpnsIncludeLegacy));
+    if (nextSubtest === "TWK") setCount(30);
+    else if (nextSubtest === "TIU") setCount(35);
+    else if (nextSubtest === "TKP") setCount(45);
+    else if (count === 30 || count === 35 || count === 45) setCount(20);
+  };
+
+  const handleToggleCpnsLegacy = () => {
+    const nextLegacy = !cpnsIncludeLegacy;
+    setCpnsIncludeLegacy(nextLegacy);
+    const allowedIds = getMaterialsForSubtest(cpnsSubtest, nextLegacy).map((m) => m.id);
+    if (nextLegacy) {
+      const addedLegacyIds = getMaterialsForSubtest(cpnsSubtest, true)
+        .filter((m) => m.isLegacy)
+        .map((m) => m.id);
+      setCpnsSelectedMaterials((prev) => Array.from(new Set([...prev, ...addedLegacyIds])));
+    } else {
+      const filtered = cpnsSelectedMaterials.filter((id) => allowedIds.includes(id));
+      setCpnsSelectedMaterials(
+        filtered.length > 0 ? filtered : getDefaultSkdCpnsMaterialIds(cpnsSubtest, false),
+      );
+    }
+  };
+
+  const toggleCpnsMaterial = (id: string) => {
+    if (cpnsSelectedMaterials.includes(id)) {
+      const remaining = cpnsSelectedMaterials.filter((m) => m !== id);
+      const validRemaining = remaining.filter((mId) =>
+        cpnsAvailableMaterials.some((mat) => mat.id === mId),
+      );
+      if (validRemaining.length > 0) {
+        setCpnsSelectedMaterials(remaining);
+      }
+    } else {
+      setCpnsSelectedMaterials([...cpnsSelectedMaterials, id]);
+    }
+  };
 
   const toggleCognitiveLevel = (levelId: string) => {
     if (cognitiveFramework === "TKA") {
@@ -277,13 +378,19 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
       ? customSubject.trim() || "Mata Pelajaran Umum"
       : activeSubject;
 
+  const effectiveRequestedTypes = isCpns
+    ? ["Pilihan Ganda"]
+    : selectedTypes.length > 0
+      ? selectedTypes
+      : ["Pilihan Ganda"];
+
   const generatedPrompt = buildExternalAiPrompt({
     standard,
     subject: effectiveSubjectName,
     gradeClass,
     topic: topic.trim() || "Topik Utama Pembelajaran",
     count,
-    questionTypes: selectedTypes.length > 0 ? selectedTypes : ["Pilihan Ganda"],
+    questionTypes: effectiveRequestedTypes,
     cognitiveFramework,
     cognitiveLevels: activeCognitiveLevels,
     kisiKisi,
@@ -292,9 +399,14 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
     enableAnimatedSvg: includeVisuals && enableAnimatedSvg,
     enableVisual3d,
     enableAnimated3d: enableVisual3d && enableAnimated3d,
-    includeAudioVideo,
+    includeAudioVideo: isCpns ? false : includeAudioVideo,
     enableScoreWeighting,
     defaultScoreWeight: 1,
+    cpnsSubtest,
+    cpnsSelectedMaterials,
+    cpnsIncludeLegacyPatterns: cpnsIncludeLegacy,
+    cpnsFocusProfile,
+    cpnsFormasi,
   });
 
   const handleCopyPrompt = async () => {
@@ -331,7 +443,7 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
   const handleTextChange = (text: string) => {
     setPastedText(text);
     if (text.trim()) {
-      const result = parseExternalAiOutput(text, selectedTypes);
+      const result = parseExternalAiOutput(text, effectiveRequestedTypes);
       setParseResult(result);
     } else {
       setParseResult(null);
@@ -432,49 +544,480 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
       {/* Main Content Body - Ultra Kompak */}
       <div className="p-3.5 sm:p-4 md:p-5">
         {activeStep === "builder" ? (
-          /* STEP 1: ULTRA-KOMPAK 1-VIEWPORT LAYOUT */
+          /* STEP 1: ADAPTIVE 3-STANDARD LAYOUT */
           <div className="space-y-3">
-            
-            {/* GRID 2-KOLOM ATAS (DESKTOP & TABLET) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {/* STANDAR ACUAN SOAL — 3 PILIHAN UTAMA */}
+            <div className="bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700/80 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                  Standar Acuan Soal
+                </label>
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  Pilih 1 standar — tampilan form &amp; isi prompt otomatis menyesuaikan tanpa tumpang tindih
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleSelectStandard("kurikulum_merdeka")}
+                  aria-pressed={standard === "kurikulum_merdeka"}
+                  className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                    standard === "kurikulum_merdeka"
+                      ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 shadow-sm ring-1 ring-indigo-500/40"
+                      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300"
+                  }`}
+                >
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    standard === "kurikulum_merdeka"
+                      ? "bg-indigo-600 text-white"
+                      : "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400"
+                  }`}>
+                    <BookOpen className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-xs leading-tight flex items-center justify-between gap-1">
+                      <span className="truncate">Kurikulum Merdeka</span>
+                      {standard === "kurikulum_merdeka" && <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300 shrink-0 stroke-[3]" />}
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      CP/TP · SD–SMA/SMK
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectStandard("tka_bskap")}
+                  aria-pressed={standard === "tka_bskap"}
+                  className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                    standard === "tka_bskap"
+                      ? "border-purple-600 bg-purple-50 dark:bg-purple-950/60 text-purple-800 dark:text-purple-200 shadow-sm ring-1 ring-purple-500/40"
+                      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300"
+                  }`}
+                >
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    standard === "tka_bskap"
+                      ? "bg-purple-600 text-white"
+                      : "bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400"
+                  }`}>
+                    <GraduationCap className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-xs leading-tight flex items-center justify-between gap-1">
+                      <span className="truncate">TKA Kemendikdasmen</span>
+                      {standard === "tka_bskap" && <Check className="w-3.5 h-3.5 text-purple-600 dark:text-purple-300 shrink-0 stroke-[3]" />}
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      BSKAP 047/H/AN/2025
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSelectStandard("skd_cpns")}
+                  aria-pressed={standard === "skd_cpns"}
+                  className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                    standard === "skd_cpns"
+                      ? "border-amber-600 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 shadow-sm ring-1 ring-amber-500/40"
+                      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300"
+                  }`}
+                >
+                  <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    standard === "skd_cpns"
+                      ? "bg-amber-600 text-white"
+                      : "bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400"
+                  }`}>
+                    <Landmark className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-bold text-xs leading-tight flex items-center justify-between gap-1">
+                      <span className="truncate">SKD CPNS (CAT BKN)</span>
+                      {standard === "skd_cpns" && <Check className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0 stroke-[3]" />}
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      KepmenPANRB 674/2026
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {isCpns ? (
+              /* MODE KHUSUS SKD CPNS (CAT BKN) */
+              <>
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+                  {/* KIRI: SUBTES, FORMASI, JUMLAH & VISUAL */}
+                  <div className="lg:col-span-5 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 space-y-3">
+                    {/* Subtes SKD */}
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                        Subtes SKD CPNS
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-1.5">
+                        {([
+                          { id: "CAMPURAN", label: "Campuran", sub: "30 : 35 : 45" },
+                          { id: "TWK", label: "TWK", sub: "Wawasan Kebangsaan" },
+                          { id: "TIU", label: "TIU", sub: "Intelegensia Umum" },
+                          { id: "TKP", label: "TKP", sub: "Karakteristik Pribadi" },
+                        ] as Array<{ id: SkdCpnsSubtest; label: string; sub: string }>).map((item) => {
+                          const active = cpnsSubtest === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => handleSelectCpnsSubtest(item.id)}
+                              aria-pressed={active}
+                              className={`px-2.5 py-2 rounded-lg border text-left transition-all ${
+                                active
+                                  ? "border-amber-600 bg-amber-600 text-white shadow-sm"
+                                  : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-amber-300"
+                              }`}
+                            >
+                              <div className="text-xs font-extrabold leading-tight">{item.label}</div>
+                              <div className={`text-[10px] truncate ${active ? "text-amber-50" : "text-slate-500 dark:text-slate-400"}`}>
+                                {item.sub}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Jalur Formasi & Ambang Batas */}
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                        Jalur Formasi (Acuan Ambang Batas)
+                      </label>
+                      <select
+                        aria-label="Jalur Formasi SKD CPNS"
+                        value={cpnsFormasi}
+                        onChange={(e) => setCpnsFormasi(e.target.value as SkdCpnsFormasi)}
+                        className="w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-amber-500 outline-none shadow-sm"
+                      >
+                        {SKD_CPNS_FORMASI_LIST.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-[10px] font-semibold text-amber-900 dark:text-amber-200 leading-snug">
+                        <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                          {cpnsFormasiMeta.summary} · 110 soal / 100 mnt · Tanpa nilai minus
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Acuan Versi Kisi-Kisi */}
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <History className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                            Sertakan Pola Lama 2021–2024
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            Analogi kata, ketidaksamaan &amp; jaring kubus
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Sertakan Pola Lama 2021–2024"
+                        aria-pressed={cpnsIncludeLegacy}
+                        onClick={handleToggleCpnsLegacy}
+                        className={`w-8 h-4.5 rounded-full transition-colors relative p-0.5 shrink-0 ${
+                          cpnsIncludeLegacy ? "bg-amber-600" : "bg-slate-300 dark:bg-slate-700"
+                        }`}
+                      >
+                        <div
+                          className={`w-3.5 h-3.5 rounded-full bg-white transition-transform ${
+                            cpnsIncludeLegacy ? "translate-x-3.5" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {/* Jumlah Soal & Distribusi Proporsional */}
+                    <div className="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-700/60">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                          Jumlah Soal (maks. {SKD_CPNS_TOTAL_QUESTIONS})
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200">
+                          {cpnsDistribution.twk > 0 ? `TWK ${cpnsDistribution.twk}` : ""}
+                          {cpnsDistribution.twk > 0 && (cpnsDistribution.tiu > 0 || cpnsDistribution.tkp > 0) ? " · " : ""}
+                          {cpnsDistribution.tiu > 0 ? `TIU ${cpnsDistribution.tiu}` : ""}
+                          {cpnsDistribution.tiu > 0 && cpnsDistribution.tkp > 0 ? " · " : ""}
+                          {cpnsDistribution.tkp > 0 ? `TKP ${cpnsDistribution.tkp}` : ""}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="number"
+                          aria-label="Jumlah Soal SKD CPNS"
+                          min={1}
+                          max={SKD_CPNS_TOTAL_QUESTIONS}
+                          value={count}
+                          onChange={(e) =>
+                            setCount(
+                              Math.max(
+                                1,
+                                Math.min(SKD_CPNS_TOTAL_QUESTIONS, parseInt(e.target.value) || 1),
+                              ),
+                            )
+                          }
+                          className="w-14 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-1.5 py-1 text-xs font-bold text-slate-800 dark:text-slate-100 text-center outline-none focus:ring-2 focus:ring-amber-500 shadow-sm"
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {[10, 20, 30, 35, 45, 110].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => setCount(n)}
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold transition-all ${
+                                count === n
+                                  ? "bg-amber-600 text-white shadow-sm"
+                                  : "bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100"
+                              }`}
+                            >
+                              {n}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Visual 2D / 3D (tanpa Audio/Listening & tanpa toggle Bobot manual) */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200 dark:border-slate-700/60">
+                      <div
+                        className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700"
+                        title="Aktifkan SVG 2D presisi untuk TIU Figural (Matriks 3x3, Serial & Analogi Gambar)"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                        <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 shrink-0">
+                          Visual 2D (Figural)
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Sakelar Visual 2D SVG"
+                          aria-pressed={includeVisuals}
+                          onClick={() => {
+                            const next = !includeVisuals;
+                            setIncludeVisuals(next);
+                            if (!next) setEnableAnimatedSvg(false);
+                          }}
+                          className={`w-8 h-4.5 rounded-full transition-colors relative p-0.5 shrink-0 ${
+                            includeVisuals ? "bg-amber-600" : "bg-slate-300 dark:bg-slate-700"
+                          }`}
+                        >
+                          <div
+                            className={`w-3.5 h-3.5 rounded-full bg-white transition-transform ${
+                              includeVisuals ? "translate-x-3.5" : "translate-x-0"
+                            }`}
+                          />
+                        </button>
+                        <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+                        <button
+                          type="button"
+                          disabled={!includeVisuals}
+                          aria-label="Animasikan Visual 2D"
+                          aria-pressed={includeVisuals && enableAnimatedSvg}
+                          onClick={() => includeVisuals && setEnableAnimatedSvg((v) => !v)}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                            !includeVisuals
+                              ? "opacity-45 cursor-not-allowed bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400"
+                              : enableAnimatedSvg
+                                ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 text-emerald-700 dark:text-emerald-300"
+                                : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-slate-300"
+                          }`}
+                        >
+                          <PlayCircle className="w-3 h-3 shrink-0" />
+                          <span>Animasikan</span>
+                        </button>
+                      </div>
+
+                      <div
+                        className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-800 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700"
+                        title="Aktifkan model 3D untuk jaring-jaring / rotasi kubus & bangun ruang TIU"
+                      >
+                        <Box className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                        <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 shrink-0">
+                          Visual 3D
+                        </span>
+                        <button
+                          type="button"
+                          aria-label="Sakelar Visual 3D Interaktif"
+                          aria-pressed={enableVisual3d}
+                          onClick={() => {
+                            const next = !enableVisual3d;
+                            setEnableVisual3d(next);
+                            if (!next) setEnableAnimated3d(false);
+                          }}
+                          className={`w-8 h-4.5 rounded-full transition-colors relative p-0.5 shrink-0 ${
+                            enableVisual3d ? "bg-cyan-600" : "bg-slate-300 dark:bg-slate-700"
+                          }`}
+                        >
+                          <div
+                            className={`w-3.5 h-3.5 rounded-full bg-white transition-transform ${
+                              enableVisual3d ? "translate-x-3.5" : "translate-x-0"
+                            }`}
+                          />
+                        </button>
+                        <span className="h-3.5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+                        <button
+                          type="button"
+                          disabled={!enableVisual3d}
+                          aria-label="Animasikan Visual 3D"
+                          aria-pressed={enableVisual3d && enableAnimated3d}
+                          onClick={() => enableVisual3d && setEnableAnimated3d((v) => !v)}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                            !enableVisual3d
+                              ? "opacity-45 cursor-not-allowed bg-slate-100 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400"
+                              : enableAnimated3d
+                                ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-400 text-emerald-700 dark:text-emerald-300"
+                                : "bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-slate-300"
+                          }`}
+                        >
+                          <PlayCircle className="w-3 h-3 shrink-0" />
+                          <span>Animasikan</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* KANAN: PROFIL POLA SKD + MATERI & KISI-KISI BAKU */}
+                  <div className="lg:col-span-7 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 space-y-3 flex flex-col justify-between">
+                    {/* Profil Pola & Kedalaman (pengganti Tingkat Kognitif TKA/Bloom) */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                          Profil Kedalaman &amp; Pola Soal SKD
+                        </label>
+                        <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                          Pengganti Level Sekolah
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {SKD_CPNS_FOCUS_OPTIONS.map((opt) => {
+                          const active = cpnsFocusProfile === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setCpnsFocusProfile(opt.id)}
+                              aria-pressed={active}
+                              className={`p-2 rounded-lg border text-left transition-all ${
+                                active
+                                  ? "border-amber-600 bg-amber-600 text-white shadow-sm"
+                                  : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-amber-300"
+                              }`}
+                            >
+                              <div className="text-[11px] font-bold leading-tight">{opt.label}</div>
+                              <div className={`text-[9.5px] leading-tight mt-0.5 ${active ? "text-amber-50" : "text-slate-500 dark:text-slate-400"}`}>
+                                {opt.shortDesc}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Materi & Kisi-Kisi Baku SKD CPNS */}
+                    <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-700/60">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                          Materi &amp; Kisi-Kisi Baku ({cpnsSelectedMaterials.filter((id) => cpnsAvailableMaterials.some((m) => m.id === id)).length}/{cpnsAvailableMaterials.length})
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCpnsSelectedMaterials(cpnsAvailableMaterials.map((m) => m.id))
+                            }
+                            className="text-[10px] font-bold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+                          >
+                            Pilih Semua
+                          </button>
+                          <span className="text-slate-300 dark:text-slate-600">·</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCpnsIncludeLegacy(false);
+                              setCpnsSelectedMaterials(
+                                getDefaultSkdCpnsMaterialIds(cpnsSubtest, false),
+                              );
+                            }}
+                            className="text-[10px] font-bold text-slate-500 dark:text-slate-400 hover:underline cursor-pointer"
+                          >
+                            Reset 2026
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="max-h-[215px] overflow-y-auto pr-1 space-y-2">
+                        {cpnsGroupedMaterials.map(([groupName, items]) => (
+                          <div key={groupName} className="space-y-1">
+                            <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 tracking-wide">
+                              {groupName}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {items.map((item) => {
+                                const isChecked = cpnsSelectedMaterials.includes(item.id);
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    title={item.indicators}
+                                    aria-pressed={isChecked}
+                                    onClick={() => toggleCpnsMaterial(item.id)}
+                                    className={`px-2 py-1 rounded-lg border text-[11px] font-semibold transition-all flex items-center gap-1 ${
+                                      isChecked
+                                        ? "border-amber-600 bg-amber-600 text-white font-bold shadow-sm"
+                                        : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-amber-300"
+                                    }`}
+                                  >
+                                    <span>{item.label}</span>
+                                    {item.tag && (
+                                      <span
+                                        className={`text-[9px] font-extrabold px-1 rounded ${
+                                          isChecked
+                                            ? "bg-white/25 text-white"
+                                            : item.isLegacy
+                                              ? "bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
+                                              : "bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300"
+                                        }`}
+                                      >
+                                        {item.tag}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Ringkasan Format Baku SKD */}
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-semibold text-slate-700 dark:text-slate-300">
+                      <span>Bentuk: <strong>5 Opsi PG (A–E)</strong></span>
+                      <span>TWK &amp; TIU: <strong>Benar 5 · Salah 0</strong></span>
+                      <span>TKP: <strong>Skor 1–5 otomatis</strong></span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              /* MODE SEKOLAH: KURIKULUM MERDEKA & TKA KEMENDIKDASMEN */
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               
               {/* KIRI ATAS: PARAMETER DASAR */}
               <div className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 space-y-3">
-                {/* 1. Standar Acuan Soal */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1">
-                    Standar Acuan Soal
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setStandard("kurikulum_merdeka")}
-                      className={`py-1.5 px-3 rounded-lg border text-center transition-all flex items-center justify-center gap-1.5 font-bold text-xs ${
-                        standard === "kurikulum_merdeka"
-                          ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shadow-sm"
-                          : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-300"
-                      }`}
-                    >
-                      <BookOpen className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                      <span>Kurikulum Merdeka</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setStandard("tka_bskap")}
-                      className={`py-1.5 px-3 rounded-lg border text-center transition-all flex items-center justify-center gap-1.5 font-bold text-xs ${
-                        standard === "tka_bskap"
-                          ? "border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 shadow-sm"
-                          : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-300"
-                      }`}
-                    >
-                      <GraduationCap className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                      <span>TKA Kemendikdasmen</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* 2. Jenjang & Mata Pelajaran (Inline Grid 2 Kolom) */}
+                {/* Jenjang & Mata Pelajaran (Inline Grid 2 Kolom) */}
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -743,7 +1286,7 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                           : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
                       }`}
                     >
-                      TKA (Level 1-3)
+                      {standard === "kurikulum_merdeka" ? "Level 1–3" : "TKA (Level 1-3)"}
                     </button>
                     <button
                       type="button"
@@ -818,6 +1361,7 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
               </div>
 
             </div>
+            )}
 
             {/* GRID 2-KOLOM BAWAH */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
@@ -825,11 +1369,17 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
               {/* KIRI BAWAH: INDIKATOR SPESIFIK */}
               <div className="bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700/80">
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  Kisi-kisi / Indikator Spesifik (Opsional)
+                  {isCpns
+                    ? "Catatan Tambahan / Indikator Khusus SKD (Opsional)"
+                    : "Kisi-kisi / Indikator Spesifik (Opsional)"}
                 </label>
                 <textarea
                   rows={2}
-                  placeholder="Diberikan stimulus cerita kontekstual, siswa dapat menentukan keliling bangun..."
+                  placeholder={
+                    isCpns
+                      ? "Misal: Perbanyak studi kasus pasal UUD 1945 & gratifikasi di TWK, atau fokuskan TIU pada matriks overlay & perbandingan 3 data..."
+                      : "Diberikan stimulus cerita kontekstual, murid dapat menentukan keliling bangun..."
+                  }
                   value={kisiKisi}
                   onChange={(e) => setKisiKisi(e.target.value)}
                   className="w-full bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg p-2 text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 outline-none shadow-sm"
@@ -841,16 +1391,22 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                 <div className="flex items-center gap-2 text-xs text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 p-2 rounded-lg border border-emerald-200 dark:border-emerald-800/60">
                   <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span className="font-semibold text-[11px] leading-tight">
-                    Prompt otomatis mengajarkan penanda &amp; teks khusus (mis. PG Kompleks, Benar/Salah, Menjodohkan) serta pembahasan lengkap.
+                    {isCpns
+                      ? "Prompt khusus SKD CPNS terisolasi penuh: 5 opsi A–E, kisi-kisi KepmenPANRB 674/2026, bobot TWK/TIU = 5 & TKP = 1–5, plus pembahasan lengkap."
+                      : "Prompt otomatis mengajarkan penanda & teks khusus (mis. PG Kompleks, Benar/Salah, Menjodohkan) serta pembahasan lengkap."}
                   </span>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setActiveStep("importer")}
-                  className="w-full bg-indigo-600 text-white font-bold py-2.5 px-4 rounded-xl hover:bg-indigo-700 text-xs transition-all flex items-center justify-center gap-2 shadow-md active:scale-95"
+                  className={`w-full text-white font-bold py-2.5 px-4 rounded-xl text-xs transition-all flex items-center justify-center gap-2 shadow-md active:scale-95 ${
+                    isCpns
+                      ? "bg-amber-600 hover:bg-amber-700"
+                      : "bg-indigo-600 hover:bg-indigo-700"
+                  }`}
                 >
-                  <span>Lanjut ke Langkah 2: Salin Prompt & Impor Soal</span>
+                  <span>Lanjut ke Langkah 2: Salin Prompt &amp; Impor Soal</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>
@@ -885,7 +1441,15 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                     </h4>
                   </div>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                    Aplikasi membantu pembuatan soal otomatis sesuai standar.
+                    Standar aktif:{" "}
+                    <strong>
+                      {standard === "skd_cpns"
+                        ? "SKD CPNS (CAT BKN)"
+                        : standard === "tka_bskap"
+                          ? "TKA Kemendikdasmen"
+                          : "Kurikulum Merdeka"}
+                    </strong>
+                    .
                   </p>
 
                   <div className="relative group">
@@ -1005,6 +1569,42 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                           </div>
                         );
                       })()}
+                      {(() => {
+                        const twkCount = parseResult.questions.filter((q) =>
+                          /^TWK\b/i.test(q.category || ""),
+                        ).length;
+                        const tiuCount = parseResult.questions.filter((q) =>
+                          /^TIU\b/i.test(q.category || ""),
+                        ).length;
+                        const tkpCount = parseResult.questions.filter(
+                          (q) =>
+                            /^TKP\b/i.test(q.category || "") ||
+                            (q.useCustomWeights &&
+                              Array.isArray(q.optionWeights) &&
+                              q.optionWeights.length === 5 &&
+                              [1, 2, 3, 4, 5].every((n) => q.optionWeights!.includes(n))),
+                        ).length;
+                        if (twkCount + tiuCount + tkpCount === 0) return null;
+                        const nonFiveOptCount = parseResult.questions.filter(
+                          (q) => !Array.isArray(q.options) || q.options.length !== 5,
+                        ).length;
+                        return (
+                          <div className="text-[10px] font-semibold text-amber-800 dark:text-amber-300 pt-0.5 border-t border-emerald-200 dark:border-emerald-900/50 space-y-0.5">
+                            <div>
+                              SKD: {[
+                                twkCount > 0 ? `TWK ${twkCount}` : "",
+                                tiuCount > 0 ? `TIU ${tiuCount}` : "",
+                                tkpCount > 0 ? `TKP ${tkpCount}` : "",
+                              ].filter(Boolean).join(" · ")}
+                            </div>
+                            {nonFiveOptCount > 0 && (
+                              <div className="text-rose-700 dark:text-rose-300">
+                                Catatan: {nonFiveOptCount} soal belum memiliki tepat 5 opsi (A–E).
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                       {parseResult.questions.some(q =>
                         q.useCustomWeights ||
                         (q.optionWeights && q.optionWeights.length > 0) ||
@@ -1013,7 +1613,11 @@ export const ExternalAiPromptPanel: React.FC<ExternalAiPromptPanelProps> = ({
                       ) && (
                         <div className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1 pt-0.5 border-t border-emerald-200 dark:border-emerald-900/50">
                           <Sliders className="w-3 h-3 text-amber-600" />
-                          <span>Bobot Per Opsi / Baris Aktif</span>
+                          <span>
+                            {isCpns
+                              ? "Bobot Berjenjang TKP (1–5) Aktif"
+                              : "Bobot Per Opsi / Baris Aktif"}
+                          </span>
                         </div>
                       )}
                       {(() => {

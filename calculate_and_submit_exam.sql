@@ -889,7 +889,7 @@ BEGIN
         v_final_score := v_total_score;
     ELSE
         IF v_max_score > 0 THEN
-            v_final_score := ROUND((v_total_score / v_max_score) * 100);
+            v_final_score := GREATEST(0, ROUND((v_total_score / v_max_score) * 100));
         ELSE
             v_final_score := 0;
         END IF;
@@ -1300,9 +1300,10 @@ ON public.exams FOR ALL TO authenticated
 USING (auth.uid() = author_id)
 WITH CHECK (auth.uid() = author_id);
 
--- Cabut hak SELECT seluruh kolom dari anon, lalu berikan kembali HANYA kolom metadata aman (tanpa kolom questions!)
+-- Cabut hak SELECT seluruh kolom dari anon, lalu berikan kembali HANYA kolom metadata aman (tanpa kolom questions dan config mentah yang berisi token kolaborator!)
+-- Akses publik ke config yang sudah dibersihkan dari token kolaborator dilayani melalui RPC get_exam_public_metadata().
 REVOKE SELECT ON public.exams FROM anon;
-GRANT SELECT (code, author_id, school, config, status, created_at) ON public.exams TO anon;
+GRANT SELECT (code, author_id, school, status, created_at) ON public.exams TO anon;
 
 -- ====================================================================
 -- Helper Keamanan: Verifikasi otorisasi Guru Pemilik, Admin, atau Pengawas Eksternal (proctorToken)
@@ -2693,3 +2694,237 @@ $uc_func$;
 
 REVOKE ALL ON FUNCTION public.teacher_delete_exam(TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.teacher_delete_exam(TEXT) TO authenticated, service_role;
+
+-- ====================================================================
+-- Security Hardening: Sanitasi config publik & verifikasi token kolaborator di server
+-- Mencegah pembacaan plaintext collaborators[].token oleh pengguna anonim.
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public._uc_sanitize_public_config(
+    p_config JSONB,
+    p_status TEXT DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+IMMUTABLE
+AS $uc_func$
+DECLARE
+    v_clean JSONB := COALESCE(p_config, '{}'::jsonb);
+    v_sanitized_collabs JSONB := '[]'::jsonb;
+BEGIN
+    IF jsonb_typeof(v_clean) <> 'object' THEN
+        v_clean := '{}'::jsonb;
+    END IF;
+
+    IF jsonb_typeof(v_clean->'collaborators') = 'array' THEN
+        SELECT COALESCE(
+            jsonb_agg(
+                jsonb_build_object(
+                    'label', c->>'label',
+                    'role', c->>'role',
+                    'createdAt', c->>'createdAt'
+                )
+            ),
+            '[]'::jsonb
+        )
+        INTO v_sanitized_collabs
+        FROM jsonb_array_elements(v_clean->'collaborators') AS c;
+
+        v_clean := jsonb_set(v_clean, '{collaborators}', v_sanitized_collabs, TRUE);
+    END IF;
+
+    v_clean := v_clean - 'removedTargetClasses';
+
+    IF p_status = 'closed' THEN
+        v_clean := jsonb_set(v_clean, '{isFinished}', 'true'::jsonb, TRUE);
+    END IF;
+
+    RETURN v_clean;
+END;
+$uc_func$;
+
+CREATE OR REPLACE FUNCTION public.get_exam_public_metadata(p_exam_code TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_exam RECORD;
+BEGIN
+    IF v_code = '' THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT code, author_id, school, status, created_at, config
+    INTO v_exam
+    FROM public.exams
+    WHERE code = v_code OR UPPER(TRIM(code)) = v_code
+    LIMIT 1;
+
+    IF NOT FOUND OR v_exam.status = 'DRAFT' THEN
+        RETURN NULL;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'code', v_exam.code,
+        'author_id', v_exam.author_id,
+        'school', v_exam.school,
+        'status', v_exam.status,
+        'created_at', v_exam.created_at,
+        'config', public._uc_sanitize_public_config(v_exam.config, v_exam.status)
+    );
+END;
+$uc_func$;
+
+GRANT EXECUTE ON FUNCTION public.get_exam_public_metadata(TEXT) TO anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.get_exam_by_collaborator_token(
+    p_exam_code TEXT,
+    p_token TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_token TEXT := TRIM(COALESCE(p_token, ''));
+    v_exam RECORD;
+    v_role TEXT := NULL;
+BEGIN
+    IF v_code = '' OR v_token = '' THEN
+        RETURN NULL;
+    END IF;
+
+    SELECT code, author_id, school, status, config, questions
+    INTO v_exam
+    FROM public.exams
+    WHERE code = v_code OR UPPER(TRIM(code)) = v_code
+    LIMIT 1;
+
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+
+    IF v_exam.config IS NOT NULL AND jsonb_typeof(v_exam.config->'collaborators') = 'array' THEN
+        SELECT c->>'role'
+        INTO v_role
+        FROM jsonb_array_elements(v_exam.config->'collaborators') AS c
+        WHERE NULLIF(TRIM(COALESCE(c->>'token', '')), '') = v_token
+          AND (c->>'role') IN ('editor', 'viewer', 'public')
+        LIMIT 1;
+    END IF;
+
+    IF v_role IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    IF v_role = 'public' AND v_exam.status = 'DRAFT' THEN
+        RETURN NULL;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'role', v_role,
+        'code', v_exam.code,
+        'author_id', v_exam.author_id,
+        'school', v_exam.school,
+        'status', v_exam.status,
+        'config', public._uc_sanitize_public_config(v_exam.config, v_exam.status),
+        'questions', CASE WHEN v_role = 'editor' THEN COALESCE(v_exam.questions, '[]'::jsonb) ELSE '[]'::jsonb END
+    );
+END;
+$uc_func$;
+
+GRANT EXECUTE ON FUNCTION public.get_exam_by_collaborator_token(TEXT, TEXT) TO anon, authenticated;
+
+-- Hapus versi lama bila return type berbeda (cegah PostgreSQL ERROR 42P13)
+DROP FUNCTION IF EXISTS public.save_collaborator_exam(TEXT, TEXT, JSONB, JSONB);
+
+CREATE OR REPLACE FUNCTION public.save_collaborator_exam(
+    p_exam_code TEXT,
+    p_token TEXT,
+    p_new_config JSONB,
+    p_new_questions JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $uc_func$
+DECLARE
+    v_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));
+    v_token TEXT := TRIM(COALESCE(p_token, ''));
+    v_exam RECORD;
+    v_is_editor BOOLEAN := FALSE;
+    v_existing_collabs JSONB := '[]'::jsonb;
+    v_next_version INT;
+    v_merged_config JSONB;
+BEGIN
+    IF v_code = '' OR v_token = '' THEN
+        RAISE EXCEPTION 'UNAUTHORIZED: Token kolaborator wajib diisi.' USING ERRCODE = '42501';
+    END IF;
+
+    SELECT code, config
+    INTO v_exam
+    FROM public.exams
+    WHERE code = v_code OR UPPER(TRIM(code)) = v_code
+    LIMIT 1
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'EXAM_NOT_FOUND: Ujian tidak ditemukan.';
+    END IF;
+
+    IF v_exam.config IS NOT NULL AND jsonb_typeof(v_exam.config->'collaborators') = 'array' THEN
+        v_existing_collabs := v_exam.config->'collaborators';
+        SELECT EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(v_existing_collabs) AS c
+            WHERE NULLIF(TRIM(COALESCE(c->>'token', '')), '') = v_token
+              AND (c->>'role') = 'editor'
+        )
+        INTO v_is_editor;
+    END IF;
+
+    IF NOT v_is_editor THEN
+        RAISE EXCEPTION 'UNAUTHORIZED: Token tidak valid atau tidak memiliki izin editor.' USING ERRCODE = '42501';
+    END IF;
+
+    IF p_new_questions IS NULL OR jsonb_typeof(p_new_questions) <> 'array' THEN
+        RAISE EXCEPTION 'INVALID_QUESTIONS: Format daftar soal harus berupa array JSON.' USING ERRCODE = '22023';
+    END IF;
+
+    IF p_new_config IS NOT NULL AND jsonb_typeof(p_new_config) <> 'object' THEN
+        RAISE EXCEPTION 'INVALID_CONFIG: Format konfigurasi ujian harus berupa objek JSON.' USING ERRCODE = '22023';
+    END IF;
+
+    v_next_version := GREATEST(
+        public._uc_safe_int(v_exam.config->>'version', 1) + 1,
+        public._uc_safe_int(COALESCE(p_new_config, '{}'::jsonb)->>'version', 1)
+    );
+
+    -- Selalu pertahankan daftar collaborators asli dari server agar editor tidak dapat menyuntikkan/mengubah token
+    v_merged_config := COALESCE(v_exam.config, '{}'::jsonb)
+        || (COALESCE(p_new_config, '{}'::jsonb) - 'collaborators')
+        || jsonb_build_object(
+            'collaborators', v_existing_collabs,
+            'version', v_next_version
+        );
+
+    UPDATE public.exams
+    SET config = v_merged_config,
+        questions = p_new_questions
+    WHERE code = v_exam.code;
+
+    RETURN jsonb_build_object(
+        'success', TRUE,
+        'code', v_exam.code,
+        'version', v_next_version
+    );
+END;
+$uc_func$;
+
+GRANT EXECUTE ON FUNCTION public.save_collaborator_exam(TEXT, TEXT, JSONB, JSONB) TO anon, authenticated;
+

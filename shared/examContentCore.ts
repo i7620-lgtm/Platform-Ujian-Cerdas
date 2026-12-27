@@ -861,13 +861,13 @@ export async function getAuthorizedExamSolutions(
 
   const trimmedProctorToken = String(proctorToken || '').trim();
   if (trimmedProctorToken && Array.isArray(config.collaborators)) {
-    const isProctor = config.collaborators.some(
+    const isEditor = config.collaborators.some(
       (c: any) =>
         Boolean(c?.token) &&
         String(c.token).trim() === trimmedProctorToken &&
-        (c.role === 'editor' || c.role === 'viewer')
+        c.role === 'editor'
     );
-    if (isProctor) isAuthorized = true;
+    if (isEditor) isAuthorized = true;
   }
 
   if (!isAuthorized && studentId && studentId !== 'monitor') {

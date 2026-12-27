@@ -216,8 +216,9 @@ export const TrueFalseEditor: React.FC<TrueFalseEditorProps> = ({ q }) => {
                     <span className="text-[9px] font-black text-slate-400 uppercase">W</span>
                     <input
                       type="number"
+                      step="any"
                       value={row.trueWeight ?? 0}
-                      onChange={(e) => useExamEditorStore.getState().handleTrueFalseWeightChange(q.id, rIndex, 'trueWeight', parseInt(e.target.value) || 0)}
+                      onChange={(e) => useExamEditorStore.getState().handleTrueFalseWeightChange(q.id, rIndex, 'trueWeight', parseFloat(e.target.value) || 0)}
                       className="w-8 bg-transparent text-[10px] font-bold text-center outline-none"
                     />
                   </div>
@@ -244,8 +245,9 @@ export const TrueFalseEditor: React.FC<TrueFalseEditorProps> = ({ q }) => {
                     <span className="text-[9px] font-black text-slate-400 uppercase">W</span>
                     <input
                       type="number"
+                      step="any"
                       value={row.falseWeight ?? 0}
-                      onChange={(e) => useExamEditorStore.getState().handleTrueFalseWeightChange(q.id, rIndex, 'falseWeight', parseInt(e.target.value) || 0)}
+                      onChange={(e) => useExamEditorStore.getState().handleTrueFalseWeightChange(q.id, rIndex, 'falseWeight', parseFloat(e.target.value) || 0)}
                       className="w-8 bg-transparent text-[10px] font-bold text-center outline-none"
                     />
                   </div>
@@ -297,8 +299,9 @@ export const TrueFalseEditor: React.FC<TrueFalseEditorProps> = ({ q }) => {
                 {q.useCustomWeights && (
                   <input
                     type="number"
+                    step="any"
                     value={row.trueWeight ?? 0}
-                    onChange={(e) => useExamEditorStore.getState().handleTrueFalseWeightChange(q.id, rIndex, 'trueWeight', parseInt(e.target.value) || 0)}
+                    onChange={(e) => useExamEditorStore.getState().handleTrueFalseWeightChange(q.id, rIndex, 'trueWeight', parseFloat(e.target.value) || 0)}
                     className="w-10 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-[10px] font-bold text-center py-0.5 focus:ring-1 focus:ring-primary outline-none"
                     placeholder="W"
                   />
@@ -326,8 +329,9 @@ export const TrueFalseEditor: React.FC<TrueFalseEditorProps> = ({ q }) => {
                 {q.useCustomWeights && (
                   <input
                     type="number"
+                    step="any"
                     value={row.falseWeight ?? 0}
-                    onChange={(e) => useExamEditorStore.getState().handleTrueFalseWeightChange(q.id, rIndex, 'falseWeight', parseInt(e.target.value) || 0)}
+                    onChange={(e) => useExamEditorStore.getState().handleTrueFalseWeightChange(q.id, rIndex, 'falseWeight', parseFloat(e.target.value) || 0)}
                     className="w-10 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-[10px] font-bold text-center py-0.5 focus:ring-1 focus:ring-primary outline-none"
                     placeholder="W"
                   />

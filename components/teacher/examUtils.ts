@@ -2816,7 +2816,7 @@ export const calculateExamScore = (
 
   const finalScore = isOlympiad
     ? Math.round(totalScore) || 0
-    : (maxPossibleScore > 0 ? Math.round((totalScore / maxPossibleScore) * 100) || 0 : 0);
+    : (maxPossibleScore > 0 ? Math.max(0, Math.round((totalScore / maxPossibleScore) * 100) || 0) : 0);
 
   const roundedMaxScore = isOlympiad ? Math.round(maxPossibleScore) || 0 : 100;
   const roundedMinScore = isOlympiad ? Math.round(minPossibleScore) || 0 : 0;

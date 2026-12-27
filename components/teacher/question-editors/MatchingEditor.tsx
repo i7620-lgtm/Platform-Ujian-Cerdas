@@ -118,8 +118,9 @@ export const MatchingEditor: React.FC<MatchingEditorProps> = ({ q }) => {
                   <span className="text-[9px] font-black text-slate-400 uppercase">Bobot</span>
                   <input
                     type="number"
+                    step="any"
                     value={pair.weight ?? 0}
-                    onChange={(e) => useExamEditorStore.getState().handleMatchingWeightChange(q.id, pIndex, parseInt(e.target.value) || 0)}
+                    onChange={(e) => useExamEditorStore.getState().handleMatchingWeightChange(q.id, pIndex, parseFloat(e.target.value) || 0)}
                     className="w-10 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-[10px] font-bold text-center py-0.5 focus:ring-1 focus:ring-primary outline-none"
                   />
                 </div>
@@ -155,8 +156,9 @@ export const MatchingEditor: React.FC<MatchingEditorProps> = ({ q }) => {
                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Bobot Skor Pasangan:</span>
                  <input
                     type="number"
+                    step="any"
                     value={pair.weight ?? 0}
-                    onChange={(e) => useExamEditorStore.getState().handleMatchingWeightChange(q.id, pIndex, parseInt(e.target.value) || 0)}
+                    onChange={(e) => useExamEditorStore.getState().handleMatchingWeightChange(q.id, pIndex, parseFloat(e.target.value) || 0)}
                     className="w-12 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-xs font-bold text-center py-1"
                   />
                </div>

@@ -90,19 +90,20 @@ describe("Monitor Solutions & Public Role Bypass Authorization", () => {
     expect(res.error).toBe("ACCESS_DENIED_EXAM_NOT_COMPLETED");
   });
 
-  it("denies public role token and allows viewer/editor token for solutions", async () => {
+  it("denies public and viewer role tokens and allows only editor token for solutions", async () => {
     const publicRes = await getAuthorizedExamSolutions("SEC001", "monitor", "tok-public");
     expect(publicRes.success).toBe(false);
     expect(publicRes.status).toBe(403);
 
     const viewerRes = await getAuthorizedExamSolutions("SEC001", "monitor", "tok-viewer");
-    expect(viewerRes.success).toBe(true);
-    if (viewerRes.success) {
-      expect(viewerRes.solutions.q1.correctAnswer).toBe("2");
-    }
+    expect(viewerRes.success).toBe(false);
+    expect(viewerRes.status).toBe(403);
 
     const editorRes = await getAuthorizedExamSolutions("SEC001", "", "tok-editor");
     expect(editorRes.success).toBe(true);
+    if (editorRes.success) {
+      expect(editorRes.solutions.q1.correctAnswer).toBe("2");
+    }
   });
 
   it("blocks role='public' from bypassing schedule gate and key access in verifyTeacherOrProctorBypass", async () => {
@@ -111,7 +112,7 @@ describe("Monitor Solutions & Public Role Bypass Authorization", () => {
     expect(await verifyTeacherOrProctorBypass({ code: "SEC001", proctorToken: "tok-editor" })).toBe(true);
   });
 
-  it("denies unauthenticated monitor and public token in examService.getExamSolutions fallback", async () => {
+  it("denies unauthenticated monitor, public, and viewer tokens while allowing editor token in examService.getExamSolutions fallback", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("edge unavailable"));
     vi.spyOn(supabase, "from").mockReturnValue({
       select: () => ({
@@ -123,9 +124,10 @@ describe("Monitor Solutions & Public Role Bypass Authorization", () => {
 
     expect(await examService.getExamSolutions("SEC001", "monitor")).toBeNull();
     expect(await examService.getExamSolutions("SEC001", "monitor", "tok-public")).toBeNull();
+    expect(await examService.getExamSolutions("SEC001", "monitor", "tok-viewer")).toBeNull();
 
-    const viewerSolutions = await examService.getExamSolutions("SEC001", "monitor", "tok-viewer");
-    expect(viewerSolutions?.q1?.correctAnswer).toBe("2");
+    const editorSolutions = await examService.getExamSolutions("SEC001", "monitor", "tok-editor");
+    expect(editorSolutions?.q1?.correctAnswer).toBe("2");
   });
 
   it("never exposes monitor answer bypass or public role bypass in api/exam-content.ts", () => {

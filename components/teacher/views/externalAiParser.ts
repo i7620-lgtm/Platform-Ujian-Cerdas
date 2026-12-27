@@ -13,6 +13,7 @@ import {
   ensureSpecialQuestionInstruction,
   hasMultiAnswerCueInText,
 } from "../../../utils/questionTypeInstruction";
+import { inferHighestWeightOptionLetter } from "../../../utils/skdCpnsPresets";
 
 export interface ParseResult {
   success: boolean;
@@ -53,6 +54,142 @@ export const extractJsonFromRawText = (rawText: string): string => {
   cleaned = cleaned.replace(/,\s*([\]}])/g, "$1");
 
   return cleaned;
+};
+
+/**
+ * Escapes unescaped LaTeX single-backslash commands inside JSON string literals
+ * (e.g. \frac, \times, \theta, \neq, \beta, \rightarrow, \sqrt, \leq, \geq)
+ * without corrupting already-escaped backslashes (\\), valid JSON escapes (\", \/, \uXXXX),
+ * or normal prose newlines (\n).
+ */
+export const repairInvalidJsonBackslashes = (jsonStr: string): string => {
+  if (!jsonStr || !jsonStr.includes("\\")) return jsonStr;
+
+  const latexEscapeRegexMap: Record<string, RegExp> = {
+    f: /^f(?:rac|orall|lat|rown|box|colorbox)\b/,
+    b: /^b(?:eta|inom|ar|egin|f|m|oldsymbol|ig|igr|igl|igskip|ot|oxed|ullet|ackslash|ecause|etween|mod|race|rack)\b/,
+    t: /^t(?:imes|heta|ext|extbf|extit|extrm|extsf|exttt|an|anh|au|o|riangle|riangleleft|riangleright|op|ilde|iny|herefore|frac|ag)\b/,
+    r: /^r(?:ightarrow|ightleftarrows|ightleftharpoons|ight|ho|m|angle|floor|ceil|ule|el)\b/,
+    n: /^n(?:eq|otin|mid|exists|subseteq|supseteq|abla|parallel|ewline)\b/,
+  };
+  const mathOnlyNRegex = /^n(?:e|ot|eg|u|i)\b/;
+
+  let out = "";
+  let inString = false;
+  let inMath = false;
+
+  for (let i = 0; i < jsonStr.length; i++) {
+    const ch = jsonStr[i];
+
+    if (!inString) {
+      if (ch === '"') {
+        inString = true;
+        inMath = false;
+      }
+      out += ch;
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = false;
+      inMath = false;
+      out += ch;
+      continue;
+    }
+
+    if (ch === "$") {
+      // Handle $$ display math delimiters as a single toggle
+      if (jsonStr[i + 1] === "$") {
+        inMath = !inMath;
+        out += "$$";
+        i++;
+        continue;
+      }
+      // Avoid toggling math mode on standalone currency values like "$5"
+      const nextCh = jsonStr[i + 1] || "";
+      if (inMath || !/\d/.test(nextCh)) {
+        inMath = !inMath;
+      }
+      out += ch;
+      continue;
+    }
+
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+
+    const next = jsonStr[i + 1];
+    if (next === undefined) {
+      out += "\\\\";
+      continue;
+    }
+
+    // Preserve already-escaped backslashes, quotes, and slashes
+    if (next === "\\" || next === '"' || next === "/") {
+      out += ch + next;
+      i++;
+      continue;
+    }
+
+    // Preserve valid \uXXXX unicode escapes; escape invalid \u commands like \underline / \uparrow
+    if (next === "u") {
+      const hex = jsonStr.slice(i + 2, i + 6);
+      if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+        out += jsonStr.slice(i, i + 6);
+        i += 5;
+      } else {
+        out += "\\\\u";
+        i++;
+      }
+      continue;
+    }
+
+    // Track \( ... \) and \[ ... \] math delimiters for single-backslash LaTeX
+    if (next === "(" || next === "[") {
+      inMath = true;
+      out += `\\\\${next}`;
+      i++;
+      continue;
+    }
+    if (next === ")" || next === "]") {
+      inMath = false;
+      out += `\\\\${next}`;
+      i++;
+      continue;
+    }
+
+    // Valid JSON escape letters that can collide with LaTeX commands
+    if (next === "b" || next === "f" || next === "n" || next === "r" || next === "t") {
+      const tail = jsonStr.slice(i + 1);
+      const isLatexCmd =
+        latexEscapeRegexMap[next].test(tail) ||
+        (next === "n" && inMath && mathOnlyNRegex.test(tail));
+      out += isLatexCmd ? `\\\\${next}` : `${ch}${next}`;
+      i++;
+      continue;
+    }
+
+    // Any other single backslash escape (e.g. \sqrt, \leq, \geq, \alpha, \pi, \cdot, \dfrac)
+    // is invalid in JSON, so escape the backslash losslessly.
+    out += `\\\\${next}`;
+    i++;
+  }
+
+  return out;
+};
+
+const parseFiniteWeight = (raw: unknown): number | undefined => {
+  if (raw === undefined || raw === null || typeof raw === "boolean") return undefined;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const normalized = trimmed.replace(",", ".");
+    const parsed = Number(normalized);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
 };
 
 /**
@@ -309,15 +446,25 @@ export const stripDuplicateStatementsFromQuestionText = (
  */
 export const extractAndPurgeListeningScriptFromQuestionText = (
   qText: string,
-  existingScript?: string
+  existingScript?: string,
+  hasMediaAudio?: boolean,
 ): { cleanedText: string; listeningScript?: string } => {
   if (!qText) return { cleanedText: qText, listeningScript: existingScript };
 
   let text = qText;
   let extracted = existingScript ? existingScript.trim() : "";
 
-  // 1. Check for explicit wrapper tags like <div class="listening-script">...</div>
-  const scriptTagMatch = text.match(/<(?:div|p|blockquote)[^>]*(?:listening|audio|dialog|percakapan)[^>]*>([\s\S]*?)<\/(?:div|p|blockquote)>/i);
+  const hasAudioCueInText =
+    /\[AUDIO_STIMULUS\]|<audio\b|naskah\s*(?:listening|menyimak|audio)|listening\s*script|audio\s*script|\b(?:listen\s+to\s+the\s+(?:audio|dialogue|conversation|recording)|simaklah?\s+(?:audio|rekaman)|dengarkan\s+(?:audio|rekaman|percakapan))\b/i.test(
+      text,
+    );
+  const hasAudioContext = Boolean(hasMediaAudio || extracted || hasAudioCueInText);
+
+  // 1. Check for explicit listening/audio wrapper tags like <div class="listening-script">...</div>
+  // (Never strip generic <div class="dialog"> used in reading/TWK/TKP case passages.)
+  const scriptTagMatch = text.match(
+    /<(?:div|p|blockquote)[^>]*(?:listening|audio)[^>]*>([\s\S]*?)<\/(?:div|p|blockquote)>/i,
+  );
   if (scriptTagMatch && scriptTagMatch[1]) {
     if (!extracted) {
       extracted = scriptTagMatch[1].replace(/<[^>]+>/g, "").trim();
@@ -325,23 +472,40 @@ export const extractAndPurgeListeningScriptFromQuestionText = (
     text = text.replace(scriptTagMatch[0], "").trim();
   }
 
-  // 2. Check for explicit headers like "Naskah Listening:" or "Conversation:" or "Dialog:"
-  const headerMatch = text.match(/(?:Naskah\s*(?:Listening|Menyimak|Audio)|Listening\s*Script|Conversation|Dialog(?:ue)?)\s*:\s*\n?([\s\S]*?)(?=\n\s*(?:Pertanyaan|Question|Soal|Pilihlah|\d+\.|$))/i);
+  // 2. Check for explicit audio/listening script headers
+  const explicitHeaderRegex =
+    /(?:Naskah\s*(?:Listening|Menyimak|Audio)|Listening\s*Script|Audio\s*Script|Transcript|Dialogue\s*Script)\s*:\s*\n?([\s\S]*?)(?=\n\s*(?:Pertanyaan|Question|Soal|Pilihlah|\d+\.|$))/i;
+  const headerMatch = text.match(explicitHeaderRegex);
   if (headerMatch && headerMatch[1]) {
     if (!extracted) {
       extracted = headerMatch[1].trim();
     }
     text = text.replace(headerMatch[0], "").trim();
+  } else if (hasAudioContext) {
+    // Only strip generic Conversation:/Dialog: headers when the item actually has audio/listening context
+    const genericHeaderMatch = text.match(
+      /(?:Conversation|Dialog(?:ue)?)\s*:\s*\n?([\s\S]*?)(?=\n\s*(?:Pertanyaan|Question|Soal|Pilihlah|\d+\.|$))/i,
+    );
+    if (genericHeaderMatch && genericHeaderMatch[1]) {
+      if (!extracted) {
+        extracted = genericHeaderMatch[1].trim();
+      }
+      text = text.replace(genericHeaderMatch[0], "").trim();
+    }
   }
 
-  // 3. Check for speaker dialog patterns (e.g., lines starting with Speaker A:, Man:, Woman:, Pria:, Wanita:)
-  const speakerRegex = /(?:^|\n)(?:(?:Speaker\s*[A-Z]|Man|Woman|Boy|Girl|Pria|Wanita|Guru|Siswa|A|B)\s*:\s*.+(?:\n(?:Speaker\s*[A-Z]|Man|Woman|Boy|Girl|Pria|Wanita|Guru|Siswa|A|B)\s*:\s*.+)+)/i;
-  const speakerMatch = text.match(speakerRegex);
-  if (speakerMatch && speakerMatch[0]) {
-    if (!extracted) {
-      extracted = speakerMatch[0].trim();
+  // 3. Only strip multi-line speaker dialog blocks when the question clearly has audio/listening context.
+  // Excludes bare single-letter labels (A:/B:) so TIU Analitis "Benar/Bohong" puzzles stay intact.
+  if (hasAudioContext) {
+    const speakerRegex =
+      /(?:^|\n)(?:(?:Speaker\s*[A-Z]|Man|Woman|Boy|Girl|Pria|Wanita|Guru|Siswa)\s*:\s*.+(?:\n(?:Speaker\s*[A-Z]|Man|Woman|Boy|Girl|Pria|Wanita|Guru|Siswa)\s*:\s*.+)+)/i;
+    const speakerMatch = text.match(speakerRegex);
+    if (speakerMatch && speakerMatch[0]) {
+      if (!extracted) {
+        extracted = speakerMatch[0].trim();
+      }
+      text = text.replace(speakerMatch[0], "").trim();
     }
-    text = text.replace(speakerMatch[0], "").trim();
   }
 
   // Clean excessive empty newlines
@@ -500,7 +664,7 @@ export const parseExternalAiOutput = (
 
     let rawData: any;
     try {
-      rawData = JSON.parse(jsonStr);
+      rawData = JSON.parse(repairInvalidJsonBackslashes(jsonStr));
     } catch (e: any) {
       return {
         success: false,
@@ -531,8 +695,46 @@ export const parseExternalAiOutput = (
     }
 
     itemsArray = itemsArray.filter(
-      (entry): entry is Record<string, any> =>
-        entry !== null && typeof entry === "object" && !Array.isArray(entry),
+      (entry): entry is Record<string, any> => {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+          return false;
+        }
+        const hasText = [entry.questionText, entry.soal, entry.pertanyaan, entry.stimulus].some(
+          (v) => typeof v === "string" && v.trim().length > 0,
+        );
+        const hasStructured =
+          (Array.isArray(entry.options) && entry.options.length > 0) ||
+          (Array.isArray(entry.pilihan) && entry.pilihan.length > 0) ||
+          (Array.isArray(entry.trueFalseRows) && entry.trueFalseRows.length > 0) ||
+          (Array.isArray(entry.pernyataanKategori) && entry.pernyataanKategori.length > 0) ||
+          (Array.isArray(entry.matchingPairs) && entry.matchingPairs.length > 0) ||
+          (Array.isArray(entry.pasangan) && entry.pasangan.length > 0);
+        const hasMedia = [
+          entry.svgContent,
+          entry.svg,
+          entry.diagramSvg,
+          entry.imageUrl,
+          entry.image_url,
+          entry.gambar,
+          entry.audioUrl,
+          entry.audio_url,
+          entry.audioLink,
+          entry.audio,
+          entry.videoUrl,
+          entry.video_url,
+          entry.videoLink,
+          entry.video,
+          entry.listeningScript,
+          entry.listening_script,
+          entry.naskahAudio,
+          entry.naskah_audio,
+          entry.audioScript,
+          entry.transcript,
+          entry.dialogueScript,
+        ].some((v) => typeof v === "string" && v.trim().length > 0) ||
+          Boolean(entry.scene3d || entry.scene_3d || entry.visual3d || entry.model3d);
+        return hasText || hasStructured || hasMedia;
+      },
     );
     if (itemsArray.length === 0) {
       return {
@@ -545,7 +747,7 @@ export const parseExternalAiOutput = (
 
     const parsedQuestions: Question[] = itemsArray.map((item, index) => {
       const qType = normalizeQuestionType(
-        item.questionType || item.bentukSoal || item.tipe,
+        item.questionType || item.type || item.bentukSoal || item.tipe,
         item,
         requestedTypes
       );
@@ -578,16 +780,16 @@ export const parseExternalAiOutput = (
 
         const cleanedOpts = opts.map((opt) => {
           let clean = opt;
-          const match = clean.match(/(?:\[(?:bobot|skor|weight):\s*(\d+(?:\.\d+)?)\]|\((?:bobot|skor|weight):\s*(\d+(?:\.\d+)?)\)|\[(\d+)\])$/i);
+          const match = clean.match(/(?:\[(?:bobot|skor|poin|weight):\s*(\d+(?:[.,]\d+)?)\]|\((?:bobot|skor|poin|weight):\s*(\d+(?:[.,]\d+)?)\)|\[(\d+(?:[.,]\d+)?)\])$/i);
           if (match) {
             foundInlineWeight = true;
-            tempWeights.push(parseFloat(match[1] || match[2] || match[3]));
+            tempWeights.push(parseFiniteWeight(match[1] || match[2] || match[3]) ?? 0);
             clean = clean.substring(0, match.index).trim();
           } else {
-            const leadMatch = clean.match(/^\[(\d+)\]\s*/);
+            const leadMatch = clean.match(/^\[(\d+(?:[.,]\d+)?)\]\s*/);
             if (leadMatch) {
               foundInlineWeight = true;
-              tempWeights.push(parseFloat(leadMatch[1]));
+              tempWeights.push(parseFiniteWeight(leadMatch[1]) ?? 0);
               clean = clean.substring(leadMatch[0].length).trim();
             } else {
               tempWeights.push(0);
@@ -606,46 +808,64 @@ export const parseExternalAiOutput = (
       let tfRows: { text: string; answer: boolean; trueWeight?: number; falseWeight?: number }[] | undefined = undefined;
       if (Array.isArray(item.trueFalseRows)) {
         tfRows = item.trueFalseRows.map((r: any) => {
-          let text = String(r.text || r.pernyataan || "")
+          let text = String(r?.text || r?.statement || r?.pernyataan || r?.teks || "")
             .replace(/^(?:\d+\.|\(\d+\)|\d+\))\s*/, "")
             .trim();
-          let tw = r.trueWeight !== undefined ? Number(r.trueWeight) : (r.bobotBenar !== undefined ? Number(r.bobotBenar) : undefined);
-          let fw = r.falseWeight !== undefined ? Number(r.falseWeight) : (r.bobotSalah !== undefined ? Number(r.bobotSalah) : undefined);
+          const parsedAnswer =
+            r?.answer !== undefined ? parseTrueFalseKey(r.answer) : parseTrueFalseKey(r?.kunci);
+          let tw = parseFiniteWeight(r?.trueWeight) ?? parseFiniteWeight(r?.bobotBenar);
+          let fw = parseFiniteWeight(r?.falseWeight) ?? parseFiniteWeight(r?.bobotSalah);
 
-          const wMatch = text.match(/\[(?:bobot|skor|weight):\s*(\d+(?:\.\d+)?)\]|\((?:bobot|skor|weight):\s*(\d+(?:\.\d+)?)\)/i);
-          if (wMatch && tw === undefined) {
-            const w = parseFloat(wMatch[1] || wMatch[2]);
-            tw = w;
-            fw = 0;
+          const wMatch = text.match(/\[(?:bobot|skor|poin|weight):\s*(\d+(?:[.,]\d+)?)\]|\((?:bobot|skor|poin|weight):\s*(\d+(?:[.,]\d+)?)\)/i);
+          if (wMatch) {
+            const w = parseFiniteWeight(wMatch[1] || wMatch[2]);
+            if (w !== undefined && tw === undefined && fw === undefined) {
+              if (parsedAnswer) {
+                tw = w;
+                fw = 0;
+              } else {
+                tw = 0;
+                fw = w;
+              }
+            }
             text = text.replace(wMatch[0], "").trim();
           }
 
           return {
             text,
-            answer: r.answer !== undefined ? parseTrueFalseKey(r.answer) : parseTrueFalseKey(r.kunci),
+            answer: parsedAnswer,
             trueWeight: tw,
             falseWeight: fw,
           };
         });
       } else if (Array.isArray(item.pernyataanKategori)) {
         tfRows = item.pernyataanKategori.map((r: any) => {
-          let text = String(r.teks || r.text || r.pernyataan || "")
+          let text = String(r?.teks || r?.text || r?.statement || r?.pernyataan || "")
             .replace(/^(?:\d+\.|\(\d+\)|\d+\))\s*/, "")
             .trim();
-          let tw = r.trueWeight !== undefined ? Number(r.trueWeight) : (r.bobotBenar !== undefined ? Number(r.bobotBenar) : undefined);
-          let fw = r.falseWeight !== undefined ? Number(r.falseWeight) : (r.bobotSalah !== undefined ? Number(r.bobotSalah) : undefined);
+          const parsedAnswer =
+            r?.answer !== undefined ? parseTrueFalseKey(r.answer) : parseTrueFalseKey(r?.kunci);
+          let tw = parseFiniteWeight(r?.trueWeight) ?? parseFiniteWeight(r?.bobotBenar);
+          let fw = parseFiniteWeight(r?.falseWeight) ?? parseFiniteWeight(r?.bobotSalah);
 
-          const wMatch = text.match(/\[(?:bobot|skor|weight):\s*(\d+(?:\.\d+)?)\]|\((?:bobot|skor|weight):\s*(\d+(?:\.\d+)?)\)/i);
-          if (wMatch && tw === undefined) {
-            const w = parseFloat(wMatch[1] || wMatch[2]);
-            tw = w;
-            fw = 0;
+          const wMatch = text.match(/\[(?:bobot|skor|poin|weight):\s*(\d+(?:[.,]\d+)?)\]|\((?:bobot|skor|poin|weight):\s*(\d+(?:[.,]\d+)?)\)/i);
+          if (wMatch) {
+            const w = parseFiniteWeight(wMatch[1] || wMatch[2]);
+            if (w !== undefined && tw === undefined && fw === undefined) {
+              if (parsedAnswer) {
+                tw = w;
+                fw = 0;
+              } else {
+                tw = 0;
+                fw = w;
+              }
+            }
             text = text.replace(wMatch[0], "").trim();
           }
 
           return {
             text,
-            answer: r.answer !== undefined ? parseTrueFalseKey(r.answer) : parseTrueFalseKey(r.kunci),
+            answer: parsedAnswer,
             trueWeight: tw,
             falseWeight: fw,
           };
@@ -656,15 +876,15 @@ export const parseExternalAiOutput = (
       let mPairs: { left: string; right: string; weight?: number }[] | undefined = undefined;
       if (Array.isArray(item.matchingPairs)) {
         mPairs = item.matchingPairs.map((p: any) => ({
-          left: String(p.left || p.kiri || "").trim(),
-          right: String(p.right || p.kanan || "").trim(),
-          weight: p.weight !== undefined ? Number(p.weight) : (p.bobot !== undefined ? Number(p.bobot) : 1),
+          left: String(p?.left || p?.kiri || "").trim(),
+          right: String(p?.right || p?.kanan || "").trim(),
+          weight: parseFiniteWeight(p?.weight) ?? parseFiniteWeight(p?.bobot) ?? 1,
         }));
       } else if (Array.isArray(item.pasangan)) {
         mPairs = item.pasangan.map((p: any) => ({
-          left: String(p.kiri || p.left || "").trim(),
-          right: String(p.kanan || p.right || "").trim(),
-          weight: p.weight !== undefined ? Number(p.weight) : (p.bobot !== undefined ? Number(p.bobot) : 1),
+          left: String(p?.kiri || p?.left || "").trim(),
+          right: String(p?.kanan || p?.right || "").trim(),
+          weight: parseFiniteWeight(p?.weight) ?? parseFiniteWeight(p?.bobot) ?? 1,
         }));
       }
 
@@ -727,8 +947,8 @@ export const parseExternalAiOutput = (
       // Questionnaire defaults
       const isQuestionnaire = qType === "QUESTIONNAIRE";
       const qFormat = item.questionnaireFormat || (isQuestionnaire ? "scale" : undefined);
-      const sMin = item.scaleMin !== undefined ? Number(item.scaleMin) : (isQuestionnaire ? 1 : undefined);
-      const sMax = item.scaleMax !== undefined ? Number(item.scaleMax) : (isQuestionnaire ? 5 : undefined);
+      const sMin = parseFiniteWeight(item.scaleMin) ?? (isQuestionnaire ? 1 : undefined);
+      const sMax = parseFiniteWeight(item.scaleMax) ?? (isQuestionnaire ? 5 : undefined);
       const sLabels = Array.isArray(item.scaleLabels) && item.scaleLabels.length >= 2
         ? [String(item.scaleLabels[0]), String(item.scaleLabels[1])] as [string, string]
         : (isQuestionnaire ? ["Sangat Tidak Setuju", "Sangat Setuju"] as [string, string] : undefined);
@@ -749,8 +969,33 @@ export const parseExternalAiOutput = (
         "";
 
       const rawOptWeights = Array.isArray(item.optionWeights)
-        ? item.optionWeights.map((w: any) => Number(w) || 0)
+        ? item.optionWeights.map((w: any) => parseFiniteWeight(w) ?? 0)
         : extractedOptionWeights;
+
+      // Untuk soal pilihan ganda berbobot (misal TKP SKD CPNS 1-5), isi atau sinkronkan kunci
+      // ke opsi berbobot tertinggi bila kunci kosong atau menunjuk ke opsi berbobot lebih rendah.
+      if (
+        qType === "MULTIPLE_CHOICE" &&
+        item.useCustomWeights !== false &&
+        Array.isArray(rawOptWeights) &&
+        rawOptWeights.some((w) => w > 0)
+      ) {
+        const maxWeight = Math.max(...rawOptWeights);
+        const currentKeyIdx = cAnswer
+          ? /^[A-E]$/i.test(cAnswer)
+            ? cAnswer.toUpperCase().charCodeAt(0) - 65
+            : Array.isArray(opts)
+              ? opts.findIndex((o) => cleanCompareText(o) === cleanCompareText(cAnswer))
+              : -1
+          : -1;
+        const currentKeyWeight =
+          currentKeyIdx >= 0 && currentKeyIdx < rawOptWeights.length
+            ? rawOptWeights[currentKeyIdx]
+            : -Infinity;
+        if (!cAnswer || currentKeyWeight < maxWeight) {
+          cAnswer = inferHighestWeightOptionLetter(rawOptWeights);
+        }
+      }
 
       const tfHasExplicitWeights = Array.isArray(tfRows) && tfRows.some(r => r.trueWeight !== undefined || r.falseWeight !== undefined);
       const mPairsHasExplicitWeights = Array.isArray(mPairs) && mPairs.some(p => p.weight !== undefined);
@@ -765,8 +1010,8 @@ export const parseExternalAiOutput = (
       if (qType === "TRUE_FALSE" && hasCustomWeights && Array.isArray(tfRows)) {
         tfRows = tfRows.map(r => ({
           ...r,
-          trueWeight: r.trueWeight !== undefined ? Number(r.trueWeight) : (r.answer ? 1 : 0),
-          falseWeight: r.falseWeight !== undefined ? Number(r.falseWeight) : (r.answer ? 0 : 1),
+          trueWeight: parseFiniteWeight(r.trueWeight) ?? (r.answer ? 1 : 0),
+          falseWeight: parseFiniteWeight(r.falseWeight) ?? (r.answer ? 0 : 1),
         }));
       }
 
@@ -774,15 +1019,13 @@ export const parseExternalAiOutput = (
       if (qType === "MATCHING" && hasCustomWeights && Array.isArray(mPairs)) {
         mPairs = mPairs.map(p => ({
           ...p,
-          weight: p.weight !== undefined ? Number(p.weight) : 1,
+          weight: parseFiniteWeight(p.weight) ?? 1,
         }));
       }
 
       // Base question score weight should default to 1 so option weights drive the scoring
       const finalScoreWeight =
-        item.scoreWeight !== undefined
-          ? Number(item.scoreWeight)
-          : (item.bobot !== undefined ? Number(item.bobot) : 1);
+        parseFiniteWeight(item.scoreWeight) ?? parseFiniteWeight(item.bobot) ?? 1;
 
       // Media handling: Audio, Video, Listening Script, Image
       const rawListening =
@@ -833,8 +1076,12 @@ export const parseExternalAiOutput = (
       if (rawVideoUrlClean && typeof finalQuestionText === "string") {
         finalQuestionText = finalQuestionText.replace(/<(?:video|iframe)[\s\S]*?<\/(?:video|iframe)>|<(?:video|iframe)[^>]*>/gi, "").trim();
       }
-      // Extract dialog from questionText if AI accidentally placed it there, and purge it so students don't see it
-      const listeningPurge = extractAndPurgeListeningScriptFromQuestionText(finalQuestionText, finalListeningScript);
+      // Extract dialog from questionText only when audio/listening context exists
+      const listeningPurge = extractAndPurgeListeningScriptFromQuestionText(
+        finalQuestionText,
+        finalListeningScript,
+        Boolean(finalAudioUrl),
+      );
       finalQuestionText = listeningPurge.cleanedText;
       const safeListeningScript = listeningPurge.listeningScript || finalListeningScript || undefined;
 

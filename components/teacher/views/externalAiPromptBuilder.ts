@@ -1,6 +1,19 @@
 import { QUESTION_TYPE_MARKER_META } from "../../../utils/questionTypeInstruction";
+import {
+  SKD_CPNS_DURATION_DISABILITY_MINUTES,
+  SKD_CPNS_DURATION_MINUTES,
+  SKD_CPNS_SUBTEST_META,
+  computeSkdCpnsDistribution,
+  getDefaultSkdCpnsMaterialIds,
+  getMaterialsForSubtest,
+  getSkdCpnsFocusMeta,
+  getSkdCpnsFormasiMeta,
+  type SkdCpnsFocusProfile,
+  type SkdCpnsFormasi,
+  type SkdCpnsSubtest,
+} from "../../../utils/skdCpnsPresets";
 
-export type AssessmentStandard = "kurikulum_merdeka" | "tka_bskap";
+export type AssessmentStandard = "kurikulum_merdeka" | "tka_bskap" | "skd_cpns";
 export type CognitiveFramework = "TKA" | "BLOOM";
 
 export interface ExternalAiPromptConfig {
@@ -22,11 +35,440 @@ export interface ExternalAiPromptConfig {
   enableScoreWeighting?: boolean; // Pembobotan per jawaban kustom
   defaultScoreWeight?: number; // Nilai default bobot soal (misal 1-5)
   targetModel?: "chatgpt" | "gemini" | "claude" | "deepseek" | "general";
+
+  // Khusus standar SKD CPNS
+  cpnsSubtest?: SkdCpnsSubtest;
+  cpnsSelectedMaterials?: string[];
+  cpnsIncludeLegacyPatterns?: boolean;
+  cpnsFocusProfile?: SkdCpnsFocusProfile;
+  cpnsFormasi?: SkdCpnsFormasi;
 }
 
-export const buildExternalAiPrompt = (config: ExternalAiPromptConfig): string => {
+/**
+ * Modul bersama: aturan format HTML/KaTeX (tanpa markdown) yang berlaku di semua standar.
+ */
+const buildSharedFormattingRules = (): string => `### 🔤 ATURAN WAJIB FORMAT TEKS & TIPOGRAFI (DILARANG MENGGUNAKAN SIMBOL MARKDOWN!):
+1. **DILARANG KERAS** menggunakan simbol markdown seperti tanda bintang (\`**kata**\`, \`*kata*\`) atau garis bawah (\`_kata_\`, \`__kata__\`) untuk memformat teks.
+2. **WAJIB MENGGUNAKAN TAG HTML BAKU:** \`<b>teks</b>\`, \`<i>teks</i>\`, \`<u>teks</u>\`.
+3. Rumus Matematika/KaTeX: Gunakan pasangan tanda dollar \`$...$\` untuk inline math dan \`$$...$$\` untuk baris rumus mandiri.`;
+
+/**
+ * Modul bersama: aturan keunikan & anti-duplikasi antar butir soal.
+ */
+const buildSharedDiversityRules = (contextPhrase: string): string => `### 🌟 ATURAN KEUNIKAN, VARIASI LENGKAP & ANTI-DUPLIKASI SOAL (SANGAT KETAT):
+1. **Variasi Stimulus & Skenario Riil:** Setiap butir soal WAJIB menghadirkan ${contextPhrase} yang berbeda (latar, objek, kasus).
+2. **Variasi Angka & Data Hitung:** DILARANG memakai angka atau rasio yang identik berulang antar soal.
+3. **Variasi Pembuka Soal (Anti-Monoton):** Hindari mengulang frasa klise yang sama pada setiap soal.
+4. **Bebas Kloning:** Seluruh butir soal harus orisinal dan menguji sudut pandang yang beragam.`;
+
+/**
+ * Modul bersama: Visual 2D SVG presisi dengan contoh domain yang dispesifikkan agar tidak tumpang tindih antar standar.
+ */
+const buildVisual2dSection = (
+  standard: AssessmentStandard,
+  isVisual2dActive: boolean,
+  isSmilActive: boolean,
+): string => {
+  if (!isVisual2dActive) return "";
+
+  const isCpns = standard === "skd_cpns";
+  const stimulusTitle = isCpns
+    ? "STRUKTUR BAKU ALUR SOAL DENGAN STIMULUS VISUAL:"
+    : standard === "tka_bskap"
+      ? "STRUKTUR BAKU ALUR SOAL DENGAN STIMULUS (STANDAR TKA):"
+      : "STRUKTUR BAKU ALUR SOAL DENGAN STIMULUS VISUAL:";
+
+  const readerLabel = isCpns ? "peserta" : standard === "tka_bskap" ? "peserta" : "murid";
+  const exampleIntro = isCpns
+    ? `*"Tentukan pola gambar yang tepat untuk mengisi tanda tanya pada kisi 3×3 berikut!"*`
+    : `*"Perhatikan pengumuman/diagram berikut dengan saksama!"*`;
+  const exampleQuestion = isCpns
+    ? `*"Berdasarkan pola baris dan kolom tersebut, gambar yang paling tepat mengisi sel bertanda tanya adalah..."*`
+    : `*"Berdasarkan stimulus tersebut, pernyataan atau jawaban yang paling tepat adalah..."*`;
+
+  const domainFidelity = isCpns
+    ? `6. **FIDELITAS VISUAL KHUSUS SKD CPNS (TIU FIGURAL & DATA):**
+   - **Penalaran Matriks 3×3:** Gambar kisi 3×3 berbingkai tegas (\`stroke="#0F172A"\`, \`stroke-width="2"\`) dengan 8 sel terisi dan 1 sel terakhir bertanda \`?\` besar di tengah. Pola baris/kolom (overlay garis, rotasi bertahap, atau jumlah elemen) WAJIB konsisten secara geometris.
+   - **Serial & Analogi Gambar:** Gambar 4 kotak sejajar + kotak \`?\` (serial) atau \`G1 : G2 = G3 : ?\` (analogi) dengan transformasi akurat (rotasi sudut pasti, pencerminan, tukar bentuk luar-dalam, atau ubah warna hitam/putih).
+   - **Opsi Visual TIU Figural:** Jika pilihan A–E berupa gambar atau deskripsi visual, jelaskan rincian setiap opsi secara presisi dan konsisten dengan gambar stimulus, ATAU tampilkan panel mini berlabel \`A\`–\`E\` rapi di bawah stimulus utama bila seluruh opsi harus diamati secara visual (dengan tetap menulis label pembeda ringkas di array \`"options"\`).
+   - **Tabel Data & Jaring-jaring:** Gunakan \`<table border="1" class="soal-table">\` untuk soal analisis tabel TIU; gunakan garis lipat tegas untuk jaring-jaring kubus (jika pola lama diaktifkan).
+   - **DILARANG** menyisipkan ilustrasi dekoratif tidak relevan pada soal TWK/TKP yang murni berbasis studi kasus teks.`
+    : standard === "tka_bskap"
+      ? `6. **FIDELITAS MATEMATIS & STIMULUS AKADEMIS (TKA):**
+   - **Matematika & Penalaran Kuantitatif:** Besar sudut harus proporsional dengan deskripsi soal (sudut siku-siku diberi kotak siku-siku), garis bantu putus-putus (\`stroke-dasharray="5 4"\`), dan angka label 100% identik dengan teks soal (desimal memakai tanda koma).
+   - **Literasi Membaca:** Poster, infografis, tabel data, atau iklan bergaya editorial padat dengan hierarki judul–subjudul–detail tajam dan mudah dipindai.`
+      : `6. **FIDELITAS VISUAL PER MATA PELAJARAN (KURIKULUM MERDEKA):**
+   - **Matematika & Sains:** Besar sudut harus akurat (sudut tumpul > 90°, siku-siku berkotak), garis bantu putus-putus (\`stroke-dasharray="5 4"\`), angka label identik dengan soal, dan warna semantik pembeda (misal arteri \`#DC2626\`, vena \`#2563EB\`, daun \`#16A34A\`).
+   - **Bahasa:** Poster/iklan/pengumuman bergaya buku teks modern; komik dialog memakai panel jelas dan gelembung ucapan yang muat teks.
+   - **IPS / Sejarah / PPKn / PJOK / Seni:** Timeline horizontal berpanah, peta skematik + kompas mata angin, bagan alir bernomor, denah lapangan berskala, atau garis paranada 5 baris.`;
+
+  const smilNote = isSmilActive
+    ? `### 🎞️ ATURAN ANIMASI BERGERAK SVG (SMIL NATIVE TERVERIFIKASI — AKTIF):
+1. **GUNAKAN SECARA SELEKTIF & RINGAN RAM:** Tambahkan animasi **HANYA pada soal yang proses geraknya membantu pemahaman konsep** (${isCpns ? "misal: peragaan rotasi bertahap atau perpindahan elemen pada TIU Figural" : "misal: perambatan gelombang, ayunan bandul, orbit, rotasi geometri, atau aliran proses"}). Batasi maksimal 2–4 elemen bergerak per SVG dan **JANGAN memakai \`<filter>\` / \`<feDropShadow>\`** di dalam SVG animasi!
+2. **TAG SMIL YANG DIIZINKAN (NATIVE SAJA):** \`<animate>\`, \`<animateTransform>\`, \`<animateMotion>\`, \`<set>\`, dan \`<mpath xlink:href="#idJalur"/>\`. Gunakan \`dur="2.5s"\` s.d. \`"6s"\`, \`repeatCount="indefinite"\`.
+3. **WAJIB TETAP JELAS SAAT DICETAK KE PDF:** Frame \`0s\` harus sudah menampilkan seluruh bentuk, lintasan, dan label secara utuh.
+4. **LARANGAN KEAMANAN MUTLAK:** **DILARANG** memakai \`<script>\`, \`<style>\`, CSS \`@keyframes\`, \`<foreignObject>\`, maupun atribut event (\`onbegin\`, \`onend\`, \`onclick\`, \`onload\`).`
+    : `- **Catatan Animasi 2D:** Buat seluruh SVG dalam bentuk **2D statis** (jangan menyisipkan tag \`<animate>\` atau animasi gerak).`;
+
+  return `### 🖼️ ATURAN DESAIN VISUAL 2D PRESISI & ESTETIS (SVG AKTIF):
+Jika butir soal membutuhkan representasi visual 2D, Anda **WAJIB MENYERTAKAN** kode SVG bermutu tinggi:
+
+1. **${stimulusTitle}**
+   - Alur penulisan butir soal bergambar WAJIB berurutan dari atas ke bawah:
+     1. **Kalimat Pengantar Stimulus** (${exampleIntro}).
+     2. **Stimulus Visual / Penanda \`[STIMULUS]\`** (letakkan kode SVG di properti \`"svgContent"\` dan cantumkan penanda \`[STIMULUS]\` di dalam \`"questionText"\` di antara kalimat pengantar dan kalimat pertanyaan).
+     3. **Kalimat Pertanyaan Inti** (${exampleQuestion}).
+   - **DILARANG KERAS** menempatkan gambar di paling bawah setelah kalimat pertanyaan!
+2. **PENEMPATAN BLOK MANDIRI:**
+   - Simpan kode SVG di properti \`"svgContent"\` (sangat disarankan) ATAU pada baris baru tersendiri di dalam \`"questionText"\` menggantikan \`[STIMULUS]\`.
+   - **DILARANG** menyelipkan tag \`<svg>\` di tengah kalimat (*inline*).
+3. **GRID KANVAS, SAFE ZONE & KONTRAS TEMA:**
+   - Gunakan \`viewBox="0 0 480 320"\` (atau \`"0 0 520 340"\` jika padat) dan \`xmlns="http://www.w3.org/2000/svg"\`.
+   - **SAFE MARGIN WAJIB >= 28px:** Seluruh sudut, panah, dan teks label HARUS berada di dalam area aman \`x: 28..452\` dan \`y: 28..292\`.
+   - **LATAR PUTIH SOLID WAJIB (#FFFFFF):** Awali elemen gambar pertama (tepat setelah \`<defs>\`) dengan \`<rect x="0" y="0" width="480" height="320" fill="#FFFFFF"/>\` agar bebas dari Mode Gelap perangkat ${readerLabel}.
+   - **DILARANG WARNA BERGANTUNG TEMA:** Jangan memakai \`currentColor\`, \`inherit\`, atau \`<text>\` tanpa \`fill\` hex eksplisit berkontras tinggi.
+4. **PUSTAKA \`<defs>\` RINGAN:** Sertakan penanda panah tajam (\`<marker>\`), gradien lembut bila diperlukan, dan bayangan vektor ringan (\`<rect>\` offset abu-abu muda); **hindari** \`<filter>\`/\`<feDropShadow>\` pada SVG beranimasi.
+5. **TIPOGRAFI & ANTI-TUMPANG-TINDIH:** Gunakan \`font-family="system-ui, -apple-system, sans-serif"\`, \`text-anchor\`, \`dominant-baseline="central"\`, halo putih \`paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round"\`, dan jarak antarlabel minimal \`18px\`.
+${domainFidelity}
+
+${smilNote}`;
+};
+
+/**
+ * Modul bersama: Visual 3D Three.js dengan konteks domain terisolasi per standar.
+ */
+const buildVisual3dSection = (
+  standard: AssessmentStandard,
+  isVisual3dActive: boolean,
+  is3dAnimated: boolean,
+): string => {
+  if (!isVisual3dActive) return "";
+
+  const isCpns = standard === "skd_cpns";
+  const useCaseExamples = isCpns
+    ? "**jaring-jaring / susunan kubus, rotasi spasial balok/prisma, atau bangun ruang geometri TIU**"
+    : "**bangun ruang** (kubus/balok/prisma/limas/tabung/kerucut/bola/irisan bidang), **struktur molekul 3D**, **tata surya/gerhana**, **optik/medan magnet 3D**, atau **model anatomi/geologi 3D**";
+
+  const subjectContextHint = isCpns
+    ? `\`"geometry"\` (paling sesuai untuk soal spasial TIU)`
+    : `\`"geometry" | "chemistry" | "physics" | "astronomy" | "biology" | "general"\``;
+
+  const animationBlock = is3dAnimated
+    ? `  - \`animation\` (**DISARANKAN AKTIF** untuk model dinamis): \`{ "type": "rotate_y" | "rotate_x" | "orbit" | "oscillate" | "pulse_scale", "speed": 0.5..2, "amplitude": -2..2, "axis": "x" | "y" | "z", "phase": 0..6.28, "syncGroup": "grup", "orbitRadius": 3 }\`
+- **Aturan Animasi 3D Aktif:** Hidupkan rotasi/gerak yang membantu pengamatan spasial atau aktifkan \`"autoRotate": true\` agar model berputar perlahan.${isCpns ? "" : `\n- **Aturan Gerakan Beriringan 3D:** Jika dua objek bergerak dalam satu siklus yang sama (misal paru-paru & diafragma), beri \`speed\` dan \`syncGroup\` yang sama persis, lalu gunakan \`"phase": 3.1416\` untuk arah berlawanan.`}`
+    : `- **Aturan Visual 3D Statis (WAJIB DIPATUHI):** Setel \`"autoRotate": false\` dan **JANGAN menyertakan properti \`"animation"\`** pada objek mana pun (pengguna tetap dapat memutar kamera secara manual).`;
+
+  return `### 🧊 ATURAN VISUAL 3D INTERAKTIF (${is3dAnimated ? "SKEMA JSON THREE.JS + ANIMASI 3D AKTIF" : "SKEMA JSON THREE.JS MODE STATIS — TANPA ANIMASI"}):
+Karena sakelar **Visual 3D** diaktifkan${is3dAnimated ? " beserta opsi **Animasikan 3D**" : " (dengan opsi **Animasikan 3D NONAKTIF**)"}, untuk butir soal yang membutuhkan pemahaman ruang 3D (contoh: ${useCaseExamples}), sertakan properti \`"visualStimulusType": "scene_3d"\` dan objek \`"scene3d"\` (JANGAN menulis kode JavaScript Three.js!).
+
+**SPESIFIKASI SKEMA JSON \`scene3d\`:**
+- \`title\` (string ringkas) & \`caption\` (keterangan singkat, opsional)
+- \`subjectContext\`: ${subjectContextHint}
+- \`environment\`: \`"studio" | "science_lab" | "solar_space"\`
+- \`background\`: \`"light_studio" | "neutral_grid" | "space_dark"\` (pakai \`"light_studio"\` agar bersih & jelas!)
+- \`autoRotate\`: \`boolean\` (${is3dAnimated ? "`true` boleh digunakan untuk memutar model pelan secara keseluruhan" : "WAJIB `false` atau dihilangkan karena animasi 3D sedang NONAKTIF"})
+- \`camera\`: \`{ "position": [x, y, z], "target": [0, 0, 0], "presets": [{ "label": "Isometrik", "position": [5.5, 4.2, 6.2] }, { "label": "Depan", "position": [0, 1.2, 7.5] }, { "label": "Atas", "position": [0, 8, 0.01] }] }\`
+- \`objects\`: array objek 3D (maksimal 48 objek), tiap objek memiliki \`type\` (\`"box" | "cylinder" | "cone" | "sphere" | "torus" | "prism" | "pyramid" | "capsule" | "tube_curve" | "plane" | "wireframe_edges" | "axis_helper" | "grid_floor" | "vector_arrow" | "orbit_ring"\`), \`position\`, \`rotation\`, \`scale\`, \`dimensions\`, \`material\` (\`preset: "matte" | "glossy" | "metallic" | "glass" | "wood" | "wireframe"\`, \`color\`, \`opacity\`), dan \`showEdges: true\` + \`edgeColor: "#0F172A"\`.
+${animationBlock}
+- \`labels\`: array pin anotasi 3D (maksimal 16 pin) berbentuk \`{ "text": "Sisi A", "position": [x, y, z], "color": "#4F46E5" }\`.
+- **Catatan Cetak PDF:** Sistem otomatis mengubah \`scene3d\` menjadi proyeksi isometrik statis saat dicetak.`;
+};
+
+const buildVisualModeRouter = (
+  standard: AssessmentStandard,
+  isVisual2dActive: boolean,
+  isSmilActive: boolean,
+  isVisual3dActive: boolean,
+  is3dAnimated: boolean,
+): string => {
+  const isCpns = standard === "skd_cpns";
+  if (isVisual2dActive && isVisual3dActive) {
+    return `### 🧭 PANDUAN MEMILIH VISUAL 2D vs VISUAL 3D:
+- Gunakan **Visual 2D (\`svgContent\`${isSmilActive ? " + animasi SMIL" : ", statis"})** untuk: ${isCpns ? "analogi gambar, serial gambar, penalaran matriks 3×3, serta diagram datar TIU" : "grafik, diagram alir, poster, peta datar, koordinat 2D, rangkaian datar, dan bangun datar"}.
+- Gunakan **Visual 3D (\`scene3d\` + \`"visualStimulusType": "scene_3d"\`${is3dAnimated ? " + animasi 3D" : ", statis"})** untuk: ${isCpns ? "visualisasi kubus/jaring-jaring & rotasi bangun ruang TIU" : "bangun ruang 3D, irisan bidang, struktur molekul 3D, tata surya, optik/vektor 3D"}.
+- Pilih **salah satu** jenis visual terbaik pada soal yang memerlukannya (atau tanpa visual jika soal murni teks/tabel HTML).`;
+  }
+  if (!isVisual2dActive && !isVisual3dActive) {
+    return `- **Stimulus Visual:** Fokus pada narasi teks atau tabel HTML terstruktur (\`<table border="1" class="soal-table">...</table>\`). Jangan membuat kode SVG maupun objek \`scene3d\`.`;
+  }
+  if (!isVisual2dActive && isVisual3dActive) {
+    return `- **Stimulus Non-3D:** Gunakan narasi teks atau tabel HTML terstruktur untuk soal yang tidak membutuhkan objek ruang 3D (jangan membuat \`<svg>\` karena Visual 2D nonaktif).`;
+  }
+  return "";
+};
+
+const buildScene3dExampleSnippet = (
+  isVisual2dActive: boolean,
+  isVisual3dActive: boolean,
+  is3dAnimated: boolean,
+  isCpns: boolean,
+): string => {
+  if (isVisual3dActive) {
+    const title = isCpns ? "Model 3D Bangun Ruang TIU" : "Model 3D Bangun Ruang / Konsep";
+    const animPart = is3dAnimated
+      ? `, "animation": { "type": "rotate_y", "speed": 0.5 }`
+      : "";
+    const autoRot = is3dAnimated ? "true" : "false";
+    const caption = is3dAnimated
+      ? "Amati animasi dan putar objek untuk melihat setiap sisi."
+      : "Putar objek secara manual untuk mengamati rusuk dan sisi.";
+    return `,\n    "visualStimulusType": "scene_3d",\n    "scene3d": {\n      "title": "${title}${is3dAnimated ? " (Animasi)" : ""}",\n      "caption": "${caption}",\n      "subjectContext": "geometry",\n      "environment": "studio",\n      "background": "light_studio",\n      "autoRotate": ${autoRot},\n      "objects": [\n        { "type": "box", "position": [0, 0, 0], "dimensions": { "width": 3, "height": 2, "depth": 2 }, "material": { "preset": "glass", "color": "#4F46E5", "opacity": 0.28 }, "showEdges": true, "edgeColor": "#0F172A"${animPart} },\n        { "type": "tube_curve", "dimensions": { "points": [[-1.5, -1, -1], [1.5, 1, 1]], "tube": 0.05 }, "material": { "preset": "glossy", "color": "#DC2626" } }\n      ],\n      "labels": [\n        { "text": "${isCpns ? "Sisi A" : "p = 12 cm"}", "position": [0, -1.25, 1.15], "color": "#1E293B" },\n        { "text": "Diagonal Ruang", "position": [0.2, 0.2, 0.2], "color": "#DC2626" }\n      ]\n    }`;
+  }
+  if (isVisual2dActive) {
+    return `,\n    "visualStimulusType": "ai_svg",\n    "svgContent": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 480 320\\"><defs><marker id=\\"arrow\\" viewBox=\\"0 0 10 10\\" refX=\\"8\\" refY=\\"5\\" markerWidth=\\"6\\" markerHeight=\\"6\\" orient=\\"auto-start-reverse\\"><path d=\\"M 0 1 L 9 5 L 0 9 z\\" fill=\\"#1E293B\\"/></marker></defs><rect x=\\"0\\" y=\\"0\\" width=\\"480\\" height=\\"320\\" rx=\\"14\\" fill=\\"#FFFFFF\\" stroke=\\"#E2E8F0\\" stroke-width=\\"1.5\\"/>...</svg>"`;
+  }
+  return "";
+};
+
+/**
+ * Builder terisolasi penuh khusus standar SKD CPNS (CAT BKN, KepmenPANRB 674/2026).
+ * Nol kebocoran istilah Kurikulum Merdeka maupun TKA BSKAP.
+ */
+const buildSkdCpnsPrompt = (config: ExternalAiPromptConfig): string => {
   const {
-    standard = "kurikulum_merdeka",
+    count = 10,
+    kisiKisi = "",
+    includeVisuals = true,
+    enableVisual2d,
+    enableAnimatedSvg = false,
+    enableVisual3d = false,
+    enableAnimated3d = false,
+    cpnsSubtest = "CAMPURAN",
+    cpnsSelectedMaterials,
+    cpnsIncludeLegacyPatterns = false,
+    cpnsFocusProfile = "STANDAR_CAT",
+    cpnsFormasi = "umum",
+  } = config;
+
+  const isVisual2dActive = enableVisual2d !== undefined ? enableVisual2d : includeVisuals;
+  const isSmilActive = isVisual2dActive && Boolean(enableAnimatedSvg);
+  const isVisual3dActive = Boolean(enableVisual3d);
+  const is3dAnimated = isVisual3dActive && Boolean(enableAnimated3d);
+
+  const dist = computeSkdCpnsDistribution(count, cpnsSubtest);
+  const formasiMeta = getSkdCpnsFormasiMeta(cpnsFormasi);
+  const focusMeta = getSkdCpnsFocusMeta(cpnsFocusProfile);
+
+  const allowedMaterials = getMaterialsForSubtest(cpnsSubtest, cpnsIncludeLegacyPatterns);
+  const fallbackIds = getDefaultSkdCpnsMaterialIds(cpnsSubtest, cpnsIncludeLegacyPatterns);
+  const activeMaterialIds =
+    cpnsSelectedMaterials && cpnsSelectedMaterials.length > 0
+      ? cpnsSelectedMaterials
+      : fallbackIds;
+  const activeMaterials = allowedMaterials.filter((m) => activeMaterialIds.includes(m.id));
+  const materialsToList = activeMaterials.length > 0 ? activeMaterials : allowedMaterials;
+
+  const subtestLabel =
+    cpnsSubtest === "CAMPURAN"
+      ? "Paket Campuran SKD (Proporsi Resmi 30 TWK : 35 TIU : 45 TKP)"
+      : `${SKD_CPNS_SUBTEST_META[cpnsSubtest].shortLabel} — ${SKD_CPNS_SUBTEST_META[cpnsSubtest].fullName}`;
+
+  const distributionLines: string[] = [];
+  if (dist.twk > 0) distributionLines.push(`  - **TWK (Tes Wawasan Kebangsaan):** tepat **${dist.twk} butir** (Benar: 5, Salah/Kosong: 0)`);
+  if (dist.tiu > 0) distributionLines.push(`  - **TIU (Tes Intelegensia Umum):** tepat **${dist.tiu} butir** (Benar: 5, Salah/Kosong: 0)`);
+  if (dist.tkp > 0) distributionLines.push(`  - **TKP (Tes Karakteristik Pribadi):** tepat **${dist.tkp} butir** (Skor berjenjang 1 s.d. 5 per opsi, Kosong: 0)`);
+
+  const groupedMaterials = new Map<string, string[]>();
+  for (const mat of materialsToList) {
+    const list = groupedMaterials.get(mat.group) || [];
+    const badge = mat.tag ? ` [${mat.tag}]` : "";
+    list.push(`  - **${mat.label}${badge}:** ${mat.indicators}`);
+    groupedMaterials.set(mat.group, list);
+  }
+  const materialsBlock = Array.from(groupedMaterials.entries())
+    .map(([group, lines]) => `- **${group}:**\n${lines.join("\n")}`)
+    .join("\n");
+
+  const patternRules: string[] = [];
+  if (dist.twk > 0) {
+    patternRules.push(`### 🇮🇩 ATURAN POLA & KUALITAS SOAL TWK (${dist.twk} butir):
+1. Wajib menggunakan **5 pilihan jawaban (A–E)** dengan **tepat 1 kunci benar** (\`"scoreWeight": 5\`, \`"useCustomWeights": false\`).
+2. Gunakan nama materi resmi terbaru 2026: **Empat Konsensus Kebangsaan** (Pancasila, UUD 1945, NKRI, Bhinneka Tunggal Ika) dan **Bahasa Indonesia** (EYD V & KBBI).
+3. Prioritaskan **studi kasus penerapan** (konflik kepentingan, gratifikasi/UPG/KPK, netralitas ASN, laporan perjalanan dinas *at cost*, anti-hoaks SARA digital, *cyber hygiene*, pasal UUD 1945 & pengamalan sila Pancasila) ketimbang sekadar hafalan tahun mentah.
+4. Untuk materi Bahasa Indonesia, patuhi kaidah **EYD V & KBBI** terbaru (mis. kata baku: *apotek, risiko, analisis, kuartal, prioritas, izin, menyeberangi*; kalimat efektif bebas pleonasme/subjek berpreposisi).`);
+  }
+
+  if (dist.tiu > 0) {
+    patternRules.push(`### 🧠 ATURAN POLA & KUALITAS SOAL TIU (${dist.tiu} butir):
+1. Wajib menggunakan **5 pilihan jawaban (A–E)** dengan **tepat 1 kunci benar** (\`"scoreWeight": 5\`, \`"useCustomWeights": false\`).
+2. **Penalaran Induktif (tipe baru 2026):** Kesimpulan induktif WAJIB bersifat **probabilistik** (*cenderung, kemungkinan besar, paling berpeluang benar*) — **DILARANG** menjadikan kalimat berklaim mutlak (*pasti, tepat, selalu*) sebagai kunci benar!
+3. **Silogisme & Penalaran Analitis:** Pastikan hanya ada **1 simpulan valid secara logika formal** (cek *modus tollens*, kontraposisi \`P→Q ≡ ¬Q→¬P\`, De Morgan, dan verifikasi setiap kendala jadwal/posisi duduk tanpa solusi ganda).
+4. **Perbandingan Kuantitatif (2 & 3 data):** Bila persamaan memiliki dua kemungkinan akar (mis. \`x² = 49\`), kunci yang tepat adalah *"Hubungan tidak dapat ditentukan"*.
+5. **Kecukupan Data (*Data Sufficiency*):** Gunakan 5 opsi baku: (A) Pernyataan (1) saja cukup; (B) Pernyataan (2) saja cukup; (C) Kedua pernyataan bersama-sama cukup; (D) Masing-masing cukup sendiri; (E) Pernyataan (1) dan (2) tidak cukup.
+6. **Berhitung, Deret & Soal Cerita:** Verifikasi ulang setiap perhitungan numerik secara eksak. Pastikan tidak ada ambiguitas pola deret (sertakan suku secukupnya agar pola tunggal).
+7. **Figural:** ${isVisual2dActive ? "Sertakan SVG 2D presisi untuk Analogi Gambar, Penalaran Matriks 3×3 (baru 2026), atau Serial Gambar." : "Gunakan deskripsi verbal-visual yang terstruktur dan jelas karena Visual 2D SVG sedang nonaktif."}
+8. ${cpnsIncludeLegacyPatterns ? "**Pola Lama 2021–2024 AKTIF:** Anda diperbolehkan menyertakan sebagian kecil soal Analogi Kata (2/3 unsur), Ketidaksamaan Gambar, atau Jaring-jaring Kubus sesuai materi terpilih." : "**Fokus Kisi-Kisi 2026:** Jangan membuat soal Analogi Kata maupun Ketidaksamaan Gambar karena sudah diganti oleh Penalaran Induktif dan Penalaran Matriks 3×3."}`);
+  }
+
+  if (dist.tkp > 0) {
+    patternRules.push(`### 🤝 ATURAN POLA & PEMBOBOTAN KHUSUS TKP (${dist.tkp} butir):
+1. Wajib menggunakan **5 pilihan jawaban (A–E)** tanpa ada jawaban yang benar-benar salah (selama dijawab bernilai **1 s.d. 5**, kosong = 0).
+2. **SKEMA BOBOT BERJENJANG WAJIB:**
+   - Setel \`"useCustomWeights": true\` dan \`"scoreWeight": 1\`.
+   - Setel \`"optionWeights"\` berupa array **5 bilangan bulat unik hasil permutasi \`[1, 2, 3, 4, 5]\`** (setiap angka 1, 2, 3, 4, dan 5 muncul tepat sekali!).
+   - **ACAK posisi opsi bernilai 5** di antara A, B, C, D, dan E agar pola jawaban tidak selalu berada di satu huruf!
+   - Setel \`"correctAnswer"\` ke huruf opsi yang memperoleh nilai **5**.
+3. **Kualitas Pengecoh TKP (Realistis & Berjenjang):**
+   - **Skor 5:** Solutif tuntas, proaktif, taat aturan & kewenangan, empatik/komunikatif, kolaboratif, serta berorientasi perbaikan berkelanjutan.
+   - **Skor 4:** Baik dan tepat sasaran, tetapi kurang lengkap (misal belum menindaklanjuti, kurang koordinasi, atau kurang langkah pencegahan).
+   - **Skor 3:** Cukup aman/normatif tetapi pasif atau menunggu arahan.
+   - **Skor 2:** Kurang efektif, defensif ringan, atau menyelesaikan masalah secara sepihak.
+   - **Skor 1:** Menghindari tanggung jawab, melanggar prosedur/etika/netralitas, atau memperburuk konflik.
+   - Hindari opsi skor 1 yang terlalu karikatur/konyol sehingga terlalu mudah ditebak.`);
+  }
+
+  const ruleReferenceLabel = cpnsIncludeLegacyPatterns
+    ? "KepmenPANRB No. 674 Tahun 2026 (+ Opsi Pola Lama 2021–2024 / PermenPANRB 27/2021 & KepmenPANRB 321/2024)"
+    : "KepmenPANRB No. 674 Tahun 2026 (Struktur CAT BKN 110 Soal)";
+
+  const visualInstruction = [
+    buildVisual2dSection("skd_cpns", isVisual2dActive, isSmilActive),
+    buildVisual3dSection("skd_cpns", isVisual3dActive, is3dAnimated),
+    buildVisualModeRouter("skd_cpns", isVisual2dActive, isSmilActive, isVisual3dActive, is3dAnimated),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const visualSnippet = buildScene3dExampleSnippet(
+    isVisual2dActive,
+    isVisual3dActive,
+    is3dAnimated,
+    true,
+  );
+
+  const jsonExamples: string[] = [];
+  if (dist.twk > 0) {
+    jsonExamples.push(`  {
+    "questionText": "Tuliskan studi kasus atau pertanyaan TWK di sini (DILARANG menuliskan pilihan A–E di dalam questionText!).",
+    "questionType": "MULTIPLE_CHOICE",
+    "scoreWeight": 5,
+    "useCustomWeights": false,
+    "options": [
+      "Opsi A",
+      "Opsi B",
+      "Opsi C",
+      "Opsi D",
+      "Opsi E"
+    ],
+    "correctAnswer": "C",
+    "category": "TWK - Integritas",
+    "level": "${focusMeta.label}",
+    "kisiKisi": "TWK | Integritas — Konflik kepentingan dalam pengadaan barang/jasa",
+    "explanation": "Alasan tepat mengapa opsi C benar serta analisis singkat mengapa opsi lain kurang tepat.",
+    "solutionSteps": "Identifikasi nilai kunci -> Uji tiap opsi terhadap aturan/konsep -> Pilih tindakan paling akuntabel.",
+    "hint": "Fokus pada prinsip transparansi dan pencegahan konflik kepentingan."
+  }`);
+  }
+  if (dist.tiu > 0) {
+    const tiuText =
+      isVisual2dActive || isVisual3dActive
+        ? `Perhatikan stimulus berikut dengan saksama!\\n\\n[STIMULUS]\\n\\nBerdasarkan pola tersebut, jawaban yang paling tepat adalah...`
+        : `Tuliskan premis/data numerik/pernyataan TIU di sini (DILARANG menuliskan pilihan A–E di dalam questionText!).`;
+    jsonExamples.push(`  {
+    "questionText": "${tiuText}",
+    "questionType": "MULTIPLE_CHOICE",
+    "scoreWeight": 5,
+    "useCustomWeights": false,
+    "options": [
+      "Opsi A",
+      "Opsi B",
+      "Opsi C",
+      "Opsi D",
+      "Opsi E"
+    ],
+    "correctAnswer": "B"${visualSnippet},
+    "category": "TIU - Numerik",
+    "level": "${focusMeta.label}",
+    "kisiKisi": "TIU | Perbandingan Kuantitatif / Penalaran Induktif / Matriks 3x3",
+    "explanation": "Penjabaran logika atau perhitungan eksak dengan KaTeX $rumus$ hingga memperoleh jawaban B.",
+    "solutionSteps": "Langkah 1: ... Langkah 2: ... Langkah 3: ...",
+    "hint": "Periksa hubungan antarvariabel sebelum melakukan perhitungan panjang."
+  }`);
+  }
+  if (dist.tkp > 0) {
+    jsonExamples.push(`  {
+    "questionText": "Tuliskan situasi kerja ASN untuk TKP di sini (DILARANG menuliskan pilihan A–E di dalam questionText!).",
+    "questionType": "MULTIPLE_CHOICE",
+    "scoreWeight": 1,
+    "useCustomWeights": true,
+    "options": [
+      "Tindakan opsi A",
+      "Tindakan opsi B",
+      "Tindakan opsi C",
+      "Tindakan opsi D",
+      "Tindakan opsi E"
+    ],
+    "optionWeights": [2, 5, 3, 1, 4],
+    "correctAnswer": "B",
+    "category": "TKP - Pelayanan Publik",
+    "level": "${focusMeta.label}",
+    "kisiKisi": "TKP | Pelayanan Publik — Penanganan keluhan & kelompok rentan",
+    "explanation": "Urutan skor: B (5) paling solutif dan empatik; E (4) baik namun kurang langkah tindak lanjut; C (3) normatif pasif; A (2) kurang efektif; D (1) tidak sesuai prosedur.",
+    "solutionSteps": "Bandingkan tiap opsi berdasarkan empati, kepatuhan prosedur, koordinasi, dan ketuntasan solusi.",
+    "hint": "Pilih tindakan paling proaktif, solutif, dan sesuai kewenangan ASN."
+  }`);
+  }
+
+  return `Anda adalah Penyusun Soal Ahli Seleksi Kompetensi Dasar (SKD) CPNS berstandar Computer Assisted Test (CAT) Badan Kepegawaian Negara (BKN), yang menguasai regulasi **${ruleReferenceLabel}** beserta pola evaluasi TWK, TIU, dan TKP.
+
+Tolong buatkan **TOTAL TEPAT ${count} butir soal SKD CPNS** orisinal berkualitas tinggi dengan spesifikasi resmi berikut:
+
+### 📋 SPESIFIKASI PAKET SOAL SKD CPNS:
+- **Standar Acuan:** ${ruleReferenceLabel}
+- **Format Ujian Resmi:** CAT BKN · **5 pilihan jawaban (A–E)** · **Tanpa pengurangan nilai (minus)** · Standar paket penuh 110 soal / ${SKD_CPNS_DURATION_MINUTES} menit (${SKD_CPNS_DURATION_DISABILITY_MINUTES} menit untuk disabilitas sensorik netra) · Skor maks. 550.
+- **Jalur Formasi Acuan Ambang Batas:** ${formasiMeta.label} (${formasiMeta.summary})
+- **Fokus Subtes:** ${subtestLabel}
+- **Distribusi Jumlah Soal Wajib:**
+${distributionLines.join("\n")}
+- **Profil Kedalaman & Pola Soal:** ${focusMeta.label} — ${focusMeta.promptInstruction}
+- **Konfigurasi Stimulus Visual:** Visual 2D SVG (${isVisual2dActive ? "AKTIF" : "NONAKTIF"})${isVisual2dActive ? ` | Animasikan 2D / SMIL (${isSmilActive ? "AKTIF" : "NONAKTIF"})` : ""} | Visual 3D Three.js (${isVisual3dActive ? "AKTIF" : "NONAKTIF"})${isVisual3dActive ? ` | Animasikan 3D (${is3dAnimated ? "AKTIF" : "NONAKTIF"})` : ""}
+${kisiKisi.trim() ? `- **Catatan Tambahan / Indikator Khusus:** ${kisiKisi.trim()}` : ""}
+
+### 🗂️ MATERI & KISI-KISI BAKU SKD CPNS YANG WAJIB DIACU:
+${materialsBlock}
+
+### ⛔ ATURAN KETAT BENTUK SOAL (KHUSUS SKD CPNS CAT BKN):
+1. SEMUA butir soal WAJIB bertipe \`"MULTIPLE_CHOICE"\` dengan **TEPAT 5 pilihan jawaban (A, B, C, D, E)**.
+2. **DILARANG** membuat bentuk soal lain (seperti PG Kompleks, Benar/Salah, Menjodohkan, Isian Singkat, Esai, maupun Kuisioner).
+3. **Kolom \`"category"\` WAJIB** diawali kode subtes (\`"TWK - ..."\`, \`"TIU - ..."\`, atau \`"TKP - ..."\`) agar sistem mudah memetakan dan memvalidasi bobot nilai tiap subtes.
+4. **DILARANG** menuliskan pilihan A–E atau kode kunci/skor di dalam \`"questionText"\`. Seluruh opsi hanya masuk ke array \`"options"\`.
+5. Jangan menambahkan kalimat instruksi seperti *"pilih lebih dari satu jawaban"*.
+
+${patternRules.join("\n\n")}
+
+${buildSharedFormattingRules()}
+
+${buildSharedDiversityRules("skenario tugas ASN, data kasus, atau konteks permasalahan")}
+
+${visualInstruction}
+
+### 💡 ATURAN WAJIB PEMBAHASAN SKD CPNS:
+1. **Setiap butir soal WAJIB menyertakan \`explanation\` dan \`solutionSteps\`.**
+2. Untuk **TWK & TIU:** Uraikan alasan tepat kunci benar (pasal/konsep/EYD V/logika/rumus KaTeX \`$rumus$\`) dan alasan singkat mengapa pengecoh utama salah.
+3. Untuk **TKP:** WAJIB cantumkan **urutan lengkap poin 5 → 4 → 3 → 2 → 1** beserta alasan singkat pembeda setiap opsi!
+
+---
+
+### ⚠️ PETUNJUK FORMAT OUTPUT (SANGAT PENTING):
+Kembalikan HASIL AKHIR berupa **KODE JSON MURNI** di dalam blok kode \`\`\`json ... \`\`\` tanpa kata pengantar atau penutup tambahan, agar langsung terbaca oleh importer.
+
+CONTOH SKEMA JSON KHUSUS SKD CPNS (SESUAI SUBTES TERPILIH):
+
+\`\`\`json
+[
+${jsonExamples.join(",\n")}
+]
+\`\`\`
+
+Pastikan jumlah total tepat **${count} butir** (${dist.twk > 0 ? `TWK: ${dist.twk}` : ""}${dist.twk > 0 && (dist.tiu > 0 || dist.tkp > 0) ? ", " : ""}${dist.tiu > 0 ? `TIU: ${dist.tiu}` : ""}${dist.tiu > 0 && dist.tkp > 0 ? ", " : ""}${dist.tkp > 0 ? `TKP: ${dist.tkp}` : ""}), setiap soal memiliki tepat 5 opsi A–E, pembobotan TWK/TIU = 5 dan TKP = permutasi [1,2,3,4,5], serta tidak ada pola atau angka yang terduplikasi!`;
+};
+
+/**
+ * Builder terisolasi untuk standar Kurikulum Merdeka dan TKA BSKAP (tanpa tumpang tindih).
+ */
+const buildSchoolStandardPrompt = (config: ExternalAiPromptConfig): string => {
+  const {
+    standard,
     subject = "Umum",
     gradeClass = "Kelas 6 SD (Fase C)",
     topic = "Materi Utama",
@@ -43,6 +485,7 @@ export const buildExternalAiPrompt = (config: ExternalAiPromptConfig): string =>
     includeAudioVideo = false,
   } = config;
 
+  const isKm = standard === "kurikulum_merdeka";
   const isVisual2dActive = enableVisual2d !== undefined ? enableVisual2d : includeVisuals;
   const isSmilActive = isVisual2dActive && Boolean(enableAnimatedSvg);
   const isVisual3dActive = Boolean(enableVisual3d);
@@ -57,154 +500,52 @@ export const buildExternalAiPrompt = (config: ExternalAiPromptConfig): string =>
         ? "Level 2 - Penerapan, Level 3 - Penalaran"
         : "C3 - Mengaplikasikan, C4 - Menganalisis";
 
-  const standardIntro =
-    standard === "kurikulum_merdeka"
-      ? `Anda adalah Guru Ahli Pengembang Asesmen Kurikulum Merdeka (Master Item Writer) dari Kementerian Pendidikan Dasar dan Menengah RI, yang bertugas menyusun instrumen asesmen pembelajaran kontekstual berbasis Capaian Pembelajaran (CP), Tujuan Pembelajaran (TP), dan penguatan Profil Pelajar Pancasila.`
-      : `Anda adalah Penulis Soal Ahli Asesmen Nasional (Master Item Writer) dari Kementerian Pendidikan Dasar dan Menengah RI, yang bertugas menyusun soal Tes Kemampuan Akademik (TKA) resmi berstandar nasional sesuai Keputusan Kepala BSKAP No. 047/H/AN/2025.`;
+  const standardIntro = isKm
+    ? `Anda adalah Guru Ahli Pengembang Asesmen Kurikulum Merdeka (Master Item Writer) yang bertugas menyusun instrumen asesmen pembelajaran kontekstual berbasis Capaian Pembelajaran (CP), Tujuan Pembelajaran (TP), dan penguatan Profil Pelajar Pancasila.`
+    : `Anda adalah Penulis Soal Ahli Tes Kemampuan Akademik (TKA) yang bertugas menyusun soal berstandar nasional sesuai Keputusan Kepala BSKAP No. 047/H/AN/2025.`;
 
-  const standardPrinciples =
-    standard === "kurikulum_merdeka"
-      ? `### 🎯 PRINSIP PENYUSUNAN SOAL (KURIKULUM MERDEKA):
-1. Mengukur pemahaman konsep yang bermakna dan keterampilan berpikir kritis/analitis (bukan sekadar menghafal rumus).
-2. Kontekstual & Autentik: Hubungkan soal dengan fenomena kehidupan sehari-hari murid di Indonesia, lingkungan lokal, budaya, atau isu sains/sosial yang realistis.
+  const standardLabel = isKm
+    ? "Kurikulum Merdeka (Capaian Pembelajaran CP/TP)"
+    : "Tes Kemampuan Akademik (TKA) BSKAP No. 047/H/AN/2025";
+
+  const standardPrinciples = isKm
+    ? `### 🎯 PRINSIP PENYUSUNAN SOAL (KURIKULUM MERDEKA):
+1. Mengukur pemahaman konsep bermakna dan keterampilan berpikir kritis/analitis (bukan sekadar menghafal rumus).
+2. Kontekstual & Autentik: Hubungkan soal dengan kehidupan sehari-hari murid di Indonesia, lingkungan lokal, budaya, atau isu sains/sosial yang realistis.
 3. Konstruktif: Soal mendidik, menggunakan bahasa santun, inklusif, dan ramah anak.`
-      : `### 🎯 PRINSIP PENYUSUNAN SOAL (STANDAR TKA BSKAP KEMENDIKDASMEN):
+    : `### 🎯 PRINSIP PENYUSUNAN SOAL (STANDAR TKA BSKAP):
 1. Menguji penalaran akademis tingkat tinggi (HOTS/MOTS kontekstual) dan pemecahan masalah non-rutin.
 2. Mematuhi format baku Pusmendik: Bahasa lugas, stimulus padat, dan kunci jawaban bebas ambiguitas matematis/logika.
 3. Desimal menggunakan tanda koma (misal $0,5$ atau $4\\frac{3}{4}$), satuan baku internasional.`;
 
-  const visual2dSection = isVisual2dActive
-    ? `### 🖼️ ATURAN DESAIN VISUAL 2D PRESISI & ESTETIS (SVG AKTIF):
-Jika butir soal membutuhkan representasi visual 2D (diagram sains, grafik fungsi/Venn, geometri 2D, rangkaian listrik, poster, infografis, komik dialog, peta skematik, garis waktu sejarah, denah lapangan, atau paranada), Anda **WAJIB MENYERTAKAN** kode SVG bermutu editorial buku teks modern:
-
-1. **STRUKTUR BAKU ALUR SOAL DENGAN STIMULUS (STANDAR ASESMEN PUSMENDIK / AKM):**
-   - Alur penulisan butir soal bergambar WAJIB berurutan dari atas ke bawah:
-     1. **Kalimat Pengantar Stimulus** (misal: *"Perhatikan pengumuman/diagram berikut dengan saksama!"*).
-     2. **Stimulus Visual / Penanda \`[STIMULUS]\`** (letakkan kode SVG di properti \`"svgContent"\` dan cantumkan penanda \`[STIMULUS]\` di dalam \`"questionText"\` di antara kalimat pengantar dan kalimat pertanyaan).
-     3. **Kalimat Pertanyaan Inti** (misal: *"Berdasarkan pengumuman tersebut, siapa yang harus dihubungi...?"*).
-   - **DILARANG KERAS** menempatkan gambar di paling bawah setelah kalimat pertanyaan! Siswa harus membaca pengantar, mengamati stimulus visual di posisi tengah, barulah membaca butir pertanyaan yang menanyakan isi stimulus tersebut.
-2. **PENEMPATAN BLOK MANDIRI (WAJIB TERPISAH DARI BARIS KALIMAT):**
-   - Simpan kode SVG di properti \`"svgContent"\` (sangat disarankan) ATAU pada baris baru tersendiri di dalam \`"questionText"\` menggantikan penanda \`[STIMULUS]\` dengan baris kosong pemisah.
-   - **DILARANG KERAS** menyelipkan tag \`<svg>\` di tengah kalimat (*inline*) yang memecah paragraf!
-3. **GRID KANVAS, SAFE ZONE & KONTRAS TEMA (BEBAS DARI MODE TERANG/GELAP PERANGKAT):**
-   - Gunakan \`viewBox="0 0 480 320"\` (atau \`viewBox="0 0 520 340"\` untuk poster/infografis kaya informasi) dan \`xmlns="http://www.w3.org/2000/svg"\`.
-   - **SAFE MARGIN WAJIB >= 28px:** Seluruh titik sudut, panah, dan teks label HARUS berada di dalam area aman \`x: 28..452\` dan \`y: 28..292\` (untuk 480x320) agar tidak pernah terpotong di tepi!
-   - **LATAR PUTIH SOLID WAJIB (#FFFFFF):** Selalu awali elemen gambar pertama di dalam \`<svg>\` (tepat setelah \`<defs>\`) dengan \`<rect x="0" y="0" width="480" height="320" fill="#FFFFFF"/>\` (sesuaikan dengan \`viewBox\`) agar kanvas SVG 100% buram putih dan bebas dari Mode Gelap maupun *Force Dark* perangkat siswa.
-   - **DILARANG WARNA BERGANTUNG TEMA:** JANGAN PERNAH memakai \`fill="currentColor"\`, \`stroke="currentColor"\`, \`fill="inherit"\`, atau membiarkan \`<text>\`/\`<tspan>\` tanpa atribut \`fill\` eksplisit! Setiap \`<text>\`, \`<tspan>\`, dan garis WAJIB memakai kode warna hex eksplisit berkontras tinggi.
-4. **PUSTAKA ESTETIKA \`<defs>\` RINGAN & HEMAT MEMORI:**
-   - Sertakan blok \`<defs>\` berisi:
-     - Gradien lembut (\`<linearGradient>\` / \`<radialGradient>\`) untuk mengisi bidang bangun, tabung, cairan, atau kartu header poster.
-     - Bayangan vektor ringan (\`<rect>\` offset berwarna \`#CBD5E1\`/\`#E2E8F0\` dengan \`opacity="0.45"\`) — **HINDARI** \`<filter>\` / \`<feDropShadow>\` pada SVG yang memiliki animasi gerak SMIL agar tidak memberatkan RAM & CPU HP!
-     - Penanda panah tajam (\`<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#1E293B"/></marker>\`).
-     - Pola grid halus (\`<pattern>\`) bila menggambar bidang koordinat Kartesius atau kertas grafik sains.
-5. **TIPOGRAFI TERHIERARKI & ANTI-TUMPANG-TINDIH LABEL:**
-   - Gunakan \`font-family="system-ui, -apple-system, sans-serif"\`: Judul diagram \`15px–18px\` bold \`fill="#0F172A"\` (atau \`fill="#FFFFFF"\` HANYA jika berada di atas spanduk/kotak berlatar warna gelap/pekat), label ukuran/tabel/isi kartu \`12px–13px\` bold \`fill="#0F172A"\` / \`fill="#1E293B"\`, keterangan sekunder \`11px\` \`fill="#334155"\`. DILARANG memakai warna teks pucat (seperti biru muda, abu-abu muda, atau putih) di atas kartu berlatar putih/biru muda!
-   - Wajib pasang \`text-anchor="middle"|"start"|"end"\` dan \`dominant-baseline="central"\`.
-   - Beri **halo putih** pada teks yang berada di dekat garis atau arsir: \`paint-order="stroke" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round"\`.
-   - Jaga jarak antar teks label minimal \`18px\`. Gunakan garis penunjuk (*leader line*) jika ruang sempit.
-6. **FIDELITAS MATEMATIS & KONTEKSTUAL PER MAPEL:**
-   - **Matematika & Fisika:** Besar sudut pada gambar harus sesuai deskripsi soal (sudut tumpul tampak > 90°, sudut siku-siku diberi kotak siku-siku), garis bantu putus-putus (\`stroke-dasharray="5 4"\`), dan angka label 100% identik dengan teks soal.
-   - **IPA / Biologi / Kimia:** Gambar organ, sel, rantai makanan, rangkaian listrik, katrol, atau alat lab memakai warna semantik pembeda (misal arteri \`#DC2626\`, vena \`#2563EB\`, daun \`#16A34A\`) dengan keterangan bagian jelas di sisi kiri/kanan.
-   - **Bahasa Indonesia & Inggris:** Poster/iklan/pengumuman bergaya kartu editorial modern berbingkai, hierarki judul-subjudul-detail rapi; komik dialog memakai panel jelas & gelembung ucapan (\`<path>\`) dengan teks muat di dalam gelembung.
-   - **IPS / Sejarah / PPKn / PJOK / Seni:** Timeline horizontal berpanah rapi, peta skematik + kompas arah mata angin, bagan alir bernomor, denah lapangan olahraga berskala, atau garis paranada 5 baris akurat.`
-    : "";
-
-  const smilSection = isSmilActive
-    ? `### 🎞️ ATURAN ANIMASI BERGERAK SVG (SMIL NATIVE TERVERIFIKASI — AKTIF):
-Karena fitur **Animasi Bergerak SMIL** diaktifkan:
-1. **GUNAKAN SECARA SELEKTIF & RINGAN RAM:** Tambahkan animasi **HANYA pada soal yang proses geraknya membantu pemahaman konsep** (misal: perambatan gelombang transversal/longitudinal, ayunan bandul/pegas, gerak parabola, aliran peredaran darah/pernapasan, orbit planet, rotasi/translasi geometri, aliran arus listrik, atau putaran katrol/roda gigi). Batasi elemen yang dianimasikan agar tetap ringkas (maksimal 2–4 elemen bergerak per SVG) dan **JANGAN memakai \`<filter>\` / \`<feDropShadow>\`** di dalam SVG animasi!
-2. **TAG SMIL YANG DIIZINKAN (NATIVE SAJA):**
-   - Gunakan HANYA elemen SMIL terverifikasi di dalam \`<svg>\`: \`<animate>\`, \`<animateTransform>\`, \`<animateMotion>\`, \`<set>\`, dan \`<mpath xlink:href="#idJalur"/>\`.
-   - Gunakan durasi nyaman (\`dur="2.5s"\` s.d. \`dur="6s"\`), \`repeatCount="indefinite"\`, dan gerakan halus (\`calcMode="spline"\` atau \`linear\`).
-3. **WAJIB TETAP JELAS SAAT DICETAK KE PDF:**
-   - Pastikan posisi awal (frame \`0s\`) sudah menampilkan objek utama, panah lintasan putus-putus, dan seluruh label dengan lengkap—karena saat soal dicetak ke PDF, animasi akan dibekukan statis.
-4. **LARANGAN KEAMANAN MUTLAK:**
-   - **DILARANG KERAS** memakai \`<script>\`, \`<style>\`, CSS \`@keyframes\`, \`<foreignObject>\`, maupun atribut event seperti \`onbegin\`, \`onend\`, \`onrepeat\`, \`onclick\`, atau \`onload\`.`
-    : isVisual2dActive
-      ? `- **Catatan Animasi 2D:** Buat seluruh SVG dalam bentuk **2D statis** (jangan menyisipkan tag \`<animate>\` atau animasi gerak).`
-      : "";
-
-  const visual3dSection = isVisual3dActive
-    ? `### 🧊 ATURAN VISUAL 3D INTERAKTIF (${is3dAnimated ? "SKEMA JSON THREE.JS + ANIMASI 3D AKTIF" : "SKEMA JSON THREE.JS MODE STATIS — TANPA ANIMASI"}):
-Karena sakelar **Visual 3D** diaktifkan${is3dAnimated ? " beserta opsi **Animasikan 3D**" : " (dengan opsi **Animasikan 3D NONAKTIF**)"}, untuk butir soal yang membutuhkan pemahaman ruang 3D (contoh: **bangun ruang** kubus/balok/prisma/limas/tabung/kerucut/bola/bangun gabungan/irisan bidang, **struktur molekul 3D** seperti $H_2O$/$CH_4$/$CO_2$, **tata surya/gerhana**, **optik/medan magnet 3D**, atau **model anatomi/geologi 3D**), Anda **WAJIB** menyertakan properti \`"visualStimulusType": "scene_3d"\` dan objek \`"scene3d"\` (JANGAN menulis kode JavaScript Three.js!).
-
-**SPESIFIKASI SKEMA JSON \`scene3d\`:**
-- \`title\` (string ringkas) & \`caption\` (keterangan singkat, opsional)
-- \`subjectContext\`: \`"geometry" | "chemistry" | "physics" | "astronomy" | "biology" | "general"\`
-- \`environment\`: \`"studio" | "science_lab" | "solar_space"\`
-- \`background\`: \`"light_studio" | "neutral_grid" | "space_dark"\` (pakai \`"light_studio"\` untuk Matematika/Kimia/Biologi agar bersih & jelas!)
-- \`autoRotate\`: \`boolean\` (${is3dAnimated ? "`true` boleh digunakan untuk memutar model pelan secara keseluruhan jika tidak ada animasi objek khusus, atau `false` bila fokus pada animasi bagian tertentu" : "WAJIB `false` atau dihilangkan karena animasi 3D sedang NONAKTIF"})
-- \`camera\`: \`{ "position": [x, y, z], "target": [0, 0, 0], "presets": [{ "label": "Isometrik", "position": [5.5, 4.2, 6.2] }, { "label": "Depan", "position": [0, 1.2, 7.5] }, { "label": "Atas", "position": [0, 8, 0.01] }] }\`
-- \`objects\`: array objek 3D (maksimal 48 objek), tiap objek memiliki:
-  - \`type\`: salah satu dari \`"box" | "cylinder" | "cone" | "sphere" | "torus" | "prism" | "pyramid" | "capsule" | "tube_curve" | "plane" | "wireframe_edges" | "axis_helper" | "grid_floor" | "vector_arrow" | "orbit_ring"\`
-  - \`position\`: \`[x, y, z]\`, \`rotation\`: \`[rx, ry, rz]\` (radian), \`scale\`: \`[sx, sy, sz]\`
-  - \`dimensions\`: sesuaikan dengan tipe (\`width, height, depth\` untuk \`box/plane/wireframe_edges\`; \`radius, radiusTop, radiusBottom, height, sides\` untuk \`cylinder/prism/cone/pyramid\`; \`radius, tube\` untuk \`sphere/torus\`; \`points: [[x,y,z], ...], tube\` untuk \`tube_curve\`; \`direction: [dx,dy,dz], length\` untuk \`vector_arrow\`)
-  - \`material\`: \`{ "preset": "matte" | "glossy" | "metallic" | "glass" | "wood" | "wireframe", "color": "#HEX", "opacity": 0.08..1 }\`
-  - \`showEdges\`: \`true\` & \`edgeColor\`: \`"#0F172A"\` (sangat disarankan pada \`box/prism/pyramid\` geometri!)
-${
-  is3dAnimated
-    ? `  - \`animation\` (**DISARANKAN AKTIF** untuk model dinamis): \`{ "type": "rotate_y" | "rotate_x" | "orbit" | "oscillate" | "pulse_scale", "speed": 0.5..2, "amplitude": -2..2, "axis": "x" | "y" | "z", "phase": 0..6.28, "syncGroup": "napas", "orbitRadius": 3 }\`
-- **Aturan Animasi 3D Aktif:** Karena tombol **Animasikan** untuk Visual 3D aktif, hidupkan simulasi 3D pada materi yang membutuhkan gerak (misal: rotasi benda/planet, orbit tata surya, osilasi bandul/gelombang, denyut/gerak mekanik) atau aktifkan \`"autoRotate": true\` agar model bangun ruang/molekul berputar perlahan untuk diamati dari segala sisi.
-- **Aturan Gerakan Beriringan 3D (WAJIB UNTUK MODEL MEKANIK/BIOLOGI):** Jika dua objek atau lebih bergerak dalam satu siklus yang sama (misal **paru-paru & diafragma saat bernapas**, katup jantung & aliran, atau piston & gas), **WAJIB beri \`speed\` dan \`syncGroup\` yang sama persis**, dan gunakan \`"phase": 3.1416\` (atau \`amplitude\` negatif) untuk gerakan yang berlawanan arah dalam siklus yang sama (contoh: paru-paru \`pulse_scale\` dengan \`speed: 1, phase: 0\` mengembang bersamaan saat diafragma \`oscillate\` dengan \`axis: "y", speed: 1, phase: 3.1416\` bergerak turun)!`
-    : `- **Aturan Visual 3D Statis (WAJIB DIPATUHI):** Karena tombol **Animasikan** untuk Visual 3D **TIDAK** diaktifkan, buatlah model 3D dalam keadaan **DIAM / STATIS**: setel \`"autoRotate": false\` dan **JANGAN menyertakan properti \`"animation"\`** pada objek mana pun (siswa tetap dapat memutar dan memperbesar model secara manual menggunakan kontrol kamera interaktif).`
-}
-- \`labels\`: array pin anotasi 3D (maksimal 16 pin) berbentuk \`{ "text": "12 cm", "position": [x, y, z], "color": "#4F46E5" }\` yang menempel pada titik sudut, rusuk, atau atom yang relevan!
-- **Tips Akurasi 3D:** Untuk bangun ruang matematika (mis. diagonal ruang, tinggi limas, atau irisan bidang), gunakan material \`"glass"\` (\`opacity: 0.28\`) + \`"showEdges": true\` pada bangun luar dan \`"tube_curve"\` atau \`"vector_arrow"\` berwarna kontras di bagian dalam agar garis/bidang dalam terlihat menembus bangun!
-- **Catatan Cetak PDF:** Sistem akan otomatis mengubah \`scene3d\` menjadi proyeksi isometrik statis saat dicetak ke PDF.`
-    : "";
-
-  const visualModeRouter =
-    isVisual2dActive && isVisual3dActive
-      ? `### 🧭 PANDUAN MEMILIH VISUAL 2D vs VISUAL 3D:
-- Gunakan **Visual 2D (\`svgContent\` / blok \`<svg>\`${isSmilActive ? " + animasi gerak SMIL" : ", gambar 2D statis tanpa animasi"})** untuk: grafik, diagram alir, poster, komik, peta datar, bidang koordinat 2D, rangkaian listrik datar, dan bangun datar.
-- Gunakan **Visual 3D (\`scene3d\` + \`"visualStimulusType": "scene_3d"\`${is3dAnimated ? " + animasi gerak 3D" : ", model 3D statis tanpa animasi"})** untuk: bangun ruang 3D, irisan bangun ruang, jaring/susunan kubus, struktur molekul 3D, sistem tata surya, optik/vektor 3D, dan model ruang anatomi/fisika.
-- Pilih **salah satu** jenis visual terbaik pada setiap soal (atau tanpa visual jika soal murni wacana/tabel HTML).`
-      : !isVisual2dActive && !isVisual3dActive
-        ? `- **Stimulus Visual:** Fokus pada narasi teks kontekstual yang kuat atau tabel HTML terstruktur (\`<table border="1" class="soal-table">...</table>\`). Jangan membuat kode SVG maupun objek \`scene3d\`.`
-        : !isVisual2dActive && isVisual3dActive
-          ? `- **Stimulus Non-3D:** Gunakan narasi teks kontekstual atau tabel HTML terstruktur untuk soal yang tidak membutuhkan objek ruang 3D (jangan membuat \`<svg>\` karena sakelar Visual 2D tidak aktif).`
-          : "";
-
-  const visualInstruction = [visual2dSection, smilSection, visual3dSection, visualModeRouter]
+  const visualInstruction = [
+    buildVisual2dSection(standard, isVisual2dActive, isSmilActive),
+    buildVisual3dSection(standard, isVisual3dActive, is3dAnimated),
+    buildVisualModeRouter(standard, isVisual2dActive, isSmilActive, isVisual3dActive, is3dAnimated),
+  ]
     .filter(Boolean)
     .join("\n\n");
 
   const isLanguageOrArts = /bahasa|inggris|indonesia|seni|listening|menyimak/i.test(subject + " " + topic);
   const audioVideoInstruction = (includeAudioVideo || isLanguageOrArts)
     ? `### 🎧 ATURAN KETAT SOAL MENYIMAK (AUDIO LISTENING COMPREHENSION):
-Karena opsi audio/listening aktif atau materi pelajaran berkaitan dengan keterampilan menyimak/bahasa:
+Karena opsi audio/listening aktif atau materi berkaitan dengan keterampilan menyimak/bahasa:
 1. **PENENTUAN POSISI AUDIO DI BARIS SOAL (\`[AUDIO_STIMULUS]\`):**
-   - Anda dapat menentukan letak penyematan pemutar audio pada baris soal tertentu di dalam \`questionText\` menggunakan penanda \`[AUDIO_STIMULUS]\`.
-   - Contoh isi \`questionText\`:
-     *"Dengarkan audio percakapan berikut secara seksama!\\n\\n[AUDIO_STIMULUS]\\n\\nWhat is the main topic discussed by the speakers?"*
-2. **DILARANG KERAS MENULISKAN NASKAH DI questionText (SANGAT KRUSIAL):**
-   - **DILARANG KERAS** menuliskan teks naskah percakapan, transkrip dialog (seperti "Speaker A: ... Speaker B: ..."), monolog, atau bacaan listening di dalam kolom \`questionText\`!
-3. **NASKAH AUDIO WAJIB DISIMPAN EKSKLUSIF DI listeningScript:**
-   - Seluruh teks percakapan atau monolog **WAJIB dimasukkan ke dalam properti \`"listeningScript"\`**.
-4. **Tautan Media Opsional (\`audioUrl\` / \`videoUrl\`):**
-   - Isi string kosong \`""\` jika tidak memiliki tautan berkas audio/video publik langsung.\n`
+   - Tentukan letak pemutar audio di dalam \`questionText\` menggunakan penanda \`[AUDIO_STIMULUS]\`.
+   - Contoh: *"Dengarkan audio percakapan berikut secara seksama!\\n\\n[AUDIO_STIMULUS]\\n\\nWhat is the main topic discussed by the speakers?"*
+2. **DILARANG KERAS MENULISKAN NASKAH DI questionText:**
+   - Jangan menuliskan transkrip dialog (seperti "Speaker A: ... Speaker B: ...") di dalam \`questionText\`.
+3. **NASKAH AUDIO WAJIB DISIMPAN EKSKLUSIF DI \`"listeningScript"\`.**
+4. **Tautan Media Opsional (\`audioUrl\` / \`videoUrl\`):** Isi string kosong \`""\` jika tidak memiliki tautan berkas audio/video publik langsung.\n`
     : "";
 
   const structureAndAntiDuplicationRules = `### 🚫 ATURAN KETAT STRUKTUR TEKS SOAL & ANTI-DUPLIKASI (SANGAT PENTING):
 1. **DILARANG KERAS MENULISKAN OPSI JAWABAN (A, B, C, D) DI DALAM questionText:**
-   - Pada soal Pilihan Ganda & Pilihan Ganda Kompleks: Kolom \`questionText\` HANYA berisi narasi stimulus, gambar/tabel, dan kalimat pertanyaan penutup. Seluruh teks opsi HANYA dimasukkan ke dalam array \`options\`.
+   - Pada soal Pilihan Ganda & Pilihan Ganda Kompleks: \`questionText\` HANYA berisi narasi stimulus, gambar/tabel, dan kalimat pertanyaan penutup. Seluruh opsi HANYA masuk ke array \`options\`.
 2. **DILARANG KERAS MENULISKAN BUTIR PERNYATAAN (1, 2, 3...) DI DALAM questionText UNTUK SOAL BENAR/SALAH:**
-   - Pada soal Benar/Salah (\`TRUE_FALSE\`): Seluruh butir pernyataan HANYA dimasukkan ke dalam array \`trueFalseRows\`.
-3. **DILARANG KERAS MENULISKAN TEKS DIALOG LISTENING DI DALAM questionText:**
-   - Pada soal menyimak/listening: Transkrip WAJIB disimpan di properti terpisah \`"listeningScript"\`.
-4. **KONSISTENSI NOTASI MATEMATIKA & SATUAN:**
+   - Seluruh butir pernyataan HANYA dimasukkan ke dalam array \`trueFalseRows\`.
+${includeAudioVideo || isLanguageOrArts ? "3. **DILARANG KERAS MENULISKAN TEKS DIALOG LISTENING DI DALAM questionText:** Transkrip WAJIB disimpan di `\"listeningScript\"`.\n4." : "3."} **KONSISTENSI NOTASI MATEMATIKA & SATUAN:**
    - Gunakan format KaTeX yang konsisten antara badan soal, visual, dan opsi jawaban.`;
-
-  const formattingRules = `### 🔤 ATURAN WAJIB FORMAT TEKS & TIPOGRAFI (DILARANG MENGGUNAKAN SIMBOL MARKDOWN!):
-1. **DILARANG KERAS** menggunakan simbol markdown seperti tanda bintang (\`**kata**\`, \`*kata*\`) atau garis bawah (\`_kata_\`, \`__kata__\`) untuk memformat teks.
-2. **WAJIB MENGGUNAKAN TAG HTML BAKU:** \`<b>teks</b>\`, \`<i>teks</i>\`, \`<u>teks</u>\`.
-3. Rumus Matematika/KaTeX: Gunakan pasangan tanda dollar \`$...$\` untuk inline math dan \`$$...$$\` untuk baris rumus mandiri.`;
-
-  const diversityRules = `### 🌟 ATURAN KEUNIKAN, VARIASI LENGKAP & ANTI-DUPLIKASI SOAL (SANGAT KETAT):
-1. **Variasi Stimulus & Skenario Riil:** Setiap butir soal WAJIB menghadirkan konteks kehidupan nyata yang berbeda (latar, objek, studi kasus).
-2. **Variasi Angka & Data Hitung:** DILARANG memakai angka atau rasio yang identik berulang antar soal.
-3. **Variasi Pembuka Soal (Anti-Monoton):** Hindari mengulang frasa klise yang sama pada setiap soal.
-4. **Bebas Kloning:** Seluruh butir soal harus orisinal dan menguji sudut pandang kognitif yang beragam.`;
 
   const hasPgTunggal = validTypes.includes("Pilihan Ganda");
   const hasPgKompleks = validTypes.includes("Pilihan Ganda Kompleks");
@@ -231,34 +572,20 @@ Karena opsi audio/listening aktif atau materi pelajaran berkaitan dengan keteram
   }
 
   const markerRuleLines: string[] = [];
-  if (hasPgTunggal) {
-    markerRuleLines.push(`- **\`MULTIPLE_CHOICE\`:** ${QUESTION_TYPE_MARKER_META.MULTIPLE_CHOICE.promptRule}`);
-  }
-  if (hasPgKompleks) {
-    markerRuleLines.push(`- **\`COMPLEX_MULTIPLE_CHOICE\`:** ${QUESTION_TYPE_MARKER_META.COMPLEX_MULTIPLE_CHOICE.promptRule}`);
-  }
-  if (hasBenarSalah) {
-    markerRuleLines.push(`- **\`TRUE_FALSE\`:** ${QUESTION_TYPE_MARKER_META.TRUE_FALSE.promptRule}`);
-  }
-  if (hasMenjodohkan) {
-    markerRuleLines.push(`- **\`MATCHING\`:** ${QUESTION_TYPE_MARKER_META.MATCHING.promptRule}`);
-  }
-  if (hasIsian) {
-    markerRuleLines.push(`- **\`FILL_IN_THE_BLANK\`:** ${QUESTION_TYPE_MARKER_META.FILL_IN_THE_BLANK.promptRule}`);
-  }
-  if (hasEsai) {
-    markerRuleLines.push(`- **\`ESSAY\`:** ${QUESTION_TYPE_MARKER_META.ESSAY.promptRule}`);
-  }
-  if (hasKuisioner) {
-    markerRuleLines.push(`- **\`QUESTIONNAIRE\`:** ${QUESTION_TYPE_MARKER_META.QUESTIONNAIRE.promptRule}`);
-  }
+  if (hasPgTunggal) markerRuleLines.push(`- **\`MULTIPLE_CHOICE\`:** ${QUESTION_TYPE_MARKER_META.MULTIPLE_CHOICE.promptRule}`);
+  if (hasPgKompleks) markerRuleLines.push(`- **\`COMPLEX_MULTIPLE_CHOICE\`:** ${QUESTION_TYPE_MARKER_META.COMPLEX_MULTIPLE_CHOICE.promptRule}`);
+  if (hasBenarSalah) markerRuleLines.push(`- **\`TRUE_FALSE\`:** ${QUESTION_TYPE_MARKER_META.TRUE_FALSE.promptRule}`);
+  if (hasMenjodohkan) markerRuleLines.push(`- **\`MATCHING\`:** ${QUESTION_TYPE_MARKER_META.MATCHING.promptRule}`);
+  if (hasIsian) markerRuleLines.push(`- **\`FILL_IN_THE_BLANK\`:** ${QUESTION_TYPE_MARKER_META.FILL_IN_THE_BLANK.promptRule}`);
+  if (hasEsai) markerRuleLines.push(`- **\`ESSAY\`:** ${QUESTION_TYPE_MARKER_META.ESSAY.promptRule}`);
+  if (hasKuisioner) markerRuleLines.push(`- **\`QUESTIONNAIRE\`:** ${QUESTION_TYPE_MARKER_META.QUESTIONNAIRE.promptRule}`);
 
   const specialTypeTaggingRules =
     markerRuleLines.length > 0
       ? `### 🏷️ ATURAN PENANDAAN & TEKS KHUSUS TIAP BENTUK SOAL (WAJIB DIPATUHI):
-Agar sistem impor dan siswa langsung mengenali soal khusus, beri penanda tipe yang tepat dan **WAJIB tuliskan teks instruksi khusus di akhir \`questionText\`** memakai tag \`<i>(...)</i>\` (bukan di \`hint\`, karena \`hint\` bisa disembunyikan guru). Anda juga boleh mengisi properti opsional \`"questionInstruction"\` tanpa tanda kurung:
+Agar sistem impor dan peserta ujian langsung mengenali soal khusus, beri penanda tipe yang tepat dan **WAJIB tuliskan teks instruksi khusus di akhir \`questionText\`** memakai tag \`<i>(...)</i>\` (bukan di \`hint\`). Anda juga boleh mengisi properti opsional \`"questionInstruction"\` tanpa tanda kurung:
 ${markerRuleLines.join("\n")}
-- **Catatan Penting:** Jangan menaruh tag kurung siku mentah seperti \`[PGK]\` di dalam kalimat untuk siswa; gunakan kolom \`"questionType"\` dan kalimat instruksi \`<i>(...)</i>\` di atas.`
+- **Catatan Penting:** Jangan menaruh tag kurung siku mentah seperti \`[PGK]\` di dalam kalimat; gunakan kolom \`"questionType"\` dan kalimat instruksi \`<i>(...)</i>\` di atas.`
       : "";
 
   const weightingRules = config.enableScoreWeighting
@@ -266,13 +593,12 @@ ${markerRuleLines.join("\n")}
 Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Kuisioner), \`"trueWeight"/"falseWeight"\` (untuk Benar/Salah), atau \`"weight"\` per pasangan (untuk Menjodohkan), dengan \`"scoreWeight": 1\`.\n`
     : "";
 
-  const scene3dExampleSnippet = isVisual3dActive
-    ? is3dAnimated
-      ? `,\n    "visualStimulusType": "scene_3d",\n    "scene3d": {\n      "title": "Model 3D Bangun Ruang / Konsep (Animasi)",\n      "caption": "Amati animasi dan putar objek untuk melihat setiap sisi.",\n      "subjectContext": "geometry",\n      "environment": "studio",\n      "background": "light_studio",\n      "autoRotate": true,\n      "objects": [\n        { "type": "box", "position": [0, 0, 0], "dimensions": { "width": 3, "height": 2, "depth": 2 }, "material": { "preset": "glass", "color": "#4F46E5", "opacity": 0.28 }, "showEdges": true, "edgeColor": "#0F172A", "animation": { "type": "rotate_y", "speed": 0.5 } },\n        { "type": "tube_curve", "dimensions": { "points": [[-1.5, -1, -1], [1.5, 1, 1]], "tube": 0.05 }, "material": { "preset": "glossy", "color": "#DC2626" } }\n      ],\n      "labels": [\n        { "text": "p = 12 cm", "position": [0, -1.25, 1.15], "color": "#1E293B" },\n        { "text": "Diagonal Ruang", "position": [0.2, 0.2, 0.2], "color": "#DC2626" }\n      ]\n    }`
-      : `,\n    "visualStimulusType": "scene_3d",\n    "scene3d": {\n      "title": "Model 3D Bangun Ruang / Konsep",\n      "caption": "Putar objek secara manual untuk mengamati rusuk dan ukuran.",\n      "subjectContext": "geometry",\n      "environment": "studio",\n      "background": "light_studio",\n      "autoRotate": false,\n      "objects": [\n        { "type": "box", "position": [0, 0, 0], "dimensions": { "width": 3, "height": 2, "depth": 2 }, "material": { "preset": "glass", "color": "#4F46E5", "opacity": 0.28 }, "showEdges": true, "edgeColor": "#0F172A" },\n        { "type": "tube_curve", "dimensions": { "points": [[-1.5, -1, -1], [1.5, 1, 1]], "tube": 0.05 }, "material": { "preset": "glossy", "color": "#DC2626" } }\n      ],\n      "labels": [\n        { "text": "p = 12 cm", "position": [0, -1.25, 1.15], "color": "#1E293B" },\n        { "text": "Diagonal Ruang", "position": [0.2, 0.2, 0.2], "color": "#DC2626" }\n      ]\n    }`
-    : isVisual2dActive
-      ? `,\n    "visualStimulusType": "ai_svg",\n    "svgContent": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 480 320\\"><defs><linearGradient id=\\"g1\\" x1=\\"0\\" y1=\\"0\\" x2=\\"0\\" y2=\\"1\\"><stop offset=\\"0%\\" stop-color=\\"#EEF2FF\\"/><stop offset=\\"100%\\" stop-color=\\"#C7D2FE\\"/></linearGradient></defs><rect x=\\"0\\" y=\\"0\\" width=\\"480\\" height=\\"320\\" rx=\\"14\\" fill=\\"#FFFFFF\\" stroke=\\"#E2E8F0\\" stroke-width=\\"1.5\\"/>...</svg>"`
-      : "";
+  const visualSnippet = buildScene3dExampleSnippet(
+    isVisual2dActive,
+    isVisual3dActive,
+    is3dAnimated,
+    false,
+  );
 
   const jsonExamples: string[] = [];
 
@@ -280,6 +606,11 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
     const defaultPgText = isVisual2dActive || isVisual3dActive
       ? `Perhatikan stimulus visual berikut dengan saksama!\\n\\n[STIMULUS]\\n\\nBerdasarkan stimulus tersebut, pernyataan atau jawaban yang paling tepat adalah ....`
       : `Tuliskan stimulus narasi & pertanyaan penutup di sini (DILARANG menuliskan pilihan A, B, C, D di sini!).`;
+
+    const audioFields =
+      includeAudioVideo || isLanguageOrArts
+        ? `,\n    "listeningScript": "",\n    "audioUrl": "",\n    "videoUrl": ""`
+        : "";
 
     jsonExamples.push(`  {
     "questionText": "${defaultPgText}",
@@ -293,16 +624,13 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
     ],
     "correctAnswer": "A",
     "useCustomWeights": ${config.enableScoreWeighting ? "true" : "false"},
-    "optionWeights": [4, 3, 2, 1]${scene3dExampleSnippet},
-    "listeningScript": "",
-    "audioUrl": "",
-    "videoUrl": "",
+    "optionWeights": [4, 3, 2, 1]${visualSnippet}${audioFields},
     "category": "${topic}",
     "level": "${cognitiveLevels[0] || "Level 2 - Penerapan"}",
     "kisiKisi": "Indikator capaian butir soal ini",
     "explanation": "Pembahasan lengkap mengapa kunci benar dan opsi pengecoh salah.",
     "solutionSteps": "Langkah 1: ... Langkah 2: ... Langkah 3: ...",
-    "hint": "Petunjuk pengerjaan singkat untuk siswa"
+    "hint": "Petunjuk pengerjaan singkat"
   }`);
   }
 
@@ -397,22 +725,24 @@ Sertakan \`"useCustomWeights": true\` serta \`"optionWeights"\` (untuk PG/PGK/Ku
     "scoreWeight": 1,
     "useCustomWeights": true,
     "optionWeights": [1, 2, 3, 4, 5],
-    "explanation": "Instrumen refleksi siswa."
+    "explanation": "Instrumen refleksi."
   }`);
   }
 
   const dynamicJsonBlock = `[\n${jsonExamples.join(",\n")}\n]`;
+  const frameworkHeaderLabel =
+    cognitiveFramework === "TKA" ? "Level Kognitif" : "Taksonomi Bloom";
 
   return `${standardIntro}
 
 Tolong buatkan **TOTAL TEPAT ${count} butir soal** berkualitas tinggi dengan spesifikasi berikut:
 
 ### 📋 SPESIFIKASI SOAL:
-- **Standar Acuan:** ${standard === "kurikulum_merdeka" ? "Kurikulum Merdeka (Capaian Pembelajaran CP/TP)" : "Tes Kemampuan Akademik (TKA) BSKAP No. 047/H/AN/2025"}
+- **Standar Acuan:** ${standardLabel}
 - **Mata Pelajaran:** ${subject}
 - **Jenjang / Kelas:** ${gradeClass}
 - **Materi Pokok / Topik:** ${topic}
-- **Kerangka & Tingkat Kognitif:** ${cognitiveFramework === "TKA" ? "Standar TKA" : "Taksonomi Bloom"} (${levelsFormatted})
+- **Kerangka & Tingkat Kognitif:** ${frameworkHeaderLabel} (${levelsFormatted})
 - **Ragam Jenis Soal yang Diminta:** ${typesFormatted}
 ${kisiKisi ? `- **Kisi-kisi / Indikator Capaian:** ${kisiKisi}` : ""}
 - **Konfigurasi Stimulus Visual:** Visual 2D SVG (${isVisual2dActive ? "AKTIF" : "NONAKTIF"})${isVisual2dActive ? ` | Animasikan 2D / SMIL (${isSmilActive ? "AKTIF" : "NONAKTIF"})` : ""} | Visual 3D Three.js (${isVisual3dActive ? "AKTIF" : "NONAKTIF"})${isVisual3dActive ? ` | Animasikan 3D (${is3dAnimated ? "AKTIF" : "NONAKTIF"})` : ""}
@@ -427,9 +757,9 @@ ${structureAndAntiDuplicationRules}
 
 ${standardPrinciples}
 
-${formattingRules}
+${buildSharedFormattingRules()}
 
-${diversityRules}
+${buildSharedDiversityRules(isKm ? "konteks kehidupan nyata murid" : "stimulus akademis dan konteks pemecahan masalah")}
 
 ${visualInstruction}
 
@@ -451,4 +781,11 @@ ${dynamicJsonBlock}
 \`\`\`
 
 Pastikan jumlah butir soal tepat ${count} butir, jenis soal 100% mematuhi pilihan di atas, dan seluruh visual/pembahasan memenuhi standar mutu di atas!`;
+};
+
+export const buildExternalAiPrompt = (config: ExternalAiPromptConfig): string => {
+  if (config.standard === "skd_cpns") {
+    return buildSkdCpnsPrompt(config);
+  }
+  return buildSchoolStandardPrompt(config);
 };

@@ -132,8 +132,9 @@ export const MultipleChoiceEditor: React.FC<MultipleChoiceEditorProps> = ({ q })
                     <span className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase">Bobot</span>
                     <input
                       type="number"
+                      step="any"
                       value={q.optionWeights?.[optIndex] ?? 0}
-                      onChange={(e) => useExamEditorStore.getState().handleOptionWeightChange(q.id, optIndex, parseInt(e.target.value) || 0)}
+                      onChange={(e) => useExamEditorStore.getState().handleOptionWeightChange(q.id, optIndex, parseFloat(e.target.value) || 0)}
                       className="w-12 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-center py-1 focus:ring-1 focus:ring-primary outline-none text-slate-800 dark:text-slate-200"
                     />
                   </div>

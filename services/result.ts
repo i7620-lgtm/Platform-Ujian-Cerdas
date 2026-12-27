@@ -863,8 +863,17 @@ export class ResultService {
       if (error) throw new Error(error.message || 'Gagal menghentikan ujian siswa.');
 
       try {
-          const { data: examData } = await supabase.from('exams').select('config').eq('code', cleanCode).maybeSingle();
-          if (examData?.config?.disableRealtime !== false) return;
+          let disableRealtime: boolean | undefined;
+          const { data: pubMeta, error: pubErr } = await supabase.rpc('get_exam_public_metadata', {
+              p_exam_code: cleanCode,
+          });
+          if (!pubErr && pubMeta && typeof pubMeta === 'object') {
+              disableRealtime = (pubMeta as { config?: { disableRealtime?: boolean } }).config?.disableRealtime;
+          } else if (pubErr) {
+              const { data: examData } = await supabase.from('exams').select('config').eq('code', cleanCode).maybeSingle();
+              disableRealtime = examData?.config?.disableRealtime;
+          }
+          if (disableRealtime !== false) return;
 
           // Broadcast to specific student to force submit immediately with guaranteed cleanup
           await broadcastForceSubmitOverChannel(cleanCode, {
