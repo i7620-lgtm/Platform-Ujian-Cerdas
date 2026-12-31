@@ -1,17 +1,17 @@
 {
-  "tag": "cdn-1dd415d98915",
-  "cdnBaseUrl": "https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-1dd415d98915/dist",
-  "builtAt": "2026-12-31T06:05:53.650Z",
+  "tag": "cdn-05e939d12729",
+  "cdnBaseUrl": "https://cdn.jsdelivr.net/gh/i7620-lgtm/Platform-Ujian-Cerdas@cdn-05e939d12729/dist",
+  "builtAt": "2026-12-31T06:43:50.264Z",
   "entryAssets": [
-    "assets/index-DZTe39jN.js",
+    "assets/index-9QHgzqcB.js",
     "assets/vendor-state-BkdiDyJR.js",
     "assets/vendor-react-core-oElpFKbd.js",
-    "assets/vendor-jspdf-DbGctKCj.js",
+    "assets/vendor-jspdf-2mtii0bn.js",
     "assets/vendor-supabase-CE-RBHCd.js",
-    "assets/vendor-math-markdown-DX0GfObc.js",
+    "assets/vendor-math-markdown-uG6Fum3P.js",
     "assets/vendor-charts-CTEGVnOp.js",
     "assets/vendor-xlsx-DBOTn8CS.js",
-    "assets/vendor-math-markdown-CdTB7PKy.css",
+    "assets/vendor-math-markdown-DCjKCZh9.css",
     "assets/index-BVMLFsEc.css"
   ],
   "rootFiles": [
