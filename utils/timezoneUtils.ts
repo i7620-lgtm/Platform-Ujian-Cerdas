@@ -148,7 +148,7 @@ export const toAbsoluteUtcTimestamp = (
   tz: IndonesianTimezone = "WIB",
   isEndOfMinute: boolean = false
 ): number => {
-  let cleanDate = normalizeDateString(dateStr);
+  let cleanDate = formatForDateInput(dateStr, tz);
   const timeParts = timeStr.trim().split(":");
   const rawH = Math.max(0, parseInt(timeParts[0] || "0", 10) || 0);
   const rawM = Math.max(0, parseInt(timeParts[1] || "0", 10) || 0);
@@ -297,4 +297,74 @@ export const getDateBadgeInIndonesianTimezone = (
     monthShort: ID_MONTHS_SHORT[d.getUTCMonth()] || "Jan",
   };
 };
+/**
+ * Memetakan zona waktu Indonesia (WIB/WITA/WIT) ke nama IANA resmi untuk Intl/toLocaleString.
+ */
+export const getIanaIndonesianTimezone = (
+  tz: IndonesianTimezone = "WIB",
+): string => {
+  switch (tz) {
+    case "WIT":
+      return "Asia/Jayapura";
+    case "WITA":
+      return "Asia/Makassar";
+    case "WIB":
+    default:
+      return "Asia/Jakarta";
+  }
+};
 
+/**
+ * Memformat tanggal ujian untuk tampilan manusia dalam zona waktu Indonesia target
+ * (tanpa tergeser oleh zona waktu lokal browser/perangkat).
+ */
+export const formatIndonesianDisplayDate = (
+  rawDate?: string | number | Date,
+  tz: IndonesianTimezone = "WIB",
+  options: Intl.DateTimeFormatOptions = {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  },
+): string => {
+  if (rawDate === undefined || rawDate === null || rawDate === "") return "";
+
+  if (typeof rawDate === "string") {
+    const trimmed = rawDate.trim();
+    const ymdMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (ymdMatch) {
+      const y = Number(ymdMatch[1]);
+      const m = Number(ymdMatch[2]);
+      const day = Number(ymdMatch[3]);
+      const utcDate = new Date(Date.UTC(y, m - 1, day, 12, 0, 0));
+      return utcDate.toLocaleDateString("id-ID", {
+        ...options,
+        timeZone: "UTC",
+      });
+    }
+  }
+
+  const parsed = rawDate instanceof Date ? rawDate : new Date(rawDate);
+  if (isNaN(parsed.getTime())) return "";
+
+  return parsed.toLocaleDateString("id-ID", {
+    ...options,
+    timeZone: getIanaIndonesianTimezone(tz),
+  });
+};
+
+/**
+ * Memformat tanggal & jam ujian untuk tampilan/ekspor dalam zona waktu Indonesia target.
+ */
+export const formatIndonesianDisplayDateTime = (
+  rawDate?: string | number | Date,
+  tz: IndonesianTimezone = "WIB",
+): string => {
+  if (rawDate === undefined || rawDate === null || rawDate === "") return "";
+  const parsed = rawDate instanceof Date ? rawDate : new Date(rawDate);
+  if (isNaN(parsed.getTime())) return "";
+
+  return parsed.toLocaleString("id-ID", {
+    timeZone: getIanaIndonesianTimezone(tz),
+  });
+};

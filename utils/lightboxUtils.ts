@@ -42,7 +42,8 @@ function isUnsafeLightboxUrl(value: string): boolean {
   return (
     normalized.startsWith("javascript:") ||
     normalized.startsWith("vbscript:") ||
-    normalized.startsWith("data:text/html")
+    normalized.startsWith("data:text/html") ||
+    normalized.startsWith("data:image/svg+xml")
   );
 }
 
@@ -83,6 +84,6 @@ export function processSvgStringsInHtml(html: string): string {
     return doc.body.innerHTML;
   } catch (err) {
     console.warn("Failed to process SVG in lightbox HTML:", err);
-    return html;
+    return "";
   }
 }

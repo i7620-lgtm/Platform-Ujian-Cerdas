@@ -44,7 +44,10 @@ import {
 } from '../components/teacher/dailySessionClassUtils';
 import { resolveSchoolAndClassFromTag } from '../components/teacher/schoolSessionUtils';
 import { hasOnlyStubQuestions, hasValidExamQuestions } from '../utils/questionValidation';
-import { detectUserIndonesianTimezone } from '../utils/timezoneUtils';
+import {
+    detectUserIndonesianTimezone,
+    formatDateInIndonesianTimezone,
+} from '../utils/timezoneUtils';
 
 export { ModerationError };
 
@@ -2177,6 +2180,16 @@ export class ExamService {
                     return;
                 }
 
+                const { data: pubMetaData, error: pubMetaError } = await supabase.rpc(
+                    'get_exam_public_metadata',
+                    { p_exam_code: cleanCode }
+                );
+                if (!pubMetaError) {
+                    const metaRow = pubMetaData as { config?: { version?: number } } | null;
+                    notifyIfNewer(metaRow?.config?.version);
+                    return;
+                }
+
                 const { data } = await supabase
                     .from('exams')
                     .select('config')
@@ -3413,11 +3426,13 @@ export class ExamService {
         }
 
         if (!config) {
-            const today = new Date().toLocaleDateString('en-CA');
-            const tomorrow = new Date(Date.now() + 86400000).toLocaleDateString('en-CA');
+            const detectedTz = detectUserIndonesianTimezone();
+            const nowMs = Date.now();
+            const today = formatDateInIndonesianTimezone(nowMs, detectedTz);
+            const tomorrow = formatDateInIndonesianTimezone(nowMs + 86400000, detectedTz);
             config = {
                 examMode: 'UJIAN',
-                timezone: detectUserIndonesianTimezone(),
+                timezone: detectedTz,
                 startDate: today,
                 endDate: tomorrow,
                 useBankSoal: false,

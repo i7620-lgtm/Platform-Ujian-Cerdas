@@ -31,7 +31,11 @@ import { QuestionResultDetailPopover } from "./QuestionResultDetailPopover";
 import { examService } from "../services/exam";
 import { getGlobalExamEndTimestamp } from "../utils/scheduleUtils";
 import { saveBlobCrossPlatform } from "../utils/platformUtils";
-import { clearLocalStudentLockArtifacts } from "../utils/studentLockState";
+import {
+  clearLocalStudentLockArtifacts,
+  requiresUnlockCode,
+  canResumeAfterServerUnlockCheck,
+} from "../utils/studentLockState";
 import { safeLocalStorage } from "../utils/legacyPolyfills";
 
 interface StudentResultPageProps {
@@ -439,6 +443,71 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
   const [unlockToken, setUnlockToken] = useState("");
   const [unlockError, setUnlockError] = useState("");
   const [isUnlocking, setIsUnlocking] = useState(false);
+  const checkingPermissionRef = useRef(false);
+
+  const handleCheckPermissionUnlock = useCallback(
+    async (isSilentPoll = false) => {
+      if (checkingPermissionRef.current) return;
+      checkingPermissionRef.current = true;
+      if (!isSilentPoll) {
+        setIsUnlocking(true);
+        setUnlockError("");
+      }
+      try {
+        let deviceId = safeLocalStorage.getItem("deviceId") || "";
+        if (!deviceId) {
+          deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
+          safeLocalStorage.setItem("deviceId", deviceId);
+        }
+        const { result: latest, isNetworkError } = await storageService.getStudentResultStatus(
+          currentExam.code,
+          currentResult.student.studentId,
+          currentResult.student,
+        );
+        if (isNetworkError) {
+          if (!isSilentPoll) {
+            setUnlockError("Gagal memeriksa status server. Periksa koneksi internet Anda lalu coba lagi.");
+          }
+          return;
+        }
+        const check = canResumeAfterServerUnlockCheck({
+          serverResult: latest,
+          lockReason: "force_closed",
+          currentDeviceId: deviceId || undefined,
+        });
+        if (check.canResume) {
+          await clearLocalStudentLockArtifacts(currentExam.code, currentResult.student, {
+            currentDeviceId: deviceId || undefined,
+          });
+          if (onResume) {
+            onResume();
+          } else {
+            window.location.reload();
+          }
+          return;
+        }
+        if (!isSilentPoll) {
+          if (check.reason === "completed") {
+            setUnlockError("Ujian Anda telah diselesaikan oleh pengawas/guru.");
+          } else if (check.reason === "not_found") {
+            setUnlockError("Data sesi tidak ditemukan di server. Hubungi pengawas/guru.");
+          } else {
+            setUnlockError("Belum dibuka oleh pengawas/guru. Silakan tunggu lalu coba lagi.");
+          }
+        }
+      } catch {
+        if (!isSilentPoll) {
+          setUnlockError("Gagal memeriksa izin pengawas. Cek koneksi internet Anda.");
+        }
+      } finally {
+        checkingPermissionRef.current = false;
+        if (!isSilentPoll) {
+          setIsUnlocking(false);
+        }
+      }
+    },
+    [currentExam.code, currentResult.student, onResume],
+  );
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -618,11 +687,37 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
   };
 
   const isPR = (config.examMode || "").trim().toUpperCase() === "PR";
+  const unlockRequiresCode = requiresUnlockCode(config);
   const isExamScheduleClosed = Boolean(
     config.isFinished ||
       currentExam.status === "closed" ||
       nowMs > getGlobalExamEndTimestamp(config),
   );
+
+  // Auto-poll server status every 5s when locked in WITHOUT_CODE mode
+  useEffect(() => {
+    if (
+      currentResult.status !== "force_closed" ||
+      isPR ||
+      unlockRequiresCode ||
+      isExamScheduleClosed ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (typeof navigator === "undefined" || navigator.onLine !== false) {
+        void handleCheckPermissionUnlock(true);
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [
+    currentResult.status,
+    isPR,
+    unlockRequiresCode,
+    isExamScheduleClosed,
+    handleCheckPermissionUnlock,
+  ]);
 
   if (currentResult.status === "force_closed" && !isPR) {
     return (
@@ -634,6 +729,8 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
         handleUnlockSubmit={handleUnlockSubmit}
         onFinish={onFinish}
         isExamClosed={isExamScheduleClosed}
+        requiresCode={unlockRequiresCode}
+        onCheckPermission={() => void handleCheckPermissionUnlock(false)}
       />
     );
   }

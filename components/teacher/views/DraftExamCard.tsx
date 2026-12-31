@@ -11,6 +11,7 @@ import {
   CheckCircleIcon,
 } from "../../Icons";
 import { MetaBadge } from "./SharedComponents";
+import { formatIndonesianDisplayDate } from "../../../utils/timezoneUtils";
 
 interface DraftExamCardProps {
   exam: Exam;
@@ -35,11 +36,15 @@ export const DraftExamCard: React.FC<DraftExamCardProps> = ({
     exam.questions.length > 0
       ? exam.questions.filter((q) => q.questionType !== "INFO").length
       : exam.config?.scorableQuestionCount ?? exam.config?.totalQuestionCount;
-  const formattedDate = new Date(exam.config.date).toLocaleDateString("id-ID", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  const formattedDate = formatIndonesianDisplayDate(
+    exam.config.date,
+    exam.config.timezone || "WIB",
+    {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    },
+  );
 
   return (
     <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-gray-100 dark:border-slate-700 shadow-sm flex flex-col gap-4 md:bg-transparent md:dark:bg-transparent md:px-5 md:py-4 md:rounded-none md:border-0 md:shadow-none md:hover:bg-slate-50/70 md:dark:hover:bg-slate-700/30 lg:flex-row lg:items-center lg:justify-between lg:gap-4 transition-colors">

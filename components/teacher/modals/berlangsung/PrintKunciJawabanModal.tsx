@@ -7,6 +7,7 @@ import { sanitizeHtml, parseList, isAnswerMatch } from "../../examUtils";
 import { renderMathInHtml } from "../../../../utils/mathRenderer";
 import { getSafeImageUrl } from "../../../../utils/mediaWhitelist";
 import { FormalPrintDocHeader } from "../../FormalPrintDocHeader";
+import { formatIndonesianDisplayDate } from "../../../../utils/timezoneUtils";
 import {
   getPrintDensityMetrics,
   shouldRenderTwoColumns,
@@ -1354,11 +1355,15 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
                   <td>:</td>
                   <td>
                     {exam.config?.date
-                      ? new Date(exam.config.date).toLocaleDateString("id-ID", {
-                          day: "numeric",
-                          month: "long",
-                          year: "numeric",
-                        })
+                      ? formatIndonesianDisplayDate(
+                          exam.config.date,
+                          exam.config.timezone || "WIB",
+                          {
+                            day: "numeric",
+                            month: "long",
+                            year: "numeric",
+                          },
+                        ) || "-"
                       : "-"}
                   </td>
                 </tr>
@@ -1492,16 +1497,20 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
                               className="flex-1 min-w-0 max-w-full break-words"
                             >
                               <div className="option-content min-w-0 max-w-full" dangerouslySetInnerHTML={{ __html: renderFormattedHtml(opt) }} />
-                              {q.optionImages?.[oIdx] && (
-                                <img 
-                                  src={q.optionImages[oIdx]!} 
-                                  alt={`Opsi ${String.fromCharCode(65 + oIdx)}`} 
-                                  className="max-w-[120px] max-h-[120px] object-contain mt-1 rounded border border-slate-200" 
-                                  onError={(e) => {
-                                    (e.currentTarget as HTMLElement).style.display = "none";
-                                  }}
-                                />
-                              )}
+                              {(() => {
+                                const safeOptImg = getSafeImageUrl(q.optionImages?.[oIdx]);
+                                if (!safeOptImg) return null;
+                                return (
+                                  <img
+                                    src={safeOptImg}
+                                    alt={`Opsi ${String.fromCharCode(65 + oIdx)}`}
+                                    className="max-w-[120px] max-h-[120px] object-contain mt-1 rounded border border-slate-200"
+                                    onError={(e) => {
+                                      (e.currentTarget as HTMLElement).style.display = "none";
+                                    }}
+                                  />
+                                );
+                              })()}
                             </div>
                             {isCorrect && (
                               <span className="text-[9px] font-bold text-emerald-700 uppercase tracking-wider shrink-0 bg-emerald-100 px-1.5 py-0.5 rounded border border-emerald-200 whitespace-nowrap">
@@ -1541,16 +1550,20 @@ export const PrintKunciJawabanModal: React.FC<PrintKunciJawabanModalProps> = ({
                               className="flex-1 min-w-0 max-w-full break-words"
                             >
                               <div className="option-content min-w-0 max-w-full" dangerouslySetInnerHTML={{ __html: renderFormattedHtml(opt) }} />
-                              {q.optionImages?.[oIdx] && (
-                                <img 
-                                  src={q.optionImages[oIdx]!} 
-                                  alt="Opsi" 
-                                  className="max-w-[120px] max-h-[120px] object-contain mt-1 rounded border border-slate-200" 
-                                  onError={(e) => {
-                                    (e.currentTarget as HTMLElement).style.display = "none";
-                                  }}
-                                />
-                              )}
+                              {(() => {
+                                const safeOptImg = getSafeImageUrl(q.optionImages?.[oIdx]);
+                                if (!safeOptImg) return null;
+                                return (
+                                  <img
+                                    src={safeOptImg}
+                                    alt="Opsi"
+                                    className="max-w-[120px] max-h-[120px] object-contain mt-1 rounded border border-slate-200"
+                                    onError={(e) => {
+                                      (e.currentTarget as HTMLElement).style.display = "none";
+                                    }}
+                                  />
+                                );
+                              })()}
                             </div>
                             {isSelected && (
                               <span className="text-[9px] font-bold text-emerald-700 uppercase tracking-wider shrink-0 bg-emerald-100 px-1.5 py-0.5 rounded border border-emerald-200 whitespace-nowrap">

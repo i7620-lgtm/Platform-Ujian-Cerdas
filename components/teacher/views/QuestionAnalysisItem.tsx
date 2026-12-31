@@ -153,15 +153,19 @@ const QuestionnaireAnalysisContent: React.FC<{
                       className="font-medium text-slate-800 dark:text-slate-200 [&_p]:inline"
                       dangerouslySetInnerHTML={{ __html: sanitizeHtml(opt || "") }}
                     ></div>
-                    {q.optionImages?.[i] && (
-                      <img
-                        src={q.optionImages[i]!}
-                        alt={`Gambar Opsi ${String.fromCharCode(65 + i)}`}
-                        className="max-h-16 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5"
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                      />
-                    )}
+                    {(() => {
+                      const safeOptImg = getSafeImageUrl(q.optionImages?.[i]);
+                      if (!safeOptImg) return null;
+                      return (
+                        <img
+                          src={safeOptImg}
+                          alt={`Gambar Opsi ${String.fromCharCode(65 + i)}`}
+                          className="max-h-16 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5"
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                        />
+                      );
+                    })()}
                   </div>
                   <span className="font-bold text-slate-700 dark:text-slate-200 shrink-0 ml-2">
                     {count} Siswa ({pct}%)
@@ -444,15 +448,19 @@ export const QuestionAnalysisItem: React.FC<{
                                   className="option-content [&_p]:inline [&_img]:max-h-16 [&_img]:max-w-full [&_img]:object-contain [&_img]:inline-block"
                                   dangerouslySetInnerHTML={{ __html: sanitizeHtml(opt || "") }}
                                 ></div>
-                                {q.optionImages?.[i] && (
-                                  <img
-                                    src={q.optionImages[i]!}
-                                    alt={`Gambar Opsi ${String.fromCharCode(65 + i)}`}
-                                    className="max-h-16 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5"
-                                    loading="lazy"
-                                    referrerPolicy="no-referrer"
-                                  />
-                                )}
+                                {(() => {
+                                  const safeOptImg = getSafeImageUrl(q.optionImages?.[i]);
+                                  if (!safeOptImg) return null;
+                                  return (
+                                    <img
+                                      src={safeOptImg}
+                                      alt={`Gambar Opsi ${String.fromCharCode(65 + i)}`}
+                                      className="max-h-16 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5"
+                                      loading="lazy"
+                                      referrerPolicy="no-referrer"
+                                    />
+                                  );
+                                })()}
                               </div>
                             </label>
                           );
@@ -509,15 +517,19 @@ export const QuestionAnalysisItem: React.FC<{
                                   className="option-content [&_p]:inline [&_img]:max-h-16 [&_img]:max-w-full [&_img]:object-contain [&_img]:inline-block"
                                   dangerouslySetInnerHTML={{ __html: sanitizeHtml(opt || "") }}
                                 ></div>
-                                {q.optionImages?.[i] && (
-                                  <img
-                                    src={q.optionImages[i]!}
-                                    alt={`Gambar Opsi ${String.fromCharCode(65 + i)}`}
-                                    className="max-h-16 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5"
-                                    loading="lazy"
-                                    referrerPolicy="no-referrer"
-                                  />
-                                )}
+                                {(() => {
+                                  const safeOptImg = getSafeImageUrl(q.optionImages?.[i]);
+                                  if (!safeOptImg) return null;
+                                  return (
+                                    <img
+                                      src={safeOptImg}
+                                      alt={`Gambar Opsi ${String.fromCharCode(65 + i)}`}
+                                      className="max-h-16 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5"
+                                      loading="lazy"
+                                      referrerPolicy="no-referrer"
+                                    />
+                                  );
+                                })()}
                               </div>
                             </label>
                           );

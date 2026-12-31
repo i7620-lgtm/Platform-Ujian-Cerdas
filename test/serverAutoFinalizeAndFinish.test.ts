@@ -173,7 +173,19 @@ describe("Cron /api/cron/finalize-expired-exams & Server Auto-Finalize", () => {
     expect(sql).toContain("cron.schedule(");
     expect(sql).toContain("uc_auto_finalize_expired_exams");
     expect(sql).toMatch(/WHERE id = v_result_id\s+AND \(exam_code = v_exam_code OR UPPER\(TRIM\(exam_code\)\) = v_clean_code\)\s+AND student_id = p_student_id/s);
-    expect(sql).toContain("'wrong_answers', ROUND(v_wrong_count)::INT");
+    expect(sql).toContain("v_attempted := GREATEST(0, v_total_questions - v_rounded_unanswered);");
+    expect(sql).toContain("v_rounded_correct := LEAST(v_attempted, GREATEST(0, ROUND(v_correct_count)::INT));");
+    expect(sql).toContain("v_rounded_wrong := GREATEST(0, v_attempted - v_rounded_correct);");
+    expect(sql).toContain("'correct_answers', v_rounded_correct");
+    expect(sql).toContain("'wrong_answers', v_rounded_wrong");
+    expect(sql).toContain("jsonb_array_length(p_activity_log) > 0");
+    expect(sql).toContain("v_found_row BOOLEAN := FALSE;");
+    expect(sql).not.toContain("IF v_row.id IS NULL THEN");
+    expect(sql).toContain("to_char(v_iso_ts AT TIME ZONE v_iana_tz, 'YYYY-MM-DD')");
+    expect(sql).not.toContain("WHERE (c->>'token') = v_clean_token");
+    expect(sql).toContain("FROM jsonb_each_text(v_ans_obj) AS kv");
+    expect(sql).toContain("v_row_ans IS NULL OR public._uc_parse_bool(v_ans_obj->>v_idx::TEXT) IS DISTINCT FROM v_row_ans");
+    expect(sql).toContain("p_status NOT IN ('in_progress', 'completed', 'force_closed')");
   });
 });
 

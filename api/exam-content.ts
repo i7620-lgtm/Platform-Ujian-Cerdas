@@ -585,7 +585,41 @@ async function getExamMetaBundle(
   }
 
   if (error) {
-    return { success: false as const, status: 503, error: 'DATABASE_UNAVAILABLE' };
+    const { data: rpcMeta, error: rpcMetaErr } = await fallbackDb.rpc('get_exam_public_metadata', {
+      p_exam_code: code,
+    });
+    if (!rpcMetaErr) {
+      const metaRow = rpcMeta as {
+        code?: string;
+        author_id?: string;
+        school?: string;
+        status?: string;
+        config?: Record<string, any>;
+      } | null;
+      if (metaRow && metaRow.config) {
+        data = {
+          code: metaRow.code || code,
+          author_id: metaRow.author_id,
+          school: metaRow.school || '',
+          status: metaRow.status || 'PUBLISHED',
+          config: metaRow.config,
+          created_at: undefined,
+        };
+        error = null;
+      } else {
+        const { data: safeRow } = await fallbackDb
+          .from('exams')
+          .select('code, status')
+          .eq('code', code)
+          .maybeSingle();
+        if (safeRow && safeRow.status === 'DRAFT' && !isPreview) {
+          return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
+        }
+        return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
+      }
+    } else {
+      return { success: false as const, status: 503, error: 'DATABASE_UNAVAILABLE' };
+    }
   }
   if (!data) {
     return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
@@ -2669,26 +2703,64 @@ async function verifyTeacherWriteAccess(params: {
   | { ok: true; examRow: Record<string, any>; metadataOnly: boolean }
   | { ok: false; status: number; error: string }
 > {
+  const proctorToken = String(params.proctorToken || '').trim();
   const { data: examRow, error, primaryDb, metadataOnly } = await fetchAuthoritativeExamRow(
     params.code,
     params.bearerToken
   );
-  if (error || !examRow) {
-    return { ok: false, status: 404, error: 'EXAM_NOT_FOUND' };
-  }
-
-  const proctorToken = String(params.proctorToken || '').trim();
-  const collaborators = Array.isArray((examRow.config as any)?.collaborators)
-    ? (examRow.config as any).collaborators
-    : [];
 
   if (proctorToken) {
+    const collaborators = Array.isArray((examRow?.config as any)?.collaborators)
+      ? (examRow!.config as any).collaborators
+      : [];
     const isEditorCollab = collaborators.some(
-      (c: any) => c?.token === proctorToken && c?.role === 'editor'
+      (c: any) =>
+        Boolean(c?.token) &&
+        String(c.token).trim() === proctorToken &&
+        c?.role === 'editor'
     );
-    if (isEditorCollab) {
+    if (isEditorCollab && examRow) {
       return { ok: true, examRow, metadataOnly };
     }
+
+    if (!examRow || error || metadataOnly) {
+      const { fallbackDb } = getServerSupabase();
+      const { data: rpcData, error: rpcErr } = await fallbackDb.rpc(
+        'get_exam_by_collaborator_token',
+        {
+          p_exam_code: String(params.code || '').trim().toUpperCase(),
+          p_token: proctorToken,
+        }
+      );
+      const rpcRow = rpcData as {
+        role?: string;
+        code?: string;
+        author_id?: string;
+        school?: string;
+        status?: string;
+        config?: Record<string, any>;
+        questions?: any[];
+      } | null;
+      if (!rpcErr && rpcRow && rpcRow.role === 'editor') {
+        const hasQuestions = Array.isArray(rpcRow.questions);
+        return {
+          ok: true,
+          examRow: {
+            code: rpcRow.code || String(params.code || '').trim().toUpperCase(),
+            author_id: rpcRow.author_id,
+            school: rpcRow.school || '',
+            status: rpcRow.status || 'PUBLISHED',
+            config: rpcRow.config || {},
+            questions: hasQuestions ? rpcRow.questions : null,
+          },
+          metadataOnly: !hasQuestions,
+        };
+      }
+    }
+  }
+
+  if (error || !examRow) {
+    return { ok: false, status: 404, error: 'EXAM_NOT_FOUND' };
   }
 
   const bearer = String(params.bearerToken || '').trim();
@@ -3012,19 +3084,30 @@ function getGateTzOffsetHours(rawTz?: unknown): number {
   return 7;
 }
 
-function normalizeGateDateStr(rawDate?: unknown): string {
+function normalizeGateDateStr(rawDate?: unknown, tz?: unknown): string {
   const trimmed = String(rawDate || '').trim();
   if (!trimmed) return '';
   if (trimmed.includes('T')) {
+    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
+      const ms = Date.parse(trimmed);
+      if (Number.isFinite(ms)) {
+        const shifted = new Date(ms + getGateTzOffsetHours(tz) * 3600_000);
+        const y = shifted.getUTCFullYear();
+        const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+        const d = String(shifted.getUTCDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      }
+    }
     const part = trimmed.split('T')[0];
     if (/^\d{4}-\d{2}-\d{2}$/.test(part)) return part;
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
   const parsed = new Date(trimmed);
   if (!Number.isNaN(parsed.getTime())) {
-    const y = parsed.getUTCFullYear();
-    const m = String(parsed.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(parsed.getUTCDate()).padStart(2, '0');
+    const shifted = new Date(parsed.getTime() + getGateTzOffsetHours(tz) * 3600_000);
+    const y = shifted.getUTCFullYear();
+    const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(shifted.getUTCDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
   }
   return '';
@@ -3054,7 +3137,7 @@ function parseGateTimeParts(rawTime?: unknown): {
 }
 
 function toGateUtcTimestampMs(dateStr: string, timeStr: unknown, tz: unknown): number | null {
-  const cleanDate = normalizeGateDateStr(dateStr);
+  const cleanDate = normalizeGateDateStr(dateStr, tz);
   if (!cleanDate) return null;
   const { hh, mm, isEndOfDay } = parseGateTimeParts(timeStr);
   const offsetHours = getGateTzOffsetHours(tz);
@@ -3074,7 +3157,7 @@ function evaluateExamContentScheduleGate(
   if (String(status || '').trim() === 'closed' || Boolean(cfg.isFinished)) return { allowed: true };
 
   const tz = cfg.timezone || 'WIB';
-  const rawStartDate = normalizeGateDateStr(cfg.startDate || cfg.date);
+  const rawStartDate = normalizeGateDateStr(cfg.startDate || cfg.date, tz);
   const globalStartMs = rawStartDate ? toGateUtcTimestampMs(rawStartDate, cfg.startTime || '00:00', tz) : null;
   if (globalStartMs !== null && nowMs < globalStartMs) {
     return { allowed: false, reason: 'EXAM_NOT_STARTED_YET', startsAt: globalStartMs };
@@ -3125,31 +3208,45 @@ async function verifyTeacherOrProctorBypass(params: {
   if (!proctorToken && !bearer) return false;
 
   const { data: examRow } = await fetchAuthoritativeExamRow(params.code, bearer);
-  if (!examRow) return false;
+  const { primaryDb, fallbackDb, isServiceRole } = getServerSupabase();
 
   if (proctorToken) {
-    const collaborators = Array.isArray((examRow.config as any)?.collaborators)
-      ? (examRow.config as any).collaborators
-      : [];
-    const hasCollab = collaborators.some(
-      (c: any) =>
-        Boolean(c?.token) &&
-        String(c.token).trim() === proctorToken &&
-        (c?.role === 'editor' || c?.role === 'viewer')
-    );
-    if (hasCollab) return true;
+    if (examRow) {
+      const collaborators = Array.isArray((examRow.config as any)?.collaborators)
+        ? (examRow.config as any).collaborators
+        : [];
+      const hasCollab = collaborators.some(
+        (c: any) =>
+          Boolean(c?.token) &&
+          String(c.token).trim() === proctorToken &&
+          (c?.role === 'editor' || c?.role === 'viewer')
+      );
+      if (hasCollab) return true;
+    } else {
+      const { data: rpcData, error: rpcErr } = await fallbackDb.rpc(
+        'get_exam_by_collaborator_token',
+        {
+          p_exam_code: String(params.code || '').trim().toUpperCase(),
+          p_token: proctorToken,
+        }
+      );
+      const role = (rpcData as { role?: string } | null)?.role;
+      if (!rpcErr && (role === 'editor' || role === 'viewer')) {
+        return true;
+      }
+    }
   }
 
-  if (!bearer) return false;
+  if (!examRow || !bearer) return false;
 
   try {
-    const { primaryDb } = getServerSupabase();
+    const authDb = isServiceRole ? primaryDb : getUserScopedSupabase(bearer) || primaryDb;
     const { data: userData, error: userErr } = await primaryDb.auth.getUser(bearer);
     if (userErr || !userData?.user?.id) return false;
     const userId = userData.user.id;
     if (examRow.author_id && examRow.author_id === userId) return true;
 
-    const { data: profile } = await primaryDb
+    const { data: profile } = await authDb
       .from('profiles')
       .select('role, school')
       .eq('id', userId)
@@ -4098,7 +4195,9 @@ async function handleExamKeyRequest(params: {
   }
 
   const examKey = deriveTursoExamKeyBase64Url(tursoCfg.examSecret, code);
-  const rawClientReadToken = String(process.env.VITE_TURSO_READ_TOKEN || '').trim();
+  const rawClientReadToken = String(
+    process.env.VITE_TURSO_READ_TOKEN || process.env.TURSO_READ_TOKEN || ''
+  ).trim();
   const safeClientReadToken =
     inspectTursoJwtRole(rawClientReadToken) === 'ro' ? rawClientReadToken : undefined;
   return {

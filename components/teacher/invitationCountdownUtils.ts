@@ -1,6 +1,6 @@
 import type { ExamConfig } from "../../types";
 import { calculateStudentAccess } from "../../utils/scheduleUtils";
-import { normalizeDateString, toAbsoluteUtcTimestamp } from "../../utils/timezoneUtils";
+import { formatForDateInput, toAbsoluteUtcTimestamp } from "../../utils/timezoneUtils";
 
 export interface CountdownParts {
   d: number;
@@ -40,12 +40,13 @@ export const computeInvitationCountdown = (
       targetDate = nowMs + 3600000;
     }
   } else {
-    const dateStr = normalizeDateString(config.startDate || config.date);
+    const examTz = config.timezone || "WIB";
+    const dateStr = formatForDateInput(config.startDate || config.date, examTz);
     const startTimeStr = config.startTime || "00:00";
     targetDate = toAbsoluteUtcTimestamp(
       dateStr,
       startTimeStr,
-      config.timezone || "WIB",
+      examTz,
       false,
     );
   }

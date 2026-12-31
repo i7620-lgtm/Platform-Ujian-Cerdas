@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it } from "vitest";
 import { sanitizeHtml } from "../components/teacher/examUtils";
+import { renderMathInHtml } from "../utils/mathRenderer";
 import {
   freezeSmilInHtml,
   hasSmilAnimationInHtml,
@@ -373,6 +374,41 @@ describe("HTML, SMIL 2D SVG & Media Whitelist Security", () => {
       expect(htmlOutput).toContain("Stimulus Audio Menyimak");
       expect(htmlOutput).toContain("Dengarkan pengumuman berikut dengan saksama!");
       expect(htmlOutput).toContain("What will the Grade 6 students do tomorrow?");
+    });
+  });
+
+  describe("renderMathInHtml mXSS & Inequality Escaping", () => {
+    it("preserves plain inequality text (< and >) alongside inline math without creating broken HTML tags", () => {
+      const input = "<p>Jika a&lt;b dan b&gt;c, maka $x+1=2$</p>";
+      const sanitized = sanitizeHtml(input);
+      const rendered = renderMathInHtml(sanitized);
+
+      expect(rendered).toContain("a&lt;b dan b&gt;c");
+      expect(rendered).not.toMatch(/<b[\s>]/i);
+      expect(rendered).toContain("math-visual");
+    });
+
+    it("never resurrects escaped HTML tags or scripts when rendering math in sanitized text", () => {
+      const imgPayload = "<p>&lt;img src=x onerror=alert(1)&gt; dan $x=1$</p>";
+      const renderedImg = renderMathInHtml(sanitizeHtml(imgPayload));
+      expect(renderedImg).not.toMatch(/<img[\s>]/i);
+      expect(renderedImg).toContain("&lt;img src=x onerror=alert(1)&gt;");
+      expect(renderedImg).toContain("math-visual");
+
+      const scriptPayload = "<p>&lt;script&gt;alert(1)&lt;/script&gt; dan $x=1$</p>";
+      const renderedScript = renderMathInHtml(sanitizeHtml(scriptPayload));
+      expect(renderedScript).not.toMatch(/<script[\s>]/i);
+      expect(renderedScript).toContain("&lt;script&gt;");
+
+      const mathInequality = "<p>Hitung untuk $a < b$ dan $b > c$</p>";
+      const renderedMath = renderMathInHtml(sanitizeHtml(mathInequality));
+      expect(renderedMath).toContain("math-visual");
+      expect(renderedMath).not.toMatch(/<b[\s>]/i);
+      expect(renderedMath).not.toMatch(/<img[\s>]/i);
+
+      const xssInsideMath = "<p>$<img src=x onerror=alert(1)>$</p>";
+      const renderedMathXss = renderMathInHtml(sanitizeHtml(xssInsideMath));
+      expect(renderedMathXss).not.toMatch(/<img[\s>]/i);
     });
   });
 });

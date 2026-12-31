@@ -5,6 +5,9 @@ import path from "node:path";
 import { sortSubItemAnswerObject } from "../components/student/useStudentExamLogic";
 import { OfflineService, offlineService, type QueuedResult } from "../services/offline";
 import { clearExamAttemptArtifacts } from "../utils/studentLockState";
+import { supabase } from "../lib/supabase";
+import { resultService } from "../services/result";
+import { evaluateQuestionAnswerStatus } from "../components/teacher/examUtils";
 
 const store = new Map<string, string>();
 const fakeLocalStorage = {
@@ -194,5 +197,175 @@ describe("Audit #28: discardQueuedCompleted & retake artifact purge", () => {
 
     expect(completedSpy).toHaveBeenCalledWith("UJN01", student);
     expect(forceClosedSpy).toHaveBeenCalledWith("UJN01", student);
+  });
+
+  it("persistRawAnswersBackup never locks status to completed/force_closed or wipes activity_log on RPC failure", async () => {
+    const updatePayloads: Array<Record<string, unknown>> = [];
+    const upsertPayloads: Array<Record<string, unknown>> = [];
+
+    const mockFrom = vi.spyOn(supabase, "from").mockImplementation(() => {
+      return {
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { id: 42, answers: { q1: "A" }, status: "in_progress" },
+                error: null,
+              }),
+            }),
+            maybeSingle: async () => ({
+              data: { id: 42, answers: { q1: "A" }, status: "in_progress" },
+              error: null,
+            }),
+          }),
+        }),
+        update: (payload: Record<string, unknown>) => {
+          updatePayloads.push(payload);
+          return {
+            eq: async () => ({ error: null }),
+          };
+        },
+        upsert: async (payload: Record<string, unknown>) => {
+          upsertPayloads.push(payload);
+          return { error: null };
+        },
+      } as unknown as ReturnType<typeof supabase.from>;
+    });
+
+    try {
+      const svc = new OfflineService() as unknown as {
+        persistRawAnswersBackup: (payload: QueuedResult, numericResultId: number | null) => Promise<boolean>;
+      };
+      const ok = await svc.persistRawAnswersBackup(
+        makeQueuedResult({ status: "completed", activityLog: [] }),
+        42,
+      );
+      expect(ok).toBe(true);
+      expect(updatePayloads).toHaveLength(1);
+      expect(updatePayloads[0].status).toBe("in_progress");
+      expect("activity_log" in updatePayloads[0]).toBe(false);
+
+      mockFrom.mockImplementationOnce(() => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: null }),
+            }),
+          }),
+        }),
+        upsert: async (payload: Record<string, unknown>) => {
+          upsertPayloads.push(payload);
+          return { error: null };
+        },
+      } as unknown as ReturnType<typeof supabase.from>));
+
+      mockFrom.mockImplementationOnce(() => ({
+        upsert: async (payload: Record<string, unknown>) => {
+          upsertPayloads.push(payload);
+          return { error: null };
+        },
+      } as unknown as ReturnType<typeof supabase.from>));
+
+      const okUpsert = await svc.persistRawAnswersBackup(
+        makeQueuedResult({ status: "force_closed", activityLog: [] }),
+        null,
+      );
+      expect(okUpsert).toBe(true);
+      expect(upsertPayloads).toHaveLength(1);
+      expect(upsertPayloads[0].status).toBe("in_progress");
+    } finally {
+      mockFrom.mockRestore();
+    }
+  });
+
+  it("resultService.persistRawAnswersBackup never locks status to completed/force_closed or wipes activity_log, and blank TF/MATCHING objects evaluate as EMPTY", async () => {
+    const updatePayloads: Array<Record<string, unknown>> = [];
+    const upsertPayloads: Array<Record<string, unknown>> = [];
+
+    const mockFrom = vi.spyOn(supabase, "from").mockImplementation(() => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({
+            data: { id: 77, answers: { q1: "A" }, status: "in_progress" },
+            error: null,
+          }),
+          eq: () => ({
+            order: () => ({
+              limit: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          }),
+        }),
+      }),
+      update: (payload: Record<string, unknown>) => {
+        updatePayloads.push(payload);
+        return {
+          eq: async () => ({ error: null }),
+        };
+      },
+      upsert: (payload: Record<string, unknown>) => {
+        upsertPayloads.push(payload);
+        return {
+          select: () => ({
+            maybeSingle: async () => ({ data: { id: 88 }, error: null }),
+          }),
+        };
+      },
+    } as unknown as ReturnType<typeof supabase.from>));
+
+    try {
+      const svc = resultService as unknown as {
+        persistRawAnswersBackup: (payload: QueuedResult) => Promise<{ ok: boolean; id?: number }>;
+      };
+      const resUpdate = await svc.persistRawAnswersBackup(
+        makeQueuedResult({ id: 77, student: { ...makeQueuedResult().student, resultId: 77 }, status: "completed", activityLog: [] }),
+      );
+      expect(resUpdate.ok).toBe(true);
+      expect(updatePayloads).toHaveLength(1);
+      expect(updatePayloads[0].status).toBe("in_progress");
+      expect("activity_log" in updatePayloads[0]).toBe(false);
+
+      const resUpsert = await svc.persistRawAnswersBackup(
+        makeQueuedResult({ status: "force_closed", activityLog: [] }),
+      );
+      expect(resUpsert.ok).toBe(true);
+      expect(upsertPayloads).toHaveLength(1);
+      expect(upsertPayloads[0].status).toBe("in_progress");
+    } finally {
+      mockFrom.mockRestore();
+    }
+
+    expect(
+      evaluateQuestionAnswerStatus(
+        {
+          id: "tf1",
+          questionText: "TF",
+          questionType: "TRUE_FALSE",
+          trueFalseRows: [
+            { text: "P1", answer: true },
+            { text: "P2", answer: false },
+          ],
+          correctAnswer: "",
+        },
+        { tf1: JSON.stringify({ "0": "", "1": "   " }) },
+      ),
+    ).toBe("EMPTY");
+
+    expect(
+      evaluateQuestionAnswerStatus(
+        {
+          id: "m1",
+          questionText: "Match",
+          questionType: "MATCHING",
+          matchingPairs: [
+            { left: "A", right: "1" },
+            { left: "B", right: "2" },
+          ],
+          correctAnswer: "",
+        },
+        { m1: JSON.stringify({ "0": "", "1": "   " }) },
+      ),
+    ).toBe("EMPTY");
   });
 });

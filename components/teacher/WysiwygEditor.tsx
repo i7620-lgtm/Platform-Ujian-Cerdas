@@ -590,7 +590,7 @@ export const WysiwygEditor: React.FC<{
             ? getCaretCharacterOffsetWithin(editorRef.current)
             : -1;
 
-          let newHtml = value || "";
+          let newHtml = value ? sanitizeHtml(value) : "";
 
           // If plain text with newlines and no HTML tags (e.g. preset or raw multiline text)
           if (

@@ -2,6 +2,7 @@ import { useEffect, useRef, useMemo, useCallback, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import type {
   Exam,
+  ExamConfig,
   RegisteredStudentConfig,
   Result,
   TeacherProfile,
@@ -329,18 +330,63 @@ export const useOngoingExamModal = ({
         });
         advanceCursorFromResults(data);
 
-        const { data: examData } = await supabase
+        let nextConfig: ExamConfig | null = null;
+        const { data: examData, error: examFetchErr } = await supabase
           .from("exams")
           .select("config")
           .eq("code", currentExamCode)
           .maybeSingle();
-        if (examData && examData.config) {
-          const nextJson = JSON.stringify(examData.config);
+
+        if (!examFetchErr && examData?.config) {
+          nextConfig = examData.config as ExamConfig;
+        } else {
+          const cleanProctorToken = String(proctorToken || "").trim();
+          if (cleanProctorToken) {
+            const { data: collabPayload, error: collabErr } = await supabase.rpc(
+              "get_exam_by_collaborator_token",
+              {
+                p_exam_code: currentExamCode,
+                p_token: cleanProctorToken,
+              },
+            );
+            if (!collabErr && collabPayload && (collabPayload as { config?: ExamConfig }).config) {
+              nextConfig = (collabPayload as { config: ExamConfig }).config;
+            }
+          }
+          if (!nextConfig) {
+            const { data: pubMeta, error: pubMetaErr } = await supabase.rpc(
+              "get_exam_public_metadata",
+              {
+                p_exam_code: currentExamCode,
+              },
+            );
+            if (!pubMetaErr && pubMeta && (pubMeta as { config?: ExamConfig }).config) {
+              nextConfig = (pubMeta as { config: ExamConfig }).config;
+            }
+          }
+        }
+
+        if (nextConfig) {
+          const nextJson = JSON.stringify(nextConfig);
           if (nextJson !== lastConfigJsonRef.current) {
             lastConfigJsonRef.current = nextJson;
-            setDisplayExam((prev) =>
-              prev ? { ...prev, config: examData.config } : null,
-            );
+            setDisplayExam((prev) => {
+              if (!prev) return null;
+              const prevCollabs = prev.config?.collaborators;
+              const hasRawPrevTokens =
+                Array.isArray(prevCollabs) &&
+                prevCollabs.some((c) => Boolean(c?.token));
+              const hasIncomingTokens =
+                Array.isArray(nextConfig?.collaborators) &&
+                nextConfig.collaborators.some((c) => Boolean(c?.token));
+              return {
+                ...prev,
+                config:
+                  hasRawPrevTokens && !hasIncomingTokens
+                    ? { ...nextConfig!, collaborators: prevCollabs }
+                    : nextConfig!,
+              };
+            });
           }
         }
       } catch (e) {
@@ -359,6 +405,7 @@ export const useOngoingExamModal = ({
     [
       currentExamCode,
       disableRealtime,
+      proctorToken,
       advanceCursorFromResults,
     ],
   );
@@ -1152,6 +1199,48 @@ export const useOngoingExamModal = ({
     }
   };
 
+  const handleUnlockWithoutCode = (
+    studentId: string,
+    studentName: string,
+    options?: { isDeviceReset?: boolean },
+  ) => {
+    if (processingIdsRef.current.has(studentId)) return;
+    const isDeviceReset = Boolean(options?.isDeviceReset);
+    setConfirmDialog({
+      isOpen: true,
+      message: isDeviceReset
+        ? `Reset kunci perangkat untuk "${studentName}" agar siswa dapat melanjutkan ujian tanpa kode?`
+        : `Izinkan "${studentName}" melanjutkan ujian tanpa kode? Siswa dapat langsung melanjutkan pengerjaan setelah kunci dibuka.`,
+      onConfirm: async () => {
+        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        if (processingIdsRef.current.has(studentId)) return;
+        processingIdsRef.current.add(studentId);
+        try {
+          await storageService.unlockStudentExam(
+            displayExam?.code || "",
+            studentId,
+            proctorToken,
+          );
+          await fetchLatest(true);
+          setAlertDialog({
+            isOpen: true,
+            message: isDeviceReset
+              ? `Kunci perangkat "${studentName}" berhasil direset. Siswa dapat melanjutkan tanpa kode.`
+              : `Kunci sesi "${studentName}" berhasil dibuka. Siswa dapat langsung melanjutkan ujian tanpa kode.`,
+          });
+        } catch (err) {
+          const msg =
+            err instanceof Error && err.message
+              ? err.message
+              : "Gagal membuka kunci sesi siswa.";
+          setAlertDialog({ isOpen: true, message: msg });
+        } finally {
+          setTimeout(() => processingIdsRef.current.delete(studentId), 1000);
+        }
+      },
+    });
+  };
+
   const handleUpdateStudentSubmit = async (updated: EditingStudentData) => {
     try {
       await storageService.updateStudentData(updated.id, updated.studentId, {
@@ -1504,6 +1593,7 @@ export const useOngoingExamModal = ({
     // Async / Actions functions
     fetchLatest,
     handleGenerateToken,
+    handleUnlockWithoutCode,
     handleUpdateStudentSubmit,
     handleDeleteStudent,
     handleFinishStudentExam,

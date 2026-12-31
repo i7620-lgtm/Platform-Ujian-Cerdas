@@ -109,7 +109,13 @@ const isQuestionValueAnswered = (q: Question, ans: string | undefined): boolean 
     try {
       const parsed = JSON.parse(ans);
       const rowCount = q.trueFalseRows?.length || 0;
-      return Object.keys(parsed).length >= rowCount && rowCount > 0;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || rowCount === 0) {
+        return false;
+      }
+      const answeredCount = Object.values(parsed as Record<string, unknown>).filter(
+        (v) => v !== null && v !== undefined && String(v).trim().length > 0,
+      ).length;
+      return answeredCount >= rowCount;
     } catch {
       return false;
     }
@@ -118,7 +124,13 @@ const isQuestionValueAnswered = (q: Question, ans: string | undefined): boolean 
     try {
       const parsed = JSON.parse(ans);
       const pairCount = q.matchingPairs?.length || 0;
-      return Object.keys(parsed).length >= pairCount && pairCount > 0;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || pairCount === 0) {
+        return false;
+      }
+      const answeredCount = Object.values(parsed as Record<string, unknown>).filter(
+        (v) => v !== null && v !== undefined && String(v).trim().length > 0,
+      ).length;
+      return answeredCount >= pairCount;
     } catch {
       return false;
     }
@@ -1541,16 +1553,17 @@ export const useStudentExamLogic = ({
       if (isSubmittingRef.current) return;
       const startTimeStr = answersRef.current["_startTime"];
       const parsedStart = startTimeStr ? parseInt(startTimeStr, 10) : NaN;
+      const serverNowMs = getServerNowMs();
       const actualStartTimeMs =
         (!isNaN(parsedStart) && parsedStart > 0 ? parsedStart : null) ||
         initialData?.timestamp ||
-        Date.now();
+        serverNowMs;
 
       const { isGraceActive, boundaryEndTimeLabel } = getOvertimeGraceStatus(
         activeExam.config,
         student.class,
         actualStartTimeMs,
-        Date.now(),
+        serverNowMs,
         student.schoolName,
       );
 

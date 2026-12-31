@@ -184,7 +184,9 @@ export async function getTursoServerDiagnostics(options?: { ping?: boolean }): P
       process.env.VITE_TURSO_URL ||
       process.env.VITE_TURSO_DB_URL
   );
-  const clientReadToken = String(process.env.VITE_TURSO_READ_TOKEN || '').trim();
+  const clientReadToken = String(
+    process.env.VITE_TURSO_READ_TOKEN || process.env.TURSO_READ_TOKEN || ''
+  ).trim();
 
   const serverAuthTokenRole = inspectTursoJwtRole(cfg.authToken);
   const clientReadTokenRole = inspectTursoJwtRole(clientReadToken);
@@ -294,26 +296,64 @@ export async function verifyTeacherWriteAccess(params: {
   bearerToken?: string;
   proctorToken?: string;
 }): Promise<VerifyTeacherWriteAccessResult> {
+  const proctorToken = String(params.proctorToken || '').trim();
   const { data: examRow, error, primaryDb, metadataOnly } = await fetchAuthoritativeExamRow(
     params.code,
     params.bearerToken
   );
-  if (error || !examRow) {
-    return { ok: false, status: 404, error: 'EXAM_NOT_FOUND' };
-  }
-
-  const proctorToken = String(params.proctorToken || '').trim();
-  const collaborators = Array.isArray((examRow.config as any)?.collaborators)
-    ? (examRow.config as any).collaborators
-    : [];
 
   if (proctorToken) {
+    const collaborators = Array.isArray((examRow?.config as any)?.collaborators)
+      ? (examRow!.config as any).collaborators
+      : [];
     const isEditorCollab = collaborators.some(
-      (c: any) => c?.token === proctorToken && c?.role === 'editor'
+      (c: any) =>
+        Boolean(c?.token) &&
+        String(c.token).trim() === proctorToken &&
+        c?.role === 'editor'
     );
-    if (isEditorCollab) {
+    if (isEditorCollab && examRow) {
       return { ok: true, examRow, metadataOnly };
     }
+
+    if (!examRow || error || metadataOnly) {
+      const { fallbackDb } = getServerSupabase();
+      const { data: rpcData, error: rpcErr } = await fallbackDb.rpc(
+        'get_exam_by_collaborator_token',
+        {
+          p_exam_code: String(params.code || '').trim().toUpperCase(),
+          p_token: proctorToken,
+        }
+      );
+      const rpcRow = rpcData as {
+        role?: string;
+        code?: string;
+        author_id?: string;
+        school?: string;
+        status?: string;
+        config?: Record<string, any>;
+        questions?: any[];
+      } | null;
+      if (!rpcErr && rpcRow && rpcRow.role === 'editor') {
+        const hasQuestions = Array.isArray(rpcRow.questions);
+        return {
+          ok: true,
+          examRow: {
+            code: rpcRow.code || String(params.code || '').trim().toUpperCase(),
+            author_id: rpcRow.author_id,
+            school: rpcRow.school || '',
+            status: rpcRow.status || 'PUBLISHED',
+            config: rpcRow.config || {},
+            questions: hasQuestions ? rpcRow.questions : null,
+          },
+          metadataOnly: !hasQuestions,
+        };
+      }
+    }
+  }
+
+  if (error || !examRow) {
+    return { ok: false, status: 404, error: 'EXAM_NOT_FOUND' };
   }
 
   const bearer = String(params.bearerToken || '').trim();
@@ -977,31 +1017,45 @@ export async function verifyTeacherOrProctorBypass(params: {
   if (!proctorToken && !bearer) return false;
 
   const { data: examRow } = await fetchAuthoritativeExamRow(params.code, bearer);
-  if (!examRow) return false;
+  const { primaryDb, fallbackDb, isServiceRole } = getServerSupabase();
 
   if (proctorToken) {
-    const collaborators = Array.isArray((examRow.config as any)?.collaborators)
-      ? (examRow.config as any).collaborators
-      : [];
-    const hasCollab = collaborators.some(
-      (c: any) =>
-        Boolean(c?.token) &&
-        String(c.token).trim() === proctorToken &&
-        (c?.role === 'editor' || c?.role === 'viewer')
-    );
-    if (hasCollab) return true;
+    if (examRow) {
+      const collaborators = Array.isArray((examRow.config as any)?.collaborators)
+        ? (examRow.config as any).collaborators
+        : [];
+      const hasCollab = collaborators.some(
+        (c: any) =>
+          Boolean(c?.token) &&
+          String(c.token).trim() === proctorToken &&
+          (c?.role === 'editor' || c?.role === 'viewer')
+      );
+      if (hasCollab) return true;
+    } else {
+      const { data: rpcData, error: rpcErr } = await fallbackDb.rpc(
+        'get_exam_by_collaborator_token',
+        {
+          p_exam_code: String(params.code || '').trim().toUpperCase(),
+          p_token: proctorToken,
+        }
+      );
+      const role = (rpcData as { role?: string } | null)?.role;
+      if (!rpcErr && (role === 'editor' || role === 'viewer')) {
+        return true;
+      }
+    }
   }
 
-  if (!bearer) return false;
+  if (!examRow || !bearer) return false;
 
   try {
-    const { primaryDb } = getServerSupabase();
+    const authDb = isServiceRole ? primaryDb : getUserScopedSupabase(bearer) || primaryDb;
     const { data: userData, error: userErr } = await primaryDb.auth.getUser(bearer);
     if (userErr || !userData?.user?.id) return false;
     const userId = userData.user.id;
     if (examRow.author_id && examRow.author_id === userId) return true;
 
-    const { data: profile } = await primaryDb
+    const { data: profile } = await authDb
       .from('profiles')
       .select('role, school')
       .eq('id', userId)
@@ -1100,7 +1154,9 @@ export async function handleExamKeyRequest(params: {
   }
 
   const examKey = deriveTursoExamKeyBase64Url(tursoCfg.examSecret, code);
-  const rawClientReadToken = String(process.env.VITE_TURSO_READ_TOKEN || '').trim();
+  const rawClientReadToken = String(
+    process.env.VITE_TURSO_READ_TOKEN || process.env.TURSO_READ_TOKEN || ''
+  ).trim();
   const safeClientReadToken =
     inspectTursoJwtRole(rawClientReadToken) === 'ro' ? rawClientReadToken : undefined;
   return {

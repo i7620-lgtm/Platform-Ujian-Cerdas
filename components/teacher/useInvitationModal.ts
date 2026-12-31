@@ -162,13 +162,21 @@ export const useInvitationModal = ({
           metaRes && metaRes.success && metaRes.config ? metaRes.config : null;
 
         if (!serverConfig) {
-          const { data: fallbackRow } = await supabase
-            .from("exams")
-            .select("config")
-            .eq("code", targetCode)
-            .maybeSingle();
-          if (fallbackRow?.config) {
-            serverConfig = fallbackRow.config as Record<string, any>;
+          const { data: pubMetaData, error: pubMetaError } = await supabase.rpc(
+            "get_exam_public_metadata",
+            { p_exam_code: targetCode },
+          );
+          if (!pubMetaError && pubMetaData && (pubMetaData as { config?: Record<string, any> }).config) {
+            serverConfig = (pubMetaData as { config: Record<string, any> }).config;
+          } else if (pubMetaError) {
+            const { data: fallbackRow } = await supabase
+              .from("exams")
+              .select("config")
+              .eq("code", targetCode)
+              .maybeSingle();
+            if (fallbackRow?.config) {
+              serverConfig = fallbackRow.config as Record<string, any>;
+            }
           }
         }
 
@@ -202,9 +210,9 @@ export const useInvitationModal = ({
             (mergedConfig.registeredStudents?.length || 0) >
             ((exam.config?.registeredStudents as any[])?.length || 0);
 
-          if (hasMoreClasses || hasMoreStudents) {
+          if ((hasMoreClasses || hasMoreStudents) && exam.authorId) {
             void supabase.auth.getSession().then(({ data: authData }) => {
-              if (authData?.session?.user) {
+              if (authData?.session?.user?.id === exam.authorId) {
                 void supabase
                   .from("exams")
                   .update({ config: mergedConfig })

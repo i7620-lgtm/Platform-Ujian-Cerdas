@@ -12,6 +12,7 @@ import {
   validateSessionAgainstGlobal,
 } from "../../../../../utils/scheduleUtils";
 import {
+  formatForDateInput,
   normalizeDateString,
   detectUserIndonesianTimezone,
 } from "../../../../../utils/timezoneUtils";
@@ -71,7 +72,7 @@ export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
     return findSessionConflicts(sessions);
   }, [isEnabled, sessions]);
 
-  const defaultExamDate = normalizeDateString(config.startDate || config.date);
+  const defaultExamDate = formatForDateInput(config.startDate || config.date, examTz);
 
   const handleToggleEnable = () => {
     const nextVal = !isEnabled;
@@ -338,8 +339,8 @@ export const DailySessionsSettings: React.FC<DailySessionsSettingsProps> = ({
                         </label>
                         <input
                           type="date"
-                          min={normalizeDateString(config.startDate) || undefined}
-                          max={normalizeDateString(config.endDate) || undefined}
+                          min={config.startDate ? formatForDateInput(config.startDate, examTz) : undefined}
+                          max={config.endDate ? formatForDateInput(config.endDate, examTz) : undefined}
                           value={
                             session.date
                               ? normalizeDateString(session.date)

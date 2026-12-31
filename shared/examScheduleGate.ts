@@ -11,10 +11,20 @@ function getTzOffsetHours(rawTz?: unknown): number {
   return 7;
 }
 
-function normalizeDateStr(rawDate?: unknown): string {
+function normalizeDateStr(rawDate?: unknown, tz?: unknown): string {
   const trimmed = String(rawDate || '').trim();
   if (!trimmed) return '';
   if (trimmed.includes('T')) {
+    if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
+      const ms = Date.parse(trimmed);
+      if (Number.isFinite(ms)) {
+        const shifted = new Date(ms + getTzOffsetHours(tz) * 3600_000);
+        const y = shifted.getUTCFullYear();
+        const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+        const d = String(shifted.getUTCDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      }
+    }
     const part = trimmed.split('T')[0];
     if (/^\d{4}-\d{2}-\d{2}$/.test(part)) return part;
   }
@@ -23,9 +33,10 @@ function normalizeDateStr(rawDate?: unknown): string {
   }
   const parsed = new Date(trimmed);
   if (!Number.isNaN(parsed.getTime())) {
-    const y = parsed.getUTCFullYear();
-    const m = String(parsed.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(parsed.getUTCDate()).padStart(2, '0');
+    const shifted = new Date(parsed.getTime() + getTzOffsetHours(tz) * 3600_000);
+    const y = shifted.getUTCFullYear();
+    const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(shifted.getUTCDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
   }
   return '';
@@ -60,7 +71,7 @@ function parseTimeParts(rawTime?: unknown): {
 }
 
 function toUtcTimestampMs(dateStr: string, timeStr: unknown, tz: unknown): number | null {
-  const cleanDate = normalizeDateStr(dateStr);
+  const cleanDate = normalizeDateStr(dateStr, tz);
   if (!cleanDate) return null;
   const { hh, mm, isEndOfDay } = parseTimeParts(timeStr);
   const offsetHours = getTzOffsetHours(tz);
@@ -89,7 +100,7 @@ export function evaluateExamContentScheduleGate(
   }
 
   const tz = cfg.timezone || 'WIB';
-  const rawStartDate = normalizeDateStr(cfg.startDate || cfg.date);
+  const rawStartDate = normalizeDateStr(cfg.startDate || cfg.date, tz);
   const globalStartMs = rawStartDate
     ? toUtcTimestampMs(rawStartDate, cfg.startTime || '00:00', tz)
     : null;

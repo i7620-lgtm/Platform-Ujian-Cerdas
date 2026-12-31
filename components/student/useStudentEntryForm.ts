@@ -3,7 +3,7 @@ import type { Student, ExamConfig, Result } from "../../types";
 import { storageService } from "../../services/storage";
 import { offlineService, type SubmissionSyncState } from "../../services/offline";
 import { supabase } from "../../lib/supabase";
-import { normalizeDateString } from "../../utils/timezoneUtils";
+import { formatForDateInput } from "../../utils/timezoneUtils";
 import {
   isClassMatch,
   canStudentResumeInOvertime,
@@ -28,6 +28,8 @@ import {
   clearExamAttemptArtifacts,
   clearLocalStudentLockArtifacts,
   shouldTreatSessionAsForceClosed,
+  requiresUnlockCode,
+  canResumeAfterServerUnlockCheck,
 } from "../../utils/studentLockState";
 import {
   getExamCodeGateState,
@@ -115,7 +117,7 @@ const buildClosedStatus = (
   if (Date.now() > absEnd && !canResumeOvertime) {
     const examTz = config.timezone || "WIB";
     const rawEndDate = config.endDate || config.date;
-    const endDateStr = rawEndDate ? normalizeDateString(rawEndDate) : "";
+    const endDateStr = rawEndDate ? formatForDateInput(rawEndDate, examTz) : "";
     const endTimeStr = config.endTime || "23:59";
     return {
       isExamClosed: true,
@@ -1061,10 +1063,15 @@ export const useStudentEntryForm = ({
         canResumeOvertime: target.canResumeOvertime,
       });
       setLockReason("force_closed");
+      const needCode = requiresUnlockCode(target.config);
       setError(
         target.isExamClosed
-          ? "Sesi Anda dihentikan paksa dan jadwal ujian telah berakhir/ditutup. Masukkan Token Pengawas jika telah diberikan izin pembukaan sesi."
-          : "Sesi Anda dihentikan paksa (force closed). Masukkan Token Buka Kunci 4 angka dari pengawas untuk melanjutkan ujian.",
+          ? needCode
+            ? "Sesi Anda dihentikan paksa dan jadwal ujian telah berakhir/ditutup. Masukkan Token Pengawas jika telah diberikan izin pembukaan sesi."
+            : "Sesi Anda dihentikan paksa dan jadwal ujian telah berakhir/ditutup. Hubungi pengawas/guru untuk pengecekan status sesi maupun izin pembukaan."
+          : needCode
+            ? "Sesi Anda dihentikan paksa (force closed). Masukkan Token Buka Kunci 4 angka dari pengawas untuk melanjutkan ujian."
+            : "Sesi Anda dihentikan paksa (force closed). Tunggu pengawas/guru menekan Izinkan Lanjut tanpa kode, lalu tekan Cek Izin & Lanjutkan.",
       );
       setIsLocked(true);
     },
@@ -1332,10 +1339,15 @@ export const useStudentEntryForm = ({
             setIsLoading(false);
             return;
           }
+          const needCode = requiresUnlockCode(config);
           setError(
-            isOfflineFlow
-              ? "Sesi Anda dihentikan paksa (force closed) dan sedang menunggu Token Pengawas. Sambungkan ke internet dan masukkan 4 angka Token Pengawas untuk membuka kunci."
-              : "Sesi Anda dihentikan paksa (force closed) dan menunggu Token Buka Kunci dari pengawas. Masukkan 4 angka Token Pengawas untuk melanjutkan ujian.",
+            needCode
+              ? isOfflineFlow
+                ? "Sesi Anda dihentikan paksa (force closed) dan sedang menunggu Token Pengawas. Sambungkan ke internet dan masukkan 4 angka Token Pengawas untuk membuka kunci."
+                : "Sesi Anda dihentikan paksa (force closed) dan menunggu Token Buka Kunci dari pengawas. Masukkan 4 angka Token Pengawas untuk melanjutkan ujian."
+              : isOfflineFlow
+                ? "Sesi Anda dihentikan paksa (force closed) dan menunggu izin pengawas tanpa kode. Sambungkan ke internet dan minta pengawas/guru menekan Izinkan Lanjut."
+                : "Sesi Anda dihentikan paksa (force closed) dan menunggu izin pengawas tanpa kode. Minta pengawas/guru menekan Izinkan Lanjut, lalu tekan Cek Izin & Lanjutkan.",
           );
           setPendingStudentData({
             cleanExamCode,
@@ -1430,8 +1442,11 @@ export const useStudentEntryForm = ({
           }
           const existingDeviceId = result.device_id || result.answers?._deviceId;
           if (existingDeviceId && existingDeviceId !== deviceId) {
+            const needCode = requiresUnlockCode(config);
             setError(
-              "Sesi ini sedang aktif di perangkat lain. Masukkan Token Pengawas 4 angka untuk melanjutkan di perangkat ini.",
+              needCode
+                ? "Sesi ini sedang aktif di perangkat lain. Masukkan Token Pengawas 4 angka untuk melanjutkan di perangkat ini."
+                : "Sesi ini sedang aktif di perangkat lain. Minta pengawas/guru menekan Izinkan Pindah tanpa kode, lalu tekan Cek Izin & Lanjutkan.",
             );
             setPendingStudentData({
               cleanExamCode,
@@ -1525,6 +1540,60 @@ export const useStudentEntryForm = ({
     }
   };
 
+  const handleCheckPermissionAndResume = async () => {
+    if (!pendingStudentData) return;
+    setUnlockError("");
+    setIsUnlocking(true);
+    try {
+      let deviceId = safeLocalStorage.getItem("deviceId") || "";
+      if (!deviceId) {
+        deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
+        safeLocalStorage.setItem("deviceId", deviceId);
+      }
+      const targetExamCode = pendingStudentData.cleanExamCode;
+      const targetStudent = pendingStudentData.studentData;
+      const { result: serverResult, isNetworkError } =
+        await storageService.getStudentResultStatus(
+          targetExamCode,
+          targetStudent.studentId,
+          targetStudent,
+        );
+      if (isNetworkError) {
+        setUnlockError("Gagal memeriksa status server. Sambungkan ke internet lalu coba lagi.");
+        return;
+      }
+      const check = canResumeAfterServerUnlockCheck({
+        serverResult,
+        lockReason,
+        currentDeviceId: deviceId,
+      });
+      if (check.canResume) {
+        await clearLocalStudentLockArtifacts(targetExamCode, targetStudent, {
+          currentDeviceId: deviceId,
+        });
+        setIsLocked(false);
+        setLockReason(null);
+        setUnlockError("");
+        setPendingStudentData(null);
+        onLoginSuccess(targetExamCode, targetStudent);
+      } else if (check.reason === "completed") {
+        setUnlockError("Ujian Anda telah diselesaikan oleh pengawas/guru.");
+      } else if (check.reason === "other_device") {
+        setUnlockError(
+          "Sesi masih terikat pada perangkat lain. Minta pengawas/guru menekan Izinkan Pindah lalu coba lagi.",
+        );
+      } else if (check.reason === "not_found") {
+        setUnlockError("Data sesi tidak ditemukan di server. Hubungi pengawas/guru.");
+      } else {
+        setUnlockError("Belum dibuka oleh pengawas/guru. Silakan tunggu lalu coba lagi.");
+      }
+    } catch {
+      setUnlockError("Gagal memeriksa izin pengawas. Periksa koneksi internet Anda.");
+    } finally {
+      setIsUnlocking(false);
+    }
+  };
+
   const handleRetakeChoiceViewResult = useCallback(async () => {
     if (!retakeChoiceData) return;
     const { examCode: code, student, result, config } = retakeChoiceData;
@@ -1605,6 +1674,7 @@ export const useStudentEntryForm = ({
     handleQrScan,
     handleSubmit,
     handleUnlockAndResume,
+    handleCheckPermissionAndResume,
     setIsLocked,
     setLockReason,
     pendingStudentData,

@@ -33,6 +33,7 @@ import { AddTimeModal } from "./AddTimeModal";
 import { PrintSoalModal } from "./PrintSoalModal";
 import { PrintKisiKisiModal } from "./PrintKisiKisiModal";
 import { useOngoingExamModal } from "./useOngoingExamModal";
+import { requiresUnlockCode } from "../../../../utils/studentLockState";
 import { extractCleanClassLabel } from "../../../../utils/studentIdentity";
 
 interface OngoingExamModalProps {
@@ -105,6 +106,7 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
     setGeneratedTokenData,
     fetchLatest,
     handleGenerateToken,
+    handleUnlockWithoutCode,
     handleUpdateStudentSubmit,
     handleDeleteStudent,
     handleFinishStudentExam,
@@ -887,19 +889,34 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
                                         {r.status === "force_closed" ? (
                                           <button
                                             onClick={() =>
-                                              handleGenerateToken(
-                                                r.student.studentId,
-                                                r.student.fullName,
-                                              )
+                                              requiresUnlockCode(displayExam.config)
+                                                ? handleGenerateToken(
+                                                    r.student.studentId,
+                                                    r.student.fullName,
+                                                  )
+                                                : handleUnlockWithoutCode(
+                                                    r.student.studentId,
+                                                    r.student.fullName,
+                                                  )
+                                            }
+                                            title={
+                                              requiresUnlockCode(displayExam.config)
+                                                ? "Buat token 4 angka untuk membuka kunci siswa"
+                                                : "Buka kunci langsung agar siswa lanjut tanpa kode"
                                             }
                                             className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-[10px] font-black uppercase rounded-lg transition-all shadow-sm active:scale-95 flex items-center gap-1"
                                           >
                                             <LockOpenIcon className="w-3 h-3" />
-                                            <span>Buka Kunci</span>
+                                            <span>
+                                              {requiresUnlockCode(displayExam.config)
+                                                ? "Buka Kunci"
+                                                : "Izinkan Lanjut"}
+                                            </span>
                                           </button>
                                         ) : (
                                           (displayExam.config.detectBehavior !== false &&
-                                            displayExam.config.continueWithPermission !== false) && (
+                                            displayExam.config.continueWithPermission !== false) &&
+                                          (requiresUnlockCode(displayExam.config) ? (
                                             <button
                                               onClick={() =>
                                                 handleGenerateToken(
@@ -911,7 +928,21 @@ export const OngoingExamModal: React.FC<OngoingExamModalProps> = (props) => {
                                             >
                                               Buat Token
                                             </button>
-                                          )
+                                          ) : (
+                                            <button
+                                              onClick={() =>
+                                                handleUnlockWithoutCode(
+                                                  r.student.studentId,
+                                                  r.student.fullName,
+                                                  { isDeviceReset: true },
+                                                )
+                                              }
+                                              title="Reset kunci perangkat agar siswa dapat lanjut tanpa kode"
+                                              className="px-3 py-1.5 bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 text-[10px] font-black uppercase rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-900/30 hover:text-emerald-700 dark:hover:text-emerald-300 transition-all border border-emerald-200 dark:border-emerald-800 shadow-sm active:scale-95"
+                                            >
+                                              Izinkan Pindah
+                                            </button>
+                                          ))
                                         )}
 
                                         {/* Hentikan Ujian: Hanya Pemilik */}

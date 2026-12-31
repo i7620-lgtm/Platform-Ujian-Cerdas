@@ -114,7 +114,7 @@ const INFO_CONTENT: Record<Exclude<ConfigInfoTopic, null>, InfoEntry> = {
       },
       {
         label: "Mekanisme Buka Kunci",
-        text: "Siswa tidak dapat melanjutkan pengerjaan hingga guru/pengawas menekan tombol buka kunci pada halaman Monitor.",
+        text: "Pilih 'Tanpa kode' agar pengawas bisa langsung membuka kunci dari layar Monitor, atau 'Dengan kode' agar siswa memasukkan token 4 angka dari pengawas.",
       },
     ],
   },

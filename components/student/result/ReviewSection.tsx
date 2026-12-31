@@ -198,9 +198,9 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                 isAnsweredByStudent = Boolean(
                   ansObj &&
                     typeof ansObj === "object" &&
-                    (Array.isArray(ansObj)
-                      ? ansObj.length > 0
-                      : Object.keys(ansObj).length > 0),
+                    Object.values(ansObj as Record<string, unknown>).some(
+                      (v) => v !== null && v !== undefined && String(v).trim().length > 0,
+                    ),
                 );
                 displayStudentAns =
                   tfRows
@@ -237,9 +237,9 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
                 isAnsweredByStudent = Boolean(
                   ansObj &&
                     typeof ansObj === "object" &&
-                    (Array.isArray(ansObj)
-                      ? ansObj.length > 0
-                      : Object.keys(ansObj).length > 0),
+                    Object.values(ansObj as Record<string, unknown>).some(
+                      (v) => v !== null && v !== undefined && String(v).trim().length > 0,
+                    ),
                 );
                 displayStudentAns =
                   pairs

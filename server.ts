@@ -140,6 +140,7 @@ async function startServer() {
       const parsedVersion = req.query.v ? parseInt(req.query.v as string, 10) : NaN;
       const versionNum = Number.isFinite(parsedVersion) ? parsedVersion : undefined;
       const isPreview = req.query.preview === "true" || req.query.isPreview === "true";
+      const fresh = req.query.fresh === "1" || req.query.fresh === "true";
       const ifNoneMatch = typeof req.headers["if-none-match"] === "string" ? req.headers["if-none-match"] : undefined;
       const bearerToken = extractBearerToken(req.headers);
       const proctorToken = (req.headers["x-proctor-token"] as string) || (req.query.token as string) || "";
@@ -148,6 +149,7 @@ async function startServer() {
         code,
         versionNum,
         isPreview,
+        fresh,
         ifNoneMatch,
         bearerToken,
         proctorToken,

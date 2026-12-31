@@ -1665,16 +1665,20 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                               className="option-content min-w-0 max-w-full"
                               dangerouslySetInnerHTML={{ __html: renderFormattedHtml(opt) }}
                             />
-                            {q.optionImages?.[oIdx] && (
-                              <img 
-                                src={q.optionImages[oIdx]!} 
-                                alt={`Opsi ${String.fromCharCode(65 + oIdx)}`} 
-                                className="max-w-[100px] max-h-[100px] object-contain mt-1 rounded border border-slate-200" 
-                                onError={(e) => {
-                                  (e.currentTarget as HTMLElement).style.display = "none";
-                                }}
-                              />
-                            )}
+                            {(() => {
+                              const safeOptImg = getSafeImageUrl(q.optionImages?.[oIdx]);
+                              if (!safeOptImg) return null;
+                              return (
+                                <img
+                                  src={safeOptImg}
+                                  alt={`Opsi ${String.fromCharCode(65 + oIdx)}`}
+                                  className="max-w-[100px] max-h-[100px] object-contain mt-1 rounded border border-slate-200"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLElement).style.display = "none";
+                                  }}
+                                />
+                              );
+                            })()}
                           </div>
                         </div>
                       ))}
@@ -1699,16 +1703,20 @@ export const PrintSoalModal: React.FC<PrintSoalModalProps> = ({
                               className="option-content min-w-0 max-w-full"
                               dangerouslySetInnerHTML={{ __html: renderFormattedHtml(opt) }}
                             />
-                            {q.optionImages?.[oIdx] && (
-                              <img 
-                                src={q.optionImages[oIdx]!} 
-                                alt="Opsi" 
-                                className="max-w-[100px] max-h-[100px] object-contain mt-1 rounded border border-slate-200" 
-                                onError={(e) => {
-                                  (e.currentTarget as HTMLElement).style.display = "none";
-                                }}
-                              />
-                            )}
+                            {(() => {
+                              const safeOptImg = getSafeImageUrl(q.optionImages?.[oIdx]);
+                              if (!safeOptImg) return null;
+                              return (
+                                <img
+                                  src={safeOptImg}
+                                  alt="Opsi"
+                                  className="max-w-[100px] max-h-[100px] object-contain mt-1 rounded border border-slate-200"
+                                  onError={(e) => {
+                                    (e.currentTarget as HTMLElement).style.display = "none";
+                                  }}
+                                />
+                              );
+                            })()}
                           </div>
                         </div>
                       ))}

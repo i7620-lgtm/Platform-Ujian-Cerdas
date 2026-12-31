@@ -41,7 +41,13 @@ const hasQuestionAnswer = (q: Question, ans: string): boolean => {
   if (q.questionType === "TRUE_FALSE" || q.questionType === "MATCHING") {
     try {
       const parsed = JSON.parse(ans);
-      return Boolean(parsed && typeof parsed === "object" && Object.keys(parsed).length > 0);
+      return Boolean(
+        parsed &&
+          typeof parsed === "object" &&
+          Object.values(parsed as Record<string, unknown>).some(
+            (v) => v !== null && v !== undefined && String(v).trim().length > 0,
+          ),
+      );
     } catch {
       return false;
     }
@@ -383,23 +389,27 @@ export const QuestionResultDetailPopover: React.FC<
                         hideControls
                         className="option-content [&_img]:max-h-20 [&_img]:max-w-full [&_img]:object-contain"
                       />
-                      {question.optionImages?.[oIdx] && (
-                        <img
-                          src={question.optionImages[oIdx]!}
-                          alt={`Gambar Opsi ${optLetter}`}
-                          className="max-h-20 sm:max-h-24 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5 cursor-pointer hover:opacity-95"
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openVisualLightbox({
-                              src: question.optionImages![oIdx]!,
-                              alt: `Gambar Opsi ${optLetter}`,
-                              title: `Gambar Pilihan ${optLetter}`,
-                            });
-                          }}
-                        />
-                      )}
+                      {(() => {
+                        const safeOptImg = getSafeImageUrl(question.optionImages?.[oIdx]);
+                        if (!safeOptImg) return null;
+                        return (
+                          <img
+                            src={safeOptImg}
+                            alt={`Gambar Opsi ${optLetter}`}
+                            className="max-h-20 sm:max-h-24 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5 cursor-pointer hover:opacity-95"
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openVisualLightbox({
+                                src: safeOptImg,
+                                alt: `Gambar Opsi ${optLetter}`,
+                                title: `Gambar Pilihan ${optLetter}`,
+                              });
+                            }}
+                          />
+                        );
+                      })()}
                     </div>
                     {badgeNode}
                   </div>
@@ -468,23 +478,27 @@ export const QuestionResultDetailPopover: React.FC<
                           hideControls
                           className="option-content [&_img]:max-h-20 [&_img]:max-w-full [&_img]:object-contain"
                         />
-                        {question.optionImages?.[oIdx] && (
-                          <img
-                            src={question.optionImages[oIdx]!}
-                            alt={`Gambar Opsi ${String.fromCharCode(65 + oIdx)}`}
-                            className="max-h-20 sm:max-h-24 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5 cursor-pointer hover:opacity-95"
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openVisualLightbox({
-                                src: question.optionImages![oIdx]!,
-                                alt: `Gambar Opsi ${String.fromCharCode(65 + oIdx)}`,
-                                title: `Gambar Pilihan ${String.fromCharCode(65 + oIdx)}`,
-                              });
-                            }}
-                          />
-                        )}
+                        {(() => {
+                          const safeOptImg = getSafeImageUrl(question.optionImages?.[oIdx]);
+                          if (!safeOptImg) return null;
+                          return (
+                            <img
+                              src={safeOptImg}
+                              alt={`Gambar Opsi ${String.fromCharCode(65 + oIdx)}`}
+                              className="max-h-20 sm:max-h-24 max-w-full object-contain rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-0.5 mt-0.5 cursor-pointer hover:opacity-95"
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openVisualLightbox({
+                                  src: safeOptImg,
+                                  alt: `Gambar Opsi ${String.fromCharCode(65 + oIdx)}`,
+                                  title: `Gambar Pilihan ${String.fromCharCode(65 + oIdx)}`,
+                                });
+                              }}
+                            />
+                          );
+                        })()}
                       </div>
                       <div className="flex gap-1 shrink-0">
                         {isSelected && (

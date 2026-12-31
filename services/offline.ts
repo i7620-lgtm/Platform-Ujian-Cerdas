@@ -738,15 +738,18 @@ export class OfflineService {
 
         const mergedAnswers = this.sanitizeAnswers(payload.answers, existingAnswers);
         const deviceId = payload.device_id || mergedAnswers['_deviceId'] || null;
+        const hasActivityLog = Array.isArray(payload.activityLog) && payload.activityLog.length > 0;
 
         if (existingId) {
-            // Update ONLY raw answers and metadata; never overwrite score/correct_answers/total_questions
+            // Update ONLY raw answers and metadata; never overwrite score/correct_answers/total_questions,
+            // never lock status to completed/force_closed before authoritative server RPC grading succeeds,
+            // and never wipe an existing server activity_log with an empty array.
             const { error } = await supabase
                 .from('results')
                 .update({
                     answers: mergedAnswers,
-                    status: payload.status || 'in_progress',
-                    activity_log: payload.activityLog || [],
+                    status: 'in_progress',
+                    ...(hasActivityLog ? { activity_log: payload.activityLog } : {}),
                     location: payload.location || null,
                     ...(deviceId ? { device_id: deviceId } : {}),
                     updated_at: new Date().toISOString(),
@@ -765,8 +768,8 @@ export class OfflineService {
             student_name: student.fullName,
             class_name: classNameWithSchool,
             answers: mergedAnswers,
-            status: payload.status || 'in_progress',
-            activity_log: payload.activityLog || [],
+            status: 'in_progress',
+            activity_log: hasActivityLog ? payload.activityLog : [],
             score: 0,
             correct_answers: 0,
             total_questions: 0,

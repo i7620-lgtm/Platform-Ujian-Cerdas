@@ -172,6 +172,14 @@ const escapeAttrValue = (val: string): string =>
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
 
+const escapePlainTextHtml = (val: string): string =>
+  val
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
 const renderVisualInnerLatex = (cleanLatex: string, displayMode = false): string => {
   try {
     const k = (typeof window !== "undefined" && (window as any).katex) || katex;
@@ -315,31 +323,47 @@ export const enrichAccessibleMathHtml = (html: string): string => {
 
 /**
  * Helper to convert math delimiters and naked math patterns within plain text into math-visual spans.
+ * When escapePlainText is true (DOMParser decoded text nodes), non-math text is HTML-escaped so
+ * raw inequalities (<, >) and previously sanitized entities cannot be resurrected as live HTML/mXSS.
  */
-const convertTextToMathSpans = (text: string): string => {
+const convertTextToMathSpans = (text: string, escapePlainText = false): string => {
   if (!text) return "";
   let result = text;
+  const tokens: string[] = [];
+  let sentinel = "UCMATHTOKEN";
+  if (escapePlainText) {
+    while (result.includes(sentinel)) {
+      sentinel += "X";
+    }
+  }
+
+  const emitSpan = (html: string): string => {
+    if (!escapePlainText) return html;
+    const idx = tokens.length;
+    tokens.push(html);
+    return `${sentinel}_${idx}_`;
+  };
 
   // 1. Process Block Math: $$...$$ or \[...\]
   result = result.replace(/\$\$([\s\S]+?)\$\$/g, (_, latex) => {
     const clean = normalizeLatex(latex);
-    return wrapMathVisualSpan(clean, true);
+    return emitSpan(wrapMathVisualSpan(clean, true));
   });
 
   result = result.replace(/\\\[([\s\S]+?)\\\]/g, (_, latex) => {
     const clean = normalizeLatex(latex);
-    return wrapMathVisualSpan(clean, true);
+    return emitSpan(wrapMathVisualSpan(clean, true));
   });
 
   // 2. Process Inline Math: $...$ or \(...\)
   result = result.replace(/\$([^$\n]+?)\$/g, (_, latex) => {
     const clean = normalizeLatex(latex);
-    return wrapMathVisualSpan(clean, false);
+    return emitSpan(wrapMathVisualSpan(clean, false));
   });
 
   result = result.replace(/\\\(([\s\S]+?)\\\)/g, (_, latex) => {
     const clean = normalizeLatex(latex);
-    return wrapMathVisualSpan(clean, false);
+    return emitSpan(wrapMathVisualSpan(clean, false));
   });
 
   // 3. Process un-delimited LaTeX fractions, roots, or units
@@ -349,9 +373,17 @@ const convertTextToMathSpans = (text: string): string => {
       const clean = normalizeLatex(latexSnippet);
       const prefix = fullMatch.startsWith(" ") ? " " : "";
       const suffix = fullMatch.endsWith(" ") ? " " : "";
-      return wrapMathVisualSpan(clean, false, prefix, suffix);
+      return emitSpan(wrapMathVisualSpan(clean, false, prefix, suffix));
     },
   );
+
+  if (escapePlainText) {
+    result = escapePlainTextHtml(result);
+    if (tokens.length > 0) {
+      const tokenRegex = new RegExp(`${sentinel}_(\\d+)_`, "g");
+      result = result.replace(tokenRegex, (_, idxStr) => tokens[Number(idxStr)] ?? "");
+    }
+  }
 
   return result;
 };
@@ -440,7 +472,7 @@ export const renderMathInHtml = (html: string): string => {
           );
         if (hasMath) {
           const tempSpan = doc.createElement("span");
-          tempSpan.innerHTML = convertTextToMathSpans(text);
+          tempSpan.innerHTML = convertTextToMathSpans(text, true);
           node.parentNode?.replaceChild(tempSpan, node);
           while (tempSpan.firstChild) {
             tempSpan.parentNode?.insertBefore(tempSpan.firstChild, tempSpan);

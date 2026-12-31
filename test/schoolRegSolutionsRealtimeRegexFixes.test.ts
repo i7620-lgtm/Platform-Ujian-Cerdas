@@ -272,14 +272,12 @@ describe("Fixes #13-#16: School Registration, Solutions Error Masking, Realtime 
       }),
     };
     vi.spyOn(supabase, "channel").mockReturnValueOnce(okChannel);
-    vi.spyOn(supabase, "rpc").mockResolvedValueOnce({ data: null, error: null } as any);
-    vi.spyOn(supabase, "from").mockReturnValueOnce({
-      select: () => ({
-        eq: () => ({
-          maybeSingle: async () => ({ data: { config: { disableRealtime: false } }, error: null }),
-        }),
-      }),
-    } as any);
+    vi.spyOn(supabase, "rpc")
+      .mockResolvedValueOnce({ data: null, error: null } as any)
+      .mockResolvedValueOnce({
+        data: { config: { disableRealtime: false } },
+        error: null,
+      } as any);
 
     await resultService.finishStudentExam(" rtx1 ", "stu-1", "tok");
     expect(okChannel.send).toHaveBeenCalledWith(

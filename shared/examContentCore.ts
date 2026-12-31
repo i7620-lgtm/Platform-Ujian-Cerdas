@@ -558,7 +558,41 @@ export async function getExamMetaBundle(
   }
 
   if (error) {
-    return { success: false as const, status: 503, error: 'DATABASE_UNAVAILABLE' };
+    const { data: rpcMeta, error: rpcMetaErr } = await fallbackDb.rpc('get_exam_public_metadata', {
+      p_exam_code: code,
+    });
+    if (!rpcMetaErr) {
+      const metaRow = rpcMeta as {
+        code?: string;
+        author_id?: string;
+        school?: string;
+        status?: string;
+        config?: Record<string, any>;
+      } | null;
+      if (metaRow && metaRow.config) {
+        data = {
+          code: metaRow.code || code,
+          author_id: metaRow.author_id,
+          school: metaRow.school || '',
+          status: metaRow.status || 'PUBLISHED',
+          config: metaRow.config,
+          created_at: undefined,
+        };
+        error = null;
+      } else {
+        const { data: safeRow } = await fallbackDb
+          .from('exams')
+          .select('code, status')
+          .eq('code', code)
+          .maybeSingle();
+        if (safeRow && safeRow.status === 'DRAFT' && !isPreview) {
+          return { success: false as const, status: 403, error: 'EXAM_IS_DRAFT' };
+        }
+        return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };
+      }
+    } else {
+      return { success: false as const, status: 503, error: 'DATABASE_UNAVAILABLE' };
+    }
   }
   if (!data) {
     return { success: false as const, status: 404, error: 'EXAM_NOT_FOUND' };

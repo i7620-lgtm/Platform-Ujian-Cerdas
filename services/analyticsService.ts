@@ -99,11 +99,11 @@ export class AnalyticsService {
       if (minDate && resDate < minDate) return false;
       if (maxDate && resDate > maxDate) return false;
 
-      // Filter Jenjang Kelas
+      // Filter Jenjang Kelas (pencocokan persis agar mis. "1" tidak mencocokkan "10" atau "V" tidak mencocokkan "VI")
       if (filter.classLevel && filter.classLevel !== 'ALL') {
-        const studentClass = (res.student.class || '').toLowerCase();
-        const targetClass = filter.classLevel.toLowerCase();
-        if (!studentClass.includes(targetClass)) return false;
+        const studentClass = (res.student.class || '').trim().toLowerCase();
+        const targetClass = filter.classLevel.trim().toLowerCase();
+        if (studentClass !== targetClass) return false;
       }
 
       // Filter Wilayah (Khusus Super Admin)
@@ -193,12 +193,25 @@ export class AnalyticsService {
       const exam = examMap.get(res.examCode);
       const answers = res.answers || {};
 
-      // 1. Hitung Soal yang Benar-Benar Dijawab (jangan hitung lembar kosong sebagai terjawab penuh)
+      // 1. Hitung Soal yang Benar-Benar Dijawab (jangan hitung lembar kosong atau objek bernilai spasi sebagai terjawab)
       const answeredKeys = Object.entries(answers).filter(([k, val]) => {
         if (k.startsWith('_')) return false;
         if (val === undefined || val === null) return false;
         const str = typeof val === 'string' ? val.trim() : JSON.stringify(val);
-        return str !== '' && str !== '[]' && str !== '{}';
+        if (str === '' || str === '[]' || str === '{}') return false;
+        if (str.startsWith('{') || str.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(str);
+            if (parsed && typeof parsed === 'object') {
+              return Object.values(parsed as Record<string, unknown>).some(
+                (entry) => entry !== null && entry !== undefined && String(entry).trim().length > 0
+              );
+            }
+          } catch {
+            // Plain text that happens to begin with { or [
+          }
+        }
+        return true;
       });
       const questionsAnsweredInSession = answeredKeys.length;
       totalQuestionsAnswered += questionsAnsweredInSession;

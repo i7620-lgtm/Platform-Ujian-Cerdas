@@ -409,6 +409,10 @@ DECLARE
     v_wrong_count NUMERIC := 0;
     v_unanswered_count INT := 0;
     v_total_questions INT := 0;
+    v_rounded_unanswered INT := 0;
+    v_attempted INT := 0;
+    v_rounded_correct INT := 0;
+    v_rounded_wrong INT := 0;
     v_max_score NUMERIC := 0;
     v_min_score NUMERIC := 0;
     v_total_score NUMERIC := 0;
@@ -525,7 +529,12 @@ BEGIN
         ELSIF v_q_type IN ('TRUE_FALSE', 'MATCHING') THEN
             BEGIN
                 v_ans_obj := v_student_ans::JSONB;
-                IF jsonb_typeof(v_ans_obj) <> 'object' OR (SELECT count(*) FROM jsonb_object_keys(v_ans_obj)) = 0 THEN
+                IF jsonb_typeof(v_ans_obj) <> 'object'
+                   OR NOT EXISTS (
+                       SELECT 1
+                       FROM jsonb_each_text(v_ans_obj) AS kv
+                       WHERE TRIM(COALESCE(kv.value, '')) <> ''
+                   ) THEN
                     v_is_empty := TRUE;
                 END IF;
             EXCEPTION WHEN OTHERS THEN
@@ -835,8 +844,8 @@ BEGIN
                             v_all_matched := FALSE;
                             EXIT;
                         END IF;
-                        v_row_ans := COALESCE(public._uc_parse_bool(v_tf_rows->v_idx->>'answer'), FALSE);
-                        IF public._uc_parse_bool(v_ans_obj->>v_idx::TEXT) IS DISTINCT FROM v_row_ans THEN
+                        v_row_ans := public._uc_parse_bool(v_tf_rows->v_idx->>'answer');
+                        IF v_row_ans IS NULL OR public._uc_parse_bool(v_ans_obj->>v_idx::TEXT) IS DISTINCT FROM v_row_ans THEN
                             v_all_matched := FALSE;
                             EXIT;
                         END IF;
@@ -895,11 +904,16 @@ BEGIN
         END IF;
     END IF;
 
+    v_rounded_unanswered := GREATEST(0, COALESCE(v_unanswered_count, 0));
+    v_attempted := GREATEST(0, v_total_questions - v_rounded_unanswered);
+    v_rounded_correct := LEAST(v_attempted, GREATEST(0, ROUND(v_correct_count)::INT));
+    v_rounded_wrong := GREATEST(0, v_attempted - v_rounded_correct);
+
     RETURN jsonb_build_object(
         'score', ROUND(v_final_score)::INT,
-        'correct_answers', ROUND(v_correct_count)::INT,
-        'wrong_answers', ROUND(v_wrong_count)::INT,
-        'unanswered_questions', v_unanswered_count,
+        'correct_answers', v_rounded_correct,
+        'wrong_answers', v_rounded_wrong,
+        'unanswered_questions', v_rounded_unanswered,
         'total_questions', v_total_questions,
         'max_score', ROUND(v_max_score)::INT,
         'min_score', ROUND(v_min_score)::INT,
@@ -1003,6 +1017,10 @@ BEGIN
         RAISE EXCEPTION 'EXAM_NOT_FOUND: Kode ujian wajib diisi';
     END IF;
 
+    IF p_status IS NULL OR p_status NOT IN ('in_progress', 'completed', 'force_closed') THEN
+        RAISE EXCEPTION 'INVALID_STATUS: Status ujian tidak valid.' USING ERRCODE = '22023';
+    END IF;
+
     SELECT * INTO v_exam
     FROM public.exams
     WHERE code = v_clean_code OR UPPER(TRIM(code)) = v_clean_code
@@ -1098,7 +1116,10 @@ BEGIN
     v_device_id := NULLIF(COALESCE(NULLIF(TRIM(p_device_id), ''), NULLIF(TRIM(v_answers->>'_deviceId'), '')), '');
 
     -- Konversi aman p_activity_log (JSONB array) -> TEXT[] sesuai tipe kolom results.activity_log
-    IF p_activity_log IS NOT NULL AND jsonb_typeof(p_activity_log) = 'array' THEN
+    -- Jangan timpa log server yang sudah ada bila klien mengirim array kosong []
+    IF p_activity_log IS NOT NULL
+       AND jsonb_typeof(p_activity_log) = 'array'
+       AND jsonb_array_length(p_activity_log) > 0 THEN
         SELECT COALESCE(array_agg(val), ARRAY[]::TEXT[])
         INTO v_activity_log_arr
         FROM jsonb_array_elements_text(p_activity_log) AS val;
@@ -1371,7 +1392,7 @@ BEGIN
         IF EXISTS (
             SELECT 1
             FROM jsonb_array_elements(v_exam.config->'collaborators') AS c
-            WHERE (c->>'token') = v_clean_token
+            WHERE NULLIF(TRIM(COALESCE(c->>'token', '')), '') = v_clean_token
               AND (c->>'role') IN ('viewer', 'editor')
         ) THEN
             RETURN TRUE;
@@ -1414,8 +1435,14 @@ BEGIN
     UPDATE public.results
     SET unlock_token = v_token,
         updated_at = NOW()
-    WHERE (exam_code = v_clean_code OR UPPER(TRIM(exam_code)) = v_clean_code)
-      AND student_id = p_student_id;
+    WHERE id = (
+        SELECT id
+        FROM public.results
+        WHERE (exam_code = v_clean_code OR UPPER(TRIM(exam_code)) = v_clean_code)
+          AND student_id = p_student_id
+        ORDER BY updated_at DESC NULLS LAST, id DESC
+        LIMIT 1
+    );
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'RESULT_NOT_FOUND: Sesi siswa belum tersedia untuk dibuatkan token.';
@@ -1459,6 +1486,7 @@ BEGIN
     FROM public.results
     WHERE (exam_code = v_clean_code OR UPPER(TRIM(exam_code)) = v_clean_code)
       AND student_id = p_student_id
+    ORDER BY updated_at DESC NULLS LAST, id DESC
     LIMIT 1;
 
     IF NOT FOUND OR v_row.unlock_token IS NULL OR TRIM(v_row.unlock_token) <> v_clean_token THEN
@@ -1530,6 +1558,7 @@ BEGIN
     FROM public.results
     WHERE exam_code = v_exam.code
       AND student_id = p_student_id
+    ORDER BY updated_at DESC NULLS LAST, id DESC
     LIMIT 1
     FOR UPDATE;
 
@@ -1610,6 +1639,7 @@ DECLARE
     v_clean_q_id TEXT := TRIM(COALESCE(p_question_id, ''));
     v_clean_grade TEXT := UPPER(TRIM(COALESCE(p_grade, '')));
     v_row RECORD;
+    v_found_row BOOLEAN := FALSE;
     v_new_answers JSONB;
     v_eval JSONB;
 BEGIN
@@ -1662,19 +1692,26 @@ BEGIN
         WHERE id = p_result_id
           AND exam_code = v_exam.code
         FOR UPDATE;
+        IF FOUND THEN
+            v_found_row := TRUE;
+        END IF;
     END IF;
 
-    IF v_row.id IS NULL THEN
+    IF NOT v_found_row THEN
         SELECT id, answers
         INTO v_row
         FROM public.results
         WHERE exam_code = v_exam.code
           AND student_id = p_student_id
+        ORDER BY updated_at DESC NULLS LAST, id DESC
         LIMIT 1
         FOR UPDATE;
+        IF FOUND THEN
+            v_found_row := TRUE;
+        END IF;
     END IF;
 
-    IF NOT FOUND THEN
+    IF NOT v_found_row THEN
         RAISE EXCEPTION 'RESULT_NOT_FOUND: Data hasil siswa tidak ditemukan.';
     END IF;
 
@@ -2371,6 +2408,7 @@ DECLARE
     v_raw_date TEXT := TRIM(COALESCE(p_raw_date, ''));
     v_tz TEXT := UPPER(TRIM(COALESCE(p_tz, 'WIB')));
     v_offset TEXT;
+    v_iana_tz TEXT;
     v_date_part TEXT;
     v_time_clean TEXT := TRIM(COALESCE(p_time_str, ''));
     v_match TEXT[];
@@ -2394,6 +2432,12 @@ BEGIN
         ELSE '+07:00'
     END;
 
+    v_iana_tz := CASE
+        WHEN v_tz = 'WITA' THEN 'Asia/Makassar'
+        WHEN v_tz = 'WIT' THEN 'Asia/Jayapura'
+        ELSE 'Asia/Jakarta'
+    END;
+
     IF v_time_clean = '' THEN
         v_time_clean := CASE WHEN p_is_end THEN '23:59' ELSE '00:00' END;
     END IF;
@@ -2415,6 +2459,15 @@ BEGIN
             v_sec := CASE WHEN p_is_end THEN '59' ELSE '00' END;
         END IF;
         v_date_part := LEFT(v_raw_date, 10);
+        IF POSITION('T' IN v_raw_date) > 0 AND v_raw_date ~* '(Z|[+-]\d{2}:?\d{2})$' THEN
+            BEGIN
+                v_iso_ts := v_raw_date::TIMESTAMPTZ;
+                v_date_part := to_char(v_iso_ts AT TIME ZONE v_iana_tz, 'YYYY-MM-DD');
+            EXCEPTION WHEN OTHERS THEN
+                v_iso_ts := NULL;
+            END;
+        END IF;
+
         IF v_date_part ~ '^\d{4}-\d{2}-\d{2}$' THEN
             BEGIN
                 v_local_ts := ((
@@ -2430,11 +2483,13 @@ BEGIN
     END IF;
 
     IF POSITION('T' IN v_raw_date) > 0 THEN
-        BEGIN
-            v_iso_ts := v_raw_date::TIMESTAMPTZ;
-        EXCEPTION WHEN OTHERS THEN
-            v_iso_ts := NULL;
-        END;
+        IF v_iso_ts IS NULL THEN
+            BEGIN
+                v_iso_ts := v_raw_date::TIMESTAMPTZ;
+            EXCEPTION WHEN OTHERS THEN
+                v_iso_ts := NULL;
+            END;
+        END IF;
         IF v_iso_ts IS NOT NULL AND v_local_ts IS NOT NULL THEN
             RETURN GREATEST(v_iso_ts, v_local_ts);
         END IF;

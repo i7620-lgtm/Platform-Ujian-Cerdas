@@ -4,10 +4,12 @@ import {
   canStudentResumeInOvertime,
   computeStudentExamDeadline,
   findSessionConflicts,
+  getGlobalExamTimeRange,
   getOvertimeGraceStatus,
   isClassMatch,
   parseClassTargetTag,
 } from "../utils/scheduleUtils";
+import { computeInvitationCountdown } from "../components/teacher/invitationCountdownUtils";
 import {
   buildAbsentSelectOptions,
   dedupeRegisteredStudentRecords,
@@ -17,10 +19,16 @@ import {
 import {
   convertTimeBetweenTimezones,
   formatDateInIndonesianTimezone,
+  formatIndonesianDisplayDate,
+  formatIndonesianDisplayDateTime,
   formatTimeInIndonesianTimezone,
   getDateBadgeInIndonesianTimezone,
   toAbsoluteUtcTimestamp,
 } from "../utils/timezoneUtils";
+import {
+  getClonedExamDefaultDates,
+  prepareExamConfigForEditor,
+} from "../components/teacher/useTeacherDashboard";
 import type { DailyExamSession, ExamConfig } from "../types";
 
 describe("Schedule Access Control & Indonesian Timezones", () => {
@@ -345,5 +353,166 @@ describe("Schedule Access Control & Indonesian Timezones", () => {
     });
     expect(extractCleanClassLabel("SDN 1::6A (32)", "SDN 1")).toBe("6A");
     expect(extractCleanClassLabel("6A", "SDN 1")).toBe("6A");
+  });
+
+  it("does not shift early-morning ISO UTC exam schedules backward by 24 hours across WIB/WITA/WIT", () => {
+    const wibStartIso = new Date(toAbsoluteUtcTimestamp("2026-12-28", "00:30", "WIB", false)).toISOString();
+    const wibEndIso = new Date(toAbsoluteUtcTimestamp("2026-12-28", "06:00", "WIB", true)).toISOString();
+    expect(wibStartIso).toBe("2026-12-27T17:30:00.000Z");
+
+    expect(toAbsoluteUtcTimestamp(wibStartIso, "08:00", "WIB", false)).toBe(
+      toAbsoluteUtcTimestamp("2026-12-28", "08:00", "WIB", false),
+    );
+
+    const witaStartIso = new Date(toAbsoluteUtcTimestamp("2026-12-28", "00:30", "WITA", false)).toISOString();
+    expect(toAbsoluteUtcTimestamp(witaStartIso, "08:00", "WITA", false)).toBe(
+      toAbsoluteUtcTimestamp("2026-12-28", "08:00", "WITA", false),
+    );
+
+    const witStartIso = new Date(toAbsoluteUtcTimestamp("2026-12-28", "00:30", "WIT", false)).toISOString();
+    expect(toAbsoluteUtcTimestamp(witStartIso, "08:00", "WIT", false)).toBe(
+      toAbsoluteUtcTimestamp("2026-12-28", "08:00", "WIT", false),
+    );
+
+    const earlyExamConfig: ExamConfig = {
+      examMode: "UJIAN",
+      subject: "Matematika",
+      classLevel: "6",
+      examType: "UH",
+      description: "Ujian Dini Hari",
+      date: wibStartIso,
+      startDate: wibStartIso,
+      endDate: wibEndIso,
+      startTime: "00:30",
+      endTime: "06:00",
+      timezone: "WIB",
+      timeLimit: 60,
+      allowRetakes: false,
+      detectBehavior: false,
+      autoSubmitInactive: false,
+      autoSaveInterval: 10,
+      shuffleQuestions: false,
+      shuffleAnswers: false,
+      continueWithPermission: false,
+      showResultToStudent: true,
+      showCorrectAnswer: false,
+      enablePublicStream: false,
+      disableRealtime: false,
+      trackLocation: false,
+    };
+
+    const range = getGlobalExamTimeRange(earlyExamConfig);
+    expect(range.start.toISOString()).toBe(wibStartIso);
+    expect(range.end.toISOString()).toBe(wibEndIso);
+
+    const duringExam = new Date(toAbsoluteUtcTimestamp("2026-12-28", "01:00", "WIB", false));
+    const access = calculateStudentAccess(earlyExamConfig, "6A", duringExam);
+    expect(access.status).toBe("OPEN");
+    expect(access.canAccess).toBe(true);
+
+    const oneHourBefore = toAbsoluteUtcTimestamp("2026-12-27", "23:30", "WIB", false);
+    const countdown = computeInvitationCountdown(earlyExamConfig, oneHourBefore);
+    expect(countdown.isStarted).toBe(false);
+    expect(countdown.timeLeft?.d).toBe(0);
+    expect(countdown.timeLeft?.h).toBe(1);
+    expect(countdown.timeLeft?.m).toBe(0);
+  });
+
+  it("hydrates ISO exam configs and clone default dates using examConfig.timezone rather than browser local timezone", () => {
+    const wibStartIso = "2026-06-30T17:30:00.000Z"; // 2026-07-01 00:30 WIB
+    const wibEndIso = "2026-06-30T23:45:00.000Z";   // 2026-07-01 06:45 WIB
+
+    const baseConfig = {
+      examMode: "UJIAN",
+      subject: "IPA",
+      classLevel: "6",
+      examType: "UH",
+      description: "",
+      date: wibStartIso,
+      startDate: wibStartIso,
+      endDate: wibEndIso,
+      startTime: "00:00",
+      endTime: "00:00",
+      timezone: "WIB",
+      timeLimit: 60,
+      allowRetakes: false,
+      detectBehavior: false,
+      autoSubmitInactive: false,
+      autoSaveInterval: 10,
+      shuffleQuestions: false,
+      shuffleAnswers: false,
+      continueWithPermission: false,
+      showResultToStudent: true,
+      showCorrectAnswer: false,
+      enablePublicStream: false,
+      disableRealtime: false,
+      trackLocation: false,
+    } as ExamConfig;
+
+    const hydratedWib = prepareExamConfigForEditor(baseConfig);
+    expect(hydratedWib.date).toBe("2026-07-01");
+    expect(hydratedWib.startDate).toBe("2026-07-01");
+    expect(hydratedWib.startTime).toBe("00:30");
+    expect(hydratedWib.endDate).toBe("2026-07-01");
+    expect(hydratedWib.endTime).toBe("06:45");
+
+    const hydratedWita = prepareExamConfigForEditor({ ...baseConfig, timezone: "WITA" });
+    expect(hydratedWita.startDate).toBe("2026-07-01");
+    expect(hydratedWita.startTime).toBe("01:30");
+    expect(hydratedWita.endDate).toBe("2026-07-01");
+    expect(hydratedWita.endTime).toBe("07:45");
+
+    const prHydrated = prepareExamConfigForEditor({
+      ...baseConfig,
+      examMode: "PR",
+      endTime: "23:59",
+    });
+    expect(prHydrated.startDate).toBe("2026-07-01");
+    expect(prHydrated.startTime).toBe("00:30");
+    expect(prHydrated.endTime).toBe("23:59");
+
+    const cloneNow = new Date("2026-06-30T18:00:00.000Z"); // 2026-07-01 01:00 WIB
+    expect(getClonedExamDefaultDates("WIB", cloneNow)).toEqual({
+      localDate: "2026-07-01",
+      localTomorrow: "2026-07-02",
+    });
+    expect(getClonedExamDefaultDates("WITA", new Date("2026-06-30T16:30:00.000Z"))).toEqual({
+      localDate: "2026-07-01",
+      localTomorrow: "2026-07-02",
+    });
+  });
+
+  it("formats display dates and datetimes in the exam's Indonesian timezone independent of browser timezone", () => {
+    const wibEarlyIso = "2026-06-30T17:30:00.000Z"; // 2026-07-01 00:30 WIB
+    const witaEarlyIso = "2026-06-30T16:30:00.000Z"; // 2026-07-01 00:30 WITA
+
+    expect(
+      formatIndonesianDisplayDate(wibEarlyIso, "WIB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      }),
+    ).toBe("1 Jul 2026");
+
+    expect(
+      formatIndonesianDisplayDate(witaEarlyIso, "WITA", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      }),
+    ).toBe("1 Jul 2026");
+
+    expect(
+      formatIndonesianDisplayDate("2026-07-01", "WIB", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }),
+    ).toBe("1 Juli 2026");
+
+    expect(formatIndonesianDisplayDate("invalid-date", "WIB")).toBe("");
+    const wibDateTime = formatIndonesianDisplayDateTime(wibEarlyIso, "WIB");
+    expect(wibDateTime).toContain("1/7/2026");
+    expect(wibDateTime).toMatch(/00[.:]30/);
   });
 });

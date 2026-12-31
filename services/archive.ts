@@ -67,12 +67,10 @@ export class ArchiveService {
           }
       }
 
-      await this.replaceExamSummariesSafely(exam.code, summaries, authorRegion, 'archive');
-
       let backupUrl: string | undefined;
       let uploadSucceeded = false;
 
-      // 6. ATTEMPT CLOUD UPLOAD (Transaction Step 3)
+      // 5. ATTEMPT CLOUD UPLOAD (Transaction Step 2)
       try {
           await this.uploadArchive(exam.code, jsonString, {
               school: exam.authorSchool,
@@ -92,8 +90,9 @@ export class ArchiveService {
           backupUrl = URL.createObjectURL(blob);
       }
 
-      // 7. CLEANUP ACTIVE SQL & ASSETS (Transaction Step 4 - Only if cloud upload succeeded)
+      // 6. RECORD ANALYTICS & CLEANUP ACTIVE SQL (Only after cloud upload succeeded)
       if (uploadSucceeded) {
+          await this.replaceExamSummariesSafely(exam.code, summaries, authorRegion, 'archive');
           try {
               await examService.deleteExam(exam.code);
           } catch (deleteError) {

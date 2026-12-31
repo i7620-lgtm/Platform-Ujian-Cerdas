@@ -22,6 +22,7 @@ import { calculateStudentAccess } from "../../utils/scheduleUtils";
 import { StudentDialogModal } from "./StudentDialogModal";
 import { detectInAppBrowser } from "../../utils/platformUtils";
 import { showToast } from "../../stores/feedbackStore";
+import { requiresUnlockCode } from "../../utils/studentLockState";
 
 interface StudentEntryFormProps {
   onLoginSuccess: (examCode: string, student: Student) => void;
@@ -89,6 +90,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
     handleQrScan,
     handleSubmit,
     handleUnlockAndResume,
+    handleCheckPermissionAndResume,
     setIsLocked,
     setLockReason,
     pendingStudentData,
@@ -209,6 +211,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
   }
 
   if (isLocked) {
+    const lockRequiresCode = requiresUnlockCode(pendingStudentData?.config);
     const lockedTitle =
       lockReason === "force_closed"
         ? "Sesi Dihentikan Paksa"
@@ -230,8 +233,12 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
               {lockedTitle}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-6 leading-relaxed">
-              {error ? error : `Akun "${fullName}" (Kelas ${studentClass}, Nomor ${absentNumber}) sedang aktif atau dihentikan paksa.`}
-              {!error?.includes("Token") && (
+              {error
+                ? error
+                : lockRequiresCode
+                  ? `Akun "${fullName}" (Kelas ${studentClass}, Nomor ${absentNumber}) sedang aktif atau dihentikan paksa.`
+                  : `Akun "${fullName}" (Kelas ${studentClass}, Nomor ${absentNumber}) sedang terkunci dan menunggu izin lanjut dari pengawas/guru tanpa kode.`}
+              {lockRequiresCode && !error?.includes("Token") && (
                 <>
                   <br />
                   Masukkan <strong>Token Buka Kunci 4 angka</strong> dari pengawas.
@@ -240,6 +247,8 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
             </p>
             <UnlockForm
               onUnlock={handleUnlockAndResume}
+              requiresCode={lockRequiresCode}
+              onCheckPermission={handleCheckPermissionAndResume}
               errorMessage={unlockError}
               onClearError={() => setUnlockError("")}
               isSubmitting={isUnlocking}
@@ -912,36 +921,54 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
                 )}
 
                 {(activeMatchedSession.kind === "force_closed" ||
-                  activeMatchedSession.kind === "queued_force_closed") && (
-                  <div className="space-y-2.5">
-                    <div className="flex items-start gap-2.5">
-                      <LockClosedIcon className="w-5 h-5 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-black tracking-tight">
-                          Sesi Dihentikan Paksa — Menunggu Token Pengawas
-                        </p>
-                        <p className="text-[11px] leading-relaxed opacity-90 mt-0.5">
-                          {activeMatchedSession.isExamClosed
-                            ? "Sesi peserta ini terkunci karena penghentian paksa dan jadwal ujian telah berakhir atau ditutup. Hubungi pengawas/guru untuk pengecekan status sesi maupun pembukaan hasil."
-                            : activeMatchedSession.kind === "queued_force_closed"
-                              ? "Sesi peserta ini terkunci saat offline. Sambungkan ke internet dan minta Token Buka Kunci 4 angka dari pengawas/guru."
-                              : "Sesi peserta ini terkunci karena penghentian paksa dan menunggu Token Buka Kunci 4 angka dari pengawas/guru."}
-                        </p>
+                  activeMatchedSession.kind === "queued_force_closed") &&
+                  (() => {
+                    const matchedRequiresCode = requiresUnlockCode(activeMatchedSession.config);
+                    return (
+                      <div className="space-y-2.5">
+                        <div className="flex items-start gap-2.5">
+                          <LockClosedIcon className="w-5 h-5 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-black tracking-tight">
+                              {matchedRequiresCode
+                                ? "Sesi Dihentikan Paksa — Menunggu Token Pengawas"
+                                : "Sesi Dihentikan Paksa — Menunggu Izin Pengawas"}
+                            </p>
+                            <p className="text-[11px] leading-relaxed opacity-90 mt-0.5">
+                              {activeMatchedSession.isExamClosed
+                                ? "Sesi peserta ini terkunci karena penghentian paksa dan jadwal ujian telah berakhir atau ditutup. Hubungi pengawas/guru untuk pengecekan status sesi maupun pembukaan hasil."
+                                : matchedRequiresCode
+                                  ? activeMatchedSession.kind === "queued_force_closed"
+                                    ? "Sesi peserta ini terkunci saat offline. Sambungkan ke internet dan minta Token Buka Kunci 4 angka dari pengawas/guru."
+                                    : "Sesi peserta ini terkunci karena penghentian paksa dan menunggu Token Buka Kunci 4 angka dari pengawas/guru."
+                                  : activeMatchedSession.kind === "queued_force_closed"
+                                    ? "Sesi peserta ini terkunci saat offline. Sambungkan ke internet dan tunggu pengawas/guru mengizinkan lanjut tanpa kode."
+                                    : "Sesi peserta ini terkunci karena penghentian paksa dan menunggu izin pengawas/guru tanpa kode."}
+                            </p>
+                          </div>
+                        </div>
+                        {!activeMatchedSession.isExamClosed && (
+                          <button
+                            type="button"
+                            onClick={() => openForceClosedUnlock(activeMatchedSession)}
+                            disabled={isLoading}
+                            className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-white text-xs font-bold tracking-wide flex items-center justify-center gap-2 transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                              matchedRequiresCode
+                                ? "bg-rose-600 hover:bg-rose-700"
+                                : "bg-emerald-600 hover:bg-emerald-700"
+                            }`}
+                          >
+                            <LockClosedIcon className="w-4 h-4 shrink-0" />
+                            <span>
+                              {matchedRequiresCode
+                                ? "Masukkan Token Pengawas"
+                                : "Cek Izin & Lanjutkan"}
+                            </span>
+                          </button>
+                        )}
                       </div>
-                    </div>
-                    {!activeMatchedSession.isExamClosed && (
-                      <button
-                        type="button"
-                        onClick={() => openForceClosedUnlock(activeMatchedSession)}
-                        disabled={isLoading}
-                        className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold tracking-wide flex items-center justify-center gap-2 transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer disabled:opacity-60"
-                      >
-                        <LockClosedIcon className="w-4 h-4 shrink-0" />
-                        <span>Masukkan Token Pengawas</span>
-                      </button>
-                    )}
-                  </div>
-                )}
+                    );
+                  })()}
               </div>
             )}
 

@@ -553,6 +553,8 @@ export class ResultService {
                   .select('id, answers, status')
                   .eq('exam_code', resultPayload.examCode)
                   .eq('student_id', student.studentId)
+                  .order('updated_at', { ascending: false })
+                  .limit(1)
                   .maybeSingle();
               if (existingRow) {
                   targetId = Number(existingRow.id);
@@ -567,15 +569,18 @@ export class ResultService {
 
           const mergedAnswers = this.sanitizeClientAnswers(resultPayload.answers, existingAnswers);
           const deviceId = resultPayload.device_id || mergedAnswers['_deviceId'] || null;
+          const hasActivityLog = Array.isArray(resultPayload.activityLog) && resultPayload.activityLog.length > 0;
 
           if (targetId) {
-              // Persist raw answers and session state ONLY; never write score/correct_answers/total_questions from client
+              // Persist raw answers and session state ONLY; never write score/correct_answers/total_questions from client,
+              // never lock status to completed/force_closed before authoritative server RPC grading succeeds,
+              // and never wipe an existing server activity_log with an empty array.
               const { error: updateErr } = await supabase
                   .from('results')
                   .update({
                       answers: mergedAnswers,
-                      status: resultPayload.status || 'in_progress',
-                      activity_log: resultPayload.activityLog || [],
+                      status: 'in_progress',
+                      ...(hasActivityLog ? { activity_log: resultPayload.activityLog } : {}),
                       location: resultPayload.location || null,
                       ...(deviceId ? { device_id: deviceId } : {}),
                       updated_at: new Date().toISOString(),
@@ -596,8 +601,8 @@ export class ResultService {
                   student_name: student.fullName,
                   class_name: classNameWithSchool,
                   answers: mergedAnswers,
-                  status: resultPayload.status || 'in_progress',
-                  activity_log: resultPayload.activityLog || [],
+                  status: 'in_progress',
+                  activity_log: hasActivityLog ? resultPayload.activityLog : [],
                   score: 0,
                   correct_answers: 0,
                   total_questions: 0,

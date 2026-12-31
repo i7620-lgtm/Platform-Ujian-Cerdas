@@ -102,6 +102,77 @@ export const ConfigSecurityResultsPanel: React.FC<
                     : "Sesi siswa dikunci otomatis saat pelanggaran"
               }
             />
+            {!isLockViolationDisabled && config.continueWithPermission && (
+              <div
+                role="radiogroup"
+                aria-label="Mekanisme izin lanjut siswa terkunci"
+                className="px-3 py-2.5 bg-rose-50/40 dark:bg-rose-950/15 space-y-2"
+              >
+                <p className="text-[11px] font-bold text-rose-800 dark:text-rose-200">
+                  Mekanisme Izin Lanjut Ujian
+                </p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <label
+                    className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                      config.unlockMode === "WITHOUT_CODE"
+                        ? "bg-white dark:bg-slate-800 border-emerald-400 dark:border-emerald-600 ring-1 ring-emerald-400/40"
+                        : "bg-white/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="unlockMode"
+                      value="WITHOUT_CODE"
+                      checked={config.unlockMode === "WITHOUT_CODE"}
+                      onChange={() =>
+                        store.handleConfigChangeManual((prev: ExamConfig) => ({
+                          ...prev,
+                          unlockMode: "WITHOUT_CODE",
+                        }))
+                      }
+                      className="mt-0.5 accent-emerald-600 shrink-0"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                        Pengawas mengizinkan lanjut tanpa kode
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                        Buka kunci langsung dari halaman Monitor tanpa membagikan token 4 angka.
+                      </span>
+                    </span>
+                  </label>
+                  <label
+                    className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+                      config.unlockMode !== "WITHOUT_CODE"
+                        ? "bg-white dark:bg-slate-800 border-rose-400 dark:border-rose-600 ring-1 ring-rose-400/40"
+                        : "bg-white/70 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="unlockMode"
+                      value="WITH_CODE"
+                      checked={config.unlockMode !== "WITHOUT_CODE"}
+                      onChange={() =>
+                        store.handleConfigChangeManual((prev: ExamConfig) => ({
+                          ...prev,
+                          unlockMode: "WITH_CODE",
+                        }))
+                      }
+                      className="mt-0.5 accent-rose-600 shrink-0"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-bold text-slate-800 dark:text-slate-100">
+                        Pengawas mengizinkan lanjut dengan kode
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                        Pengawas membuat token 4 angka untuk dimasukkan siswa agar dapat melanjutkan.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
             {!isPRMode && (
               <CompactSwitchRow
                 name="trackLocation"

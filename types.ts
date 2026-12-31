@@ -297,6 +297,7 @@ export interface ExamConfig {
   shuffleQuestions: boolean;
   shuffleAnswers: boolean;
   continueWithPermission: boolean;
+  unlockMode?: "WITH_CODE" | "WITHOUT_CODE"; // Izin lanjut siswa terkunci: dengan kode 4 angka (default) atau langsung tanpa kode
   showResultToStudent: boolean;
   showCorrectAnswer: boolean;
   showHints?: boolean; // NEW: Checkbox tampilkan petunjuk pengerjaan (saat ujian & ulasan)

@@ -17,12 +17,63 @@ import { buildClonedExamConfig } from "./dailySessionClassUtils";
 import { getExamDates } from "./timeUtils";
 import {
   formatDateInIndonesianTimezone,
+  formatForDateInput,
   formatTimeInIndonesianTimezone,
   toAbsoluteUtcTimestamp,
 } from "../../utils/timezoneUtils";
 import { showAlertModal, showConfirmModal, showToast } from "../../stores/feedbackStore";
 
 export type { TeacherView };
+
+export const getClonedExamDefaultDates = (
+  examTz: ExamConfig["timezone"] = "WIB",
+  now: Date = new Date(),
+): { localDate: string; localTomorrow: string } => {
+  const tomorrow = new Date(now.getTime() + 86400000);
+  return {
+    localDate: formatDateInIndonesianTimezone(now, examTz),
+    localTomorrow: formatDateInIndonesianTimezone(tomorrow, examTz),
+  };
+};
+
+// Shared helper to hydrate an exam's ISO schedule fields back into editor inputs using the exam's timezone
+export const prepareExamConfigForEditor = (examConfig: ExamConfig): ExamConfig => {
+  const examTz = examConfig.timezone || "WIB";
+  let localStartDate = examConfig.startDate || examConfig.date;
+  let localEndDate = examConfig.endDate;
+  let localStartTime = examConfig.startTime;
+  let localEndTime = examConfig.endTime;
+
+  if (localStartDate && localStartDate.includes("T")) {
+    const d = new Date(localStartDate);
+    if (!isNaN(d.getTime())) {
+      localStartDate = formatDateInIndonesianTimezone(d, examTz);
+      localStartTime = formatTimeInIndonesianTimezone(d, examTz);
+    }
+  }
+
+  if (localEndDate && localEndDate.includes("T")) {
+    const d = new Date(localEndDate);
+    if (!isNaN(d.getTime())) {
+      localEndDate = formatDateInIndonesianTimezone(d, examTz);
+      localEndTime = formatTimeInIndonesianTimezone(d, examTz);
+    }
+  }
+
+  const isEditPR = (examConfig.examMode || "").trim().toUpperCase() === "PR";
+  if (isEditPR) {
+    localEndTime = examConfig.endTime || localEndTime || "23:59";
+  }
+
+  return {
+    ...examConfig,
+    date: localStartDate,
+    startDate: localStartDate,
+    endDate: localEndDate,
+    startTime: localStartTime,
+    endTime: localEndTime,
+  };
+};
 
 interface UseTeacherDashboardParams {
   teacherProfile: TeacherProfile;
@@ -199,7 +250,8 @@ export const useTeacherDashboard = ({
       const todayDateStr = formatDateInIndonesianTimezone(now, examTz);
       const readableDate = now.toLocaleString("id-ID").replace(/\//g, "-");
 
-      let dateToUse = (config.startDate || config.date || "").split("T")[0];
+      const rawStart = config.startDate || config.date || "";
+      let dateToUse = rawStart ? formatForDateInput(rawStart, examTz) : todayDateStr;
       if (!dateToUse) dateToUse = todayDateStr;
 
       let startTime = config.startTime || "08:00";
@@ -209,7 +261,8 @@ export const useTeacherDashboard = ({
         endTime = config.endTime || "23:59";
       }
 
-      let endDateToUse = (config.endDate || dateToUse).split("T")[0];
+      const rawEnd = config.endDate || "";
+      let endDateToUse = rawEnd ? formatForDateInput(rawEnd, examTz) : dateToUse;
       if (!endDateToUse) endDateToUse = dateToUse;
 
       // AUTOMATIC TIME ADJUSTMENT for PUBLISHED exam:
@@ -356,10 +409,8 @@ export const useTeacherDashboard = ({
       id: `q-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 7)}`,
     }));
 
-    const today = new Date();
-    const tomorrow = new Date(today.getTime() + 86400000);
-    const localDate = today.toLocaleDateString("en-CA");
-    const localTomorrow = tomorrow.toLocaleDateString("en-CA");
+    const examTz = sourceExam.config?.timezone || "WIB";
+    const { localDate, localTomorrow } = getClonedExamDefaultDates(examTz);
 
     const newConfig = buildClonedExamConfig(
       sourceExam.config,
@@ -374,50 +425,6 @@ export const useTeacherDashboard = ({
     setGeneratedCode(newExamCode);
     setView("UPLOAD");
     incrementResetKey();
-  };
-
-  // Shared helper to hydrate an exam's ISO schedule fields back into local editor inputs
-  const prepareExamConfigForEditor = (examConfig: ExamConfig): ExamConfig => {
-    let localStartDate = examConfig.startDate || examConfig.date;
-    let localEndDate = examConfig.endDate;
-    let localStartTime = examConfig.startTime;
-    let localEndTime = examConfig.endTime;
-
-    if (localStartDate && localStartDate.includes("T")) {
-      const d = new Date(localStartDate);
-      if (!isNaN(d.getTime())) {
-        localStartDate = d.toLocaleDateString("en-CA");
-        localStartTime = d.toLocaleTimeString("en-GB", {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-      }
-    }
-
-    if (localEndDate && localEndDate.includes("T")) {
-      const d = new Date(localEndDate);
-      if (!isNaN(d.getTime())) {
-        localEndDate = d.toLocaleDateString("en-CA");
-        localEndTime = d.toLocaleTimeString("en-GB", {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-      }
-    }
-
-    const isEditPR = (examConfig.examMode || "").trim().toUpperCase() === "PR";
-    if (isEditPR) {
-      localEndTime = examConfig.endTime || localEndTime || "23:59";
-    }
-
-    return {
-      ...examConfig,
-      date: localStartDate,
-      startDate: localStartDate,
-      endDate: localEndDate,
-      startTime: localStartTime,
-      endTime: localEndTime,
-    };
   };
 
   // 7. Duplicate Exam Action

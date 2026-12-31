@@ -8,6 +8,7 @@ import {
   ChartBarIcon,
 } from "../../Icons";
 import { MetaBadge } from "./SharedComponents";
+import { formatIndonesianDisplayDate } from "../../../utils/timezoneUtils";
 
 interface FinishedExamCardProps {
   exam: Exam;
@@ -24,8 +25,9 @@ export const FinishedExamCard: React.FC<FinishedExamCardProps> = ({
   onDuplicate,
   onViewResults,
 }) => {
-  const formattedEndDate = new Date(exam.config.date).toLocaleDateString(
-    "id-ID",
+  const formattedEndDate = formatIndonesianDisplayDate(
+    exam.config.date,
+    exam.config.timezone || "WIB",
     {
       day: "numeric",
       month: "short",

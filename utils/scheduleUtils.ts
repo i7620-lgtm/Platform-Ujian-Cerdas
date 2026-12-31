@@ -1,6 +1,7 @@
 import type { ExamConfig, DailyExamSession, IndonesianTimezone } from "../types";
 import {
   detectUserIndonesianTimezone,
+  formatForDateInput,
   getTimezoneOffsetHours,
   normalizeDateString,
   toAbsoluteUtcTimestamp,
@@ -260,11 +261,11 @@ export const getGlobalExamTimeRange = (
   const examTz: IndonesianTimezone = config.timezone || "WIB";
   const defaultToday = normalizeDateString();
 
-  const rawStartDate = normalizeDateString(config.startDate || config.date || defaultToday);
+  const rawStartDate = formatForDateInput(config.startDate || config.date || defaultToday, examTz);
   const startTimeStr = isPR ? "00:00" : (config.startTime || "00:00");
   const startUtcMs = toAbsoluteUtcTimestamp(rawStartDate, startTimeStr, examTz, false);
 
-  const rawEndDate = normalizeDateString(config.endDate || config.date || defaultToday);
+  const rawEndDate = formatForDateInput(config.endDate || config.date || defaultToday, examTz);
   const endTimeStr = config.endTime || (isPR ? "23:59" : "23:59");
   const endUtcMs = toAbsoluteUtcTimestamp(rawEndDate, endTimeStr, examTz, true);
 
@@ -595,8 +596,9 @@ export const validateSessionAgainstGlobal = (
     });
   }
 
-  const globalStart = normalizeDateString(config.startDate || config.date);
-  const globalEnd = normalizeDateString(config.endDate || config.date);
+  const examTz: IndonesianTimezone = config.timezone || "WIB";
+  const globalStart = formatForDateInput(config.startDate || config.date, examTz);
+  const globalEnd = formatForDateInput(config.endDate || config.date, examTz);
 
   if (session.dateMode === "SPECIFIC_DATE" && session.date) {
     const cleanSessionDate = normalizeDateString(session.date);

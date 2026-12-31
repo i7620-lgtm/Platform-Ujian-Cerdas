@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from "react";
-import type { ArchiveTab, Exam, Result } from "../../../types";
+import type { ArchiveTab, Exam, IndonesianTimezone, Result } from "../../../types";
+import { formatIndonesianDisplayDate } from "../../../utils/timezoneUtils";
 import { PrintGeneralReport } from "./print/PrintGeneralReport";
 import { PrintItemDifficulty } from "./print/PrintItemDifficulty";
 import { PrintQuestionBank } from "./print/PrintQuestionBank";
@@ -57,6 +58,7 @@ const FormalArchiveHeader: React.FC<{
   filterLabel: string;
   examCode: string;
   examDate?: string | number;
+  examTimezone?: IndonesianTimezone;
   organizerSchool?: string;
   participantSchool?: string;
   schoolLabel?: string;
@@ -68,6 +70,7 @@ const FormalArchiveHeader: React.FC<{
   filterLabel,
   examCode,
   examDate,
+  examTimezone = "WIB",
   organizerSchool,
   participantSchool,
   schoolLabel,
@@ -108,12 +111,12 @@ const FormalArchiveHeader: React.FC<{
         <span>
           TANGGAL:{" "}
           {examDate
-            ? new Date(examDate).toLocaleDateString("id-ID", {
+            ? formatIndonesianDisplayDate(examDate, examTimezone, {
                 weekday: "long",
                 year: "numeric",
                 month: "long",
                 day: "numeric",
-              })
+              }) || "-"
             : "-"}
         </span>
         <span>SEKOLAH PENYELENGGARA: {displayOrganizer}</span>
@@ -273,6 +276,7 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
           filterLabel={firstBundle?.filterLabel || "Naskah Ujian"}
           examCode={exam.code}
           examDate={exam.config.date}
+          examTimezone={exam.config.timezone || "WIB"}
           organizerSchool={exam.authorSchool || "-"}
           participantSchool={participantLabel}
         />
@@ -310,6 +314,7 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
               filterLabel={bundle.filterLabel}
               examCode={exam.code}
               examDate={exam.config.date}
+          examTimezone={exam.config.timezone || "WIB"}
               organizerSchool={exam.authorSchool || "-"}
               participantSchool={participantLabel}
               scopeTag={
@@ -446,6 +451,7 @@ export const ArchivePrintLayout: React.FC<ArchivePrintLayoutProps> = ({
             filterLabel="Berlaku untuk Seluruh Peserta Ujian"
             examCode={exam.code}
             examDate={exam.config.date}
+          examTimezone={exam.config.timezone || "WIB"}
             organizerSchool={exam.authorSchool || "-"}
             participantSchool={resolveParticipantSchoolLabel(exam, allResults)}
             scopeTag="Lampiran Ujian"

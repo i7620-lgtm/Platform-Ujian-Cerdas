@@ -842,13 +842,14 @@ export const normalize = (str: string, qType: string) => {
     result = html;
   } else {
     try {
-      const div = document.createElement("div");
-      div.innerHTML = s;
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(s, "text/html");
+      const div = doc.body;
 
       div.querySelectorAll(".math-visual").forEach((el) => {
         const latex = el.getAttribute("data-latex");
         if (latex) {
-          el.replaceWith(document.createTextNode(`$${latex}$`));
+          el.replaceWith(doc.createTextNode(`$${latex}$`));
         } else {
           while (el.firstChild) {
             el.parentNode?.insertBefore(el.firstChild, el);
@@ -1033,8 +1034,10 @@ export const evaluateQuestionAnswerStatus = (
     try {
       const ansObj = JSON.parse(ansStr);
       if (!ansObj || typeof ansObj !== "object") return "EMPTY";
-      if (!Array.isArray(ansObj) && Object.keys(ansObj).length === 0) return "EMPTY";
-      if (Array.isArray(ansObj) && ansObj.length === 0) return "EMPTY";
+      const hasNonEmptyValue = Object.values(ansObj as Record<string, unknown>).some(
+        (v) => v !== null && v !== undefined && String(v).trim().length > 0,
+      );
+      if (!hasNonEmptyValue) return "EMPTY";
       if (!rows || rows.length === 0) return "WRONG";
 
       if (
@@ -1080,8 +1083,10 @@ export const evaluateQuestionAnswerStatus = (
     try {
       const ansObj = JSON.parse(ansStr);
       if (!ansObj || typeof ansObj !== "object") return "EMPTY";
-      if (!Array.isArray(ansObj) && Object.keys(ansObj).length === 0) return "EMPTY";
-      if (Array.isArray(ansObj) && ansObj.length === 0) return "EMPTY";
+      const hasNonEmptyValue = Object.values(ansObj as Record<string, unknown>).some(
+        (v) => v !== null && v !== undefined && String(v).trim().length > 0,
+      );
+      if (!hasNonEmptyValue) return "EMPTY";
       if (!pairs || pairs.length === 0) return "WRONG";
 
       const allCorrect = pairs.every((pair, idx) => {

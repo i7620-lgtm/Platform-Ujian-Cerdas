@@ -8,6 +8,7 @@ import {
 } from "./archiveUtils";
 import { isAnswerMatch } from "../examUtils";
 import { isInfoQuestionType } from "../../../utils/questionValidation";
+import { formatIndonesianDisplayDateTime } from "../../../utils/timezoneUtils";
 
 export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
   // 1. Detail Ujian Sheet
@@ -34,7 +35,10 @@ export const downloadArchiveExcel = (exam: Exam, results: Result[]) => {
     [
       "Tanggal Pelaksanaan",
       exam.config.date
-        ? new Date(exam.config.date).toLocaleString("id-ID")
+        ? formatIndonesianDisplayDateTime(
+            exam.config.date,
+            exam.config.timezone || "WIB",
+          ) || "-"
         : "-",
     ],
     ["Total Pertanyaan", String(exam.questions.length)],

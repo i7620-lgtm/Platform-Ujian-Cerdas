@@ -1,4 +1,4 @@
-import type { Result } from "../types";
+import type { ExamConfig, Result } from "../types";
 import { offlineService } from "../services/offline";
 import { safeLocalStorage } from "./legacyPolyfills";
 import { clearExamMediaPlayCounts } from "./mediaPlayLimit";
@@ -6,6 +6,53 @@ import {
   removeLocalCompletedStudent,
   type StudentIdentityCandidate,
 } from "./studentIdentity";
+
+/**
+ * Menentukan apakah sesi siswa yang terkunci memerlukan token 4 angka dari pengawas.
+ * Default adalah `true` ("WITH_CODE") agar seluruh ujian lama tetap kompatibel.
+ */
+export const requiresUnlockCode = (
+  config?: Pick<ExamConfig, "unlockMode"> | null,
+): boolean => {
+  return config?.unlockMode !== "WITHOUT_CODE";
+};
+
+export interface ServerUnlockResumeCheckInput {
+  serverResult?: Pick<Result, "status" | "device_id" | "answers"> | null;
+  lockReason?: "force_closed" | "other_device" | "offline_lock" | null;
+  currentDeviceId?: string;
+}
+
+export interface ServerUnlockResumeCheckOutcome {
+  canResume: boolean;
+  reason: "unlocked" | "still_locked" | "completed" | "other_device" | "not_found";
+}
+
+/**
+ * Memvalidasi secara otoritatif apakah siswa boleh melanjutkan ujian setelah
+ * pengawas membuka kunci tanpa kode (hanya jika server mengonfirmasi `in_progress`).
+ */
+export const canResumeAfterServerUnlockCheck = (
+  input: ServerUnlockResumeCheckInput,
+): ServerUnlockResumeCheckOutcome => {
+  if (!input.serverResult) {
+    return { canResume: false, reason: "not_found" };
+  }
+  if (input.serverResult.status === "completed") {
+    return { canResume: false, reason: "completed" };
+  }
+  if (input.serverResult.status !== "in_progress") {
+    return { canResume: false, reason: "still_locked" };
+  }
+  if (input.lockReason === "other_device") {
+    const serverDeviceId =
+      input.serverResult.device_id || input.serverResult.answers?._deviceId || "";
+    if (serverDeviceId && input.currentDeviceId && serverDeviceId !== input.currentDeviceId) {
+      return { canResume: false, reason: "other_device" };
+    }
+  }
+  return { canResume: true, reason: "unlocked" };
+};
 
 export interface ForceClosedCheckInput {
   isPR: boolean;

@@ -116,6 +116,7 @@ export const DEFAULT_EXAM_CONFIG: ExamConfig = {
     shuffleQuestions: false,
     shuffleAnswers: false,
     continueWithPermission: false,
+    unlockMode: 'WITH_CODE',
     showResultToStudent: true,
     showCorrectAnswer: false,
     showHints: false,
