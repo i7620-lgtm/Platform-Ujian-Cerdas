@@ -847,25 +847,51 @@ export class ResultService {
       }
   }
 
+  private assertTeacherManageSessionSuccess(
+      data: unknown,
+      action: 'unlock' | 'finish',
+  ): void {
+      if (data && typeof data === 'object' && (data as { success?: unknown }).success === false) {
+          const errorCode = String((data as { error?: unknown }).error || '').trim().toUpperCase();
+          if (errorCode === 'EXAM_NOT_FOUND') {
+              throw new Error('Data ujian tidak ditemukan di server.');
+          }
+          if (errorCode === 'RESULT_NOT_FOUND') {
+              throw new Error('Data sesi siswa tidak ditemukan di server.');
+          }
+          if (errorCode === 'ALREADY_COMPLETED') {
+              throw new Error('Ujian siswa sudah selesai dan tidak dapat dibuka kuncinya kembali.');
+          }
+          throw new Error(
+              action === 'unlock'
+                  ? 'Gagal membuka kunci sesi siswa di server.'
+                  : 'Gagal menghentikan ujian siswa di server.',
+          );
+      }
+  }
+
   async unlockStudentExam(examCode: string, studentId: string, proctorToken?: string): Promise<void> {
-      const { error } = await supabase.rpc('teacher_manage_student_session', {
-          p_exam_code: examCode,
+      const cleanCode = (examCode || '').trim().toUpperCase();
+      const { data, error } = await supabase.rpc('teacher_manage_student_session', {
+          p_exam_code: cleanCode,
           p_student_id: studentId,
           p_action: 'unlock',
           p_proctor_token: proctorToken || null
       });
       if (error) throw new Error(error.message || 'Gagal membuka kunci sesi siswa.');
+      this.assertTeacherManageSessionSuccess(data, 'unlock');
   }
 
   async finishStudentExam(examCode: string, studentId: string, proctorToken?: string): Promise<void> {
       const cleanCode = (examCode || '').trim().toUpperCase();
-      const { error } = await supabase.rpc('teacher_manage_student_session', {
+      const { data, error } = await supabase.rpc('teacher_manage_student_session', {
           p_exam_code: cleanCode,
           p_student_id: studentId,
           p_action: 'finish',
           p_proctor_token: proctorToken || null
       });
       if (error) throw new Error(error.message || 'Gagal menghentikan ujian siswa.');
+      this.assertTeacherManageSessionSuccess(data, 'finish');
 
       try {
           let disableRealtime: boolean | undefined;

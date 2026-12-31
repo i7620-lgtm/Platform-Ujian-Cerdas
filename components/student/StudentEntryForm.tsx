@@ -248,6 +248,7 @@ export const StudentEntryForm: React.FC<StudentEntryFormProps> = ({
             <UnlockForm
               onUnlock={handleUnlockAndResume}
               requiresCode={lockRequiresCode}
+              lockReason={lockReason}
               onCheckPermission={handleCheckPermissionAndResume}
               errorMessage={unlockError}
               onClearError={() => setUnlockError("")}

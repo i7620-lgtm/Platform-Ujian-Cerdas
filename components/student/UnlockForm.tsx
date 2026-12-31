@@ -7,6 +7,7 @@ export const UnlockForm: React.FC<{
   onClearError?: () => void;
   isSubmitting?: boolean;
   requiresCode?: boolean;
+  lockReason?: "force_closed" | "other_device" | "offline_lock" | null;
   onCheckPermission?: () => void | Promise<void>;
 }> = ({
   onUnlock,
@@ -15,16 +16,19 @@ export const UnlockForm: React.FC<{
   onClearError,
   isSubmitting = false,
   requiresCode = true,
+  lockReason = null,
   onCheckPermission,
 }) => {
   const [token, setToken] = useState("");
 
   if (!requiresCode) {
+    const proctorActionLabel =
+      lockReason === "other_device" ? "Izinkan Pindah" : "Izinkan Lanjut";
     return (
       <div className="space-y-3">
         <div className="px-3.5 py-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-medium leading-relaxed text-center">
           Tidak memerlukan kode 4 angka. Setelah pengawas/guru menekan{" "}
-          <strong className="font-bold">Izinkan Lanjut</strong>, tekan tombol di bawah untuk
+          <strong className="font-bold">{proctorActionLabel}</strong>, tekan tombol di bawah untuk
           melanjutkan ujian.
         </div>
         {errorMessage && (

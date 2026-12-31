@@ -18,19 +18,29 @@ export const requiresUnlockCode = (
 };
 
 export interface ServerUnlockResumeCheckInput {
-  serverResult?: Pick<Result, "status" | "device_id" | "answers"> | null;
+  serverResult?: Pick<Result, "status" | "device_id" | "answers" | "timestamp"> | null;
   lockReason?: "force_closed" | "other_device" | "offline_lock" | null;
   currentDeviceId?: string;
+  queuedSubmission?: Pick<Result, "status" | "timestamp"> | null;
+  localProgress?: { status?: string; lastUpdated?: number } | null;
+  localCompleted?: { status?: string; timestamp?: number; updatedAt?: number } | null;
 }
 
 export interface ServerUnlockResumeCheckOutcome {
   canResume: boolean;
-  reason: "unlocked" | "still_locked" | "completed" | "other_device" | "not_found";
+  reason:
+    | "unlocked"
+    | "still_locked"
+    | "completed"
+    | "other_device"
+    | "not_found"
+    | "pending_lock_sync";
 }
 
 /**
  * Memvalidasi secara otoritatif apakah siswa boleh melanjutkan ujian setelah
- * pengawas membuka kunci tanpa kode (hanya jika server mengonfirmasi `in_progress`).
+ * pengawas membuka kunci tanpa kode (hanya jika server mengonfirmasi `in_progress`
+ * dan tidak ada antrean kunci `force_closed` offline yang lebih baru dari data server).
  */
 export const canResumeAfterServerUnlockCheck = (
   input: ServerUnlockResumeCheckInput,
@@ -43,6 +53,27 @@ export const canResumeAfterServerUnlockCheck = (
   }
   if (input.serverResult.status !== "in_progress") {
     return { canResume: false, reason: "still_locked" };
+  }
+  if (input.queuedSubmission?.status === "force_closed") {
+    const serverTs =
+      typeof input.serverResult.timestamp === "number" ? input.serverResult.timestamp : 0;
+    const queueTs =
+      typeof input.queuedSubmission.timestamp === "number"
+        ? input.queuedSubmission.timestamp
+        : 0;
+    if (serverTs <= 0 || queueTs > serverTs + 2000) {
+      return { canResume: false, reason: "pending_lock_sync" };
+    }
+  }
+  const forceClosedCheck = shouldTreatSessionAsForceClosed({
+    isPR: false,
+    serverResult: input.serverResult,
+    queuedSubmission: input.queuedSubmission,
+    localProgress: input.localProgress,
+    localCompleted: input.localCompleted,
+  });
+  if (forceClosedCheck.isForceClosed) {
+    return { canResume: false, reason: "pending_lock_sync" };
   }
   if (input.lockReason === "other_device") {
     const serverDeviceId =

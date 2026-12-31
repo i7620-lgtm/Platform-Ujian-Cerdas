@@ -910,15 +910,16 @@ async function getAuthorizedExamSolutions(
   }
 
   const config = exam.config || {};
-  const isSolutionsAllowed = Boolean(
-    config.showCorrectAnswer || config.showHints || config.showSolutionSteps || config.showResultToStudent
-  );
+  const allowCorrectAnswer = Boolean(config.showCorrectAnswer);
+  const allowSolutionSteps = Boolean(config.showSolutionSteps);
+  const isSolutionsAllowed = allowCorrectAnswer || allowSolutionSteps;
 
+  let isEditor = false;
   let isAuthorized = false;
 
   const trimmedProctorToken = String(proctorToken || '').trim();
   if (trimmedProctorToken && Array.isArray(config.collaborators)) {
-    const isEditor = config.collaborators.some(
+    isEditor = config.collaborators.some(
       (c: any) =>
         Boolean(c?.token) &&
         String(c.token).trim() === trimmedProctorToken &&
@@ -947,7 +948,7 @@ async function getAuthorizedExamSolutions(
       return { success: false as const, status: 503, error: 'RESULT_LOOKUP_FAILED' };
     }
 
-    if (result && (result.status === 'completed' || result.status === 'force_closed')) {
+    if (result && result.status === 'completed') {
       const dbDeviceId = String(
         result.device_id || (result.answers as Record<string, unknown> | null)?._deviceId || ''
       ).trim();
@@ -981,6 +982,25 @@ async function getAuthorizedExamSolutions(
     };
   }
 
+  const filterForCaller = (fullSolutions: Record<string, SolutionEntry>): Record<string, SolutionEntry> => {
+    if (isEditor) return fullSolutions;
+    const filtered: Record<string, SolutionEntry> = {};
+    for (const [id, entry] of Object.entries(fullSolutions)) {
+      const next: SolutionEntry = {};
+      if (allowCorrectAnswer) {
+        next.correctAnswer = entry.correctAnswer;
+        if (entry.trueFalseRows) next.trueFalseRows = entry.trueFalseRows;
+        if (entry.matchingPairs) next.matchingPairs = entry.matchingPairs;
+      }
+      if (allowSolutionSteps) {
+        next.explanation = entry.explanation;
+        next.solutionSteps = entry.solutionSteps;
+      }
+      filtered[id] = next;
+    }
+    return filtered;
+  };
+
   const examVersion = typeof config.version === 'number' ? config.version : 1;
   const solCacheKey = `${code}:v${examVersion}`;
   const cachedSolutions = memorySolutionsCache.get(solCacheKey);
@@ -988,7 +1008,7 @@ async function getAuthorizedExamSolutions(
     return {
       success: true as const,
       code,
-      solutions: cachedSolutions.solutions,
+      solutions: filterForCaller(cachedSolutions.solutions),
     };
   }
 
@@ -1033,7 +1053,7 @@ async function getAuthorizedExamSolutions(
   return {
     success: true as const,
     code,
-    solutions,
+    solutions: filterForCaller(solutions),
   };
 }
 

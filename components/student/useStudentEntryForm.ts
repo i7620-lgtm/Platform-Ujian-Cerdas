@@ -1552,6 +1552,20 @@ export const useStudentEntryForm = ({
       }
       const targetExamCode = pendingStudentData.cleanExamCode;
       const targetStudent = pendingStudentData.studentData;
+      const queuedBeforeCheck = storageService.findQueuedSubmission(
+        targetExamCode,
+        targetStudent,
+        { onlyFinal: true },
+      );
+      if (queuedBeforeCheck?.status === "force_closed") {
+        await storageService
+          .retryQueuedSubmission(
+            targetExamCode,
+            targetStudent.studentId,
+            targetStudent,
+          )
+          .catch(() => {});
+      }
       const { result: serverResult, isNetworkError } =
         await storageService.getStudentResultStatus(
           targetExamCode,
@@ -1562,10 +1576,16 @@ export const useStudentEntryForm = ({
         setUnlockError("Gagal memeriksa status server. Sambungkan ke internet lalu coba lagi.");
         return;
       }
+      const queuedAfterCheck = storageService.findQueuedSubmission(
+        targetExamCode,
+        targetStudent,
+        { onlyFinal: true },
+      );
       const check = canResumeAfterServerUnlockCheck({
         serverResult,
         lockReason,
         currentDeviceId: deviceId,
+        queuedSubmission: queuedAfterCheck,
       });
       if (check.canResume) {
         await clearLocalStudentLockArtifacts(targetExamCode, targetStudent, {
@@ -1576,6 +1596,10 @@ export const useStudentEntryForm = ({
         setUnlockError("");
         setPendingStudentData(null);
         onLoginSuccess(targetExamCode, targetStudent);
+      } else if (check.reason === "pending_lock_sync") {
+        setUnlockError(
+          "Status kunci sedang disinkronkan ke server agar tampil di layar pengawas. Tunggu beberapa saat lalu coba lagi.",
+        );
       } else if (check.reason === "completed") {
         setUnlockError("Ujian Anda telah diselesaikan oleh pengawas/guru.");
       } else if (check.reason === "other_device") {

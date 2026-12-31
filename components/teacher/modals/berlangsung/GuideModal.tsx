@@ -207,14 +207,15 @@ export const GuideModal: React.FC<GuideModalProps> = ({
                     </div>
                     <div>
                       <p className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                        Membuka Blokir (Generate Token)
+                        Membuka Kunci Sesi Siswa
                       </p>
                       <p className="text-xs text-slate-500">
-                        Jika siswa mengalami masalah teknis atau sempat terkena
-                        "Kunci Akses" akibat sistem anti kecurangan, Anda dapat
-                        memberikan mereka akses kembali dengan mengklik tombol
-                        "Buat Token". Token hanya berlaku 1 kali (OTP) yang
-                        diberikan langsung secara khusus dari meja guru.
+                        Jika siswa terkena "Kunci Akses" akibat sistem anti kecurangan,
+                        pengawas dapat membuka kunci sesuai pengaturan soal: klik{" "}
+                        <strong>"Izinkan Lanjut"</strong> (mode tanpa kode) agar siswa
+                        langsung dapat melanjutkan, atau klik{" "}
+                        <strong>"Buat Token"</strong> (mode dengan kode) untuk
+                        memberikan token 4 angka sekali pakai (OTP).
                       </p>
                     </div>
                   </li>

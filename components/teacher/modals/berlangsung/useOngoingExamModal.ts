@@ -1399,16 +1399,17 @@ export const useOngoingExamModal = ({
     if (
       typeof addTimeValue !== "number" ||
       !Number.isFinite(addTimeValue) ||
-      addTimeValue <= 0
+      Math.floor(addTimeValue) < 1
     ) {
       setAlertDialog({
         isOpen: true,
-        message: "Masukkan jumlah menit tambahan yang valid (lebih dari 0).",
+        message: "Masukkan jumlah menit tambahan yang valid (minimal 1 menit).",
       });
       return;
     }
+    const minutesToAdd = Math.floor(addTimeValue);
     try {
-      await storageService.extendExamTime(displayExam.code, Math.floor(addTimeValue));
+      await storageService.extendExamTime(displayExam.code, minutesToAdd);
       fetchLatest(true);
       setIsAddTimeOpen(false);
       setAddTimeValue("");
@@ -1525,10 +1526,6 @@ export const useOngoingExamModal = ({
   const totalFilteredCount = filteredSortedResults.length;
   const totalPages = Math.max(1, Math.ceil(totalFilteredCount / PAGE_SIZE));
   const safeCurrentPage = Math.min(currentPage, totalPages);
-
-  if (currentPage > totalPages) {
-    setCurrentPage(totalPages);
-  }
 
   const paginatedResults = useMemo(() => {
     const start = (safeCurrentPage - 1) * PAGE_SIZE;

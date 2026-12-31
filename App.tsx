@@ -27,6 +27,7 @@ import { findLocalCompletedStudent, saveLocalCompletedStudent } from './utils/st
 import {
   clearExamAttemptArtifacts,
   clearLocalStudentLockArtifacts,
+  requiresUnlockCode,
   shouldTreatSessionAsForceClosed,
 } from './utils/studentLockState';
 import {
@@ -759,7 +760,9 @@ const App: React.FC = () => {
           showAppDialog(
             "warning",
             "Sesi Ujian Terkunci",
-            "Sesi ini terkunci karena dihentikan paksa dan menunggu token pengawas. Sambungkan ke internet dan hubungi pengawas untuk membuka kunci.",
+            requiresUnlockCode(exam.config)
+              ? "Sesi ini terkunci karena dihentikan paksa dan menunggu token pengawas. Sambungkan ke internet dan hubungi pengawas untuk membuka kunci."
+              : "Sesi ini terkunci karena dihentikan paksa dan menunggu izin pengawas tanpa kode. Sambungkan ke internet dan minta pengawas/guru menekan Izinkan Lanjut.",
           );
           return;
         }

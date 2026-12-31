@@ -137,6 +137,15 @@ describe("Follow-up Audit Fixes #5-#7: Pagination, SQL Token Normalization & URL
 
     expect(verSql).toContain("v_clean_code TEXT := UPPER(TRIM(COALESCE(p_exam_code, '')));");
     expect(verSql).toContain("UPPER(TRIM(exam_code)) = v_clean_code");
+
+    const manageStart = sql.indexOf("CREATE OR REPLACE FUNCTION public.teacher_manage_student_session(");
+    const manageEnd = sql.indexOf("GRANT EXECUTE ON FUNCTION public.teacher_manage_student_session(", manageStart);
+    expect(manageStart).toBeGreaterThan(-1);
+    expect(manageEnd).toBeGreaterThan(manageStart);
+    const manageSql = sql.slice(manageStart, manageEnd);
+    expect(manageSql).toContain("v_row.status = 'completed'");
+    expect(manageSql).toContain("AND status <> 'completed'");
+    expect(manageSql).toContain("'ALREADY_COMPLETED'");
   });
 
   it("#7: safe URL/noopener guards, escaped stylesheet href, and Indonesian timezone archive fallback date", () => {

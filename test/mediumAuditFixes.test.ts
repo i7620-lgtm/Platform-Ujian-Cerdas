@@ -60,6 +60,8 @@ describe("Medium-priority audit fixes", () => {
     const vercelProxySrc = fs.readFileSync(path.resolve(process.cwd(), "api/media-proxy.ts"), "utf8");
     for (const src of [serverProxySrc, vercelProxySrc]) {
       expect(src).toContain("extractMappedIpv4FromIpv6");
+      expect(src).toContain("requestWithPinnedIp");
+      expect(src).toContain("pinnedLookup");
       const readIdx = src.indexOf("readLimitedBuffer(response, MAX_IMAGE_BYTES)");
       const clearIdx = src.indexOf("clearTimeout(", readIdx);
       expect(readIdx).toBeGreaterThan(-1);

@@ -114,7 +114,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 Hak Akses Pengawas:
               </span>
               <span>
-                Dapat memantau ujian siswa, <strong>Buka Kunci</strong> dan <strong>Buat Token</strong> untuk siswa terkunci, serta <strong>Edit Data Siswa</strong>.
+                Dapat memantau ujian siswa, mengizinkan lanjut (<strong>Izinkan Lanjut</strong> tanpa kode atau <strong>Buat Token</strong> dengan kode) untuk siswa terkunci, serta <strong>Edit Data Siswa</strong>.
               </span>
             </div>
           ) : (

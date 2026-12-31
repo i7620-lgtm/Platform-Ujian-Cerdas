@@ -1,6 +1,15 @@
 // Self-contained Vercel ESM Serverless Handler (Zero relative .ts imports)
+import type { LookupAddress } from "node:dns";
 import dns from "node:dns/promises";
+import http, { type IncomingMessage } from "node:http";
+import https from "node:https";
 import net from "node:net";
+
+interface ResolvedPublicTarget {
+  url: URL;
+  pinnedIp: string;
+  pinnedFamily: 4 | 6;
+}
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 10_000;
@@ -56,7 +65,7 @@ function isPrivateOrDisallowedIp(ip: string): boolean {
   return true;
 }
 
-async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
+async function assertSafePublicUrl(rawUrl: string): Promise<ResolvedPublicTarget> {
   const parsed = new URL(rawUrl);
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new Error("Hanya protokol HTTP/HTTPS publik yang diizinkan.");
@@ -74,11 +83,16 @@ async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
   ) {
     throw new Error("Host lokal atau internal diblokir.");
   }
-  if (net.isIP(hostname)) {
+  const ipFamily = net.isIP(hostname);
+  if (ipFamily) {
     if (isPrivateOrDisallowedIp(hostname)) {
       throw new Error("Alamat IP privat/lokal tidak diizinkan.");
     }
-    return parsed;
+    return {
+      url: parsed,
+      pinnedIp: hostname,
+      pinnedFamily: ipFamily === 6 ? 6 : 4,
+    };
   }
   const records = await dns.lookup(hostname, { all: true, verbatim: true });
   if (!records || records.length === 0) {
@@ -89,7 +103,11 @@ async function assertSafePublicUrl(rawUrl: string): Promise<URL> {
       throw new Error("Domain mengarah ke alamat IP internal yang diblokir.");
     }
   }
-  return parsed;
+  return {
+    url: parsed,
+    pinnedIp: records[0].address,
+    pinnedFamily: records[0].family === 6 ? 6 : 4,
+  };
 }
 
 function detectRasterImageMime(buffer: Buffer): string | null {
@@ -128,35 +146,104 @@ function detectRasterImageMime(buffer: Buffer): string | null {
   return null;
 }
 
-async function readLimitedBuffer(response: globalThis.Response, maxBytes: number): Promise<Buffer> {
-  const contentLength = response.headers.get("content-length");
+async function readLimitedBuffer(response: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const rawContentLength = response.headers["content-length"];
+  const contentLength = Array.isArray(rawContentLength) ? rawContentLength[0] : rawContentLength;
   if (contentLength) {
     const declared = parseInt(contentLength, 10);
     if (Number.isFinite(declared) && declared > maxBytes) {
+      response.destroy();
       throw new Error("Ukuran gambar melebihi batas maksimal 4MB.");
     }
   }
-  if (!response.body) {
-    const arr = await response.arrayBuffer();
-    if (arr.byteLength > maxBytes) throw new Error("Ukuran gambar melebihi batas maksimal 4MB.");
-    return Buffer.from(arr);
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.byteLength;
+
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      response.destroy();
+      reject(err);
+    };
+
+    response.on("data", (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
       if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        throw new Error("Ukuran gambar melebihi batas maksimal 4MB.");
+        fail(new Error("Ukuran gambar melebihi batas maksimal 4MB."));
+        return;
       }
-      chunks.push(value);
+      chunks.push(buf);
+    });
+
+    response.once("end", () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+
+    response.once("error", (err) => {
+      fail(err instanceof Error ? err : new Error("Gagal membaca respons gambar eksternal."));
+    });
+
+    response.once("close", () => {
+      if (!settled) {
+        fail(new Error("Koneksi gambar eksternal terputus sebelum selesai."));
+      }
+    });
+  });
+}
+
+function requestWithPinnedIp(target: ResolvedPublicTarget, signal: AbortSignal): Promise<IncomingMessage> {
+  const { url, pinnedIp, pinnedFamily } = target;
+  const isHttps = url.protocol === "https:";
+  const cleanHost = url.hostname.replace(/^\[|\]$/g, "");
+  const port = url.port ? parseInt(url.port, 10) : isHttps ? 443 : 80;
+  const transport = isHttps ? https : http;
+
+  const pinnedLookup = (
+    _hostname: string,
+    options: unknown,
+    callback: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
+  ) => {
+    const wantsAll = typeof options === "object" && options !== null && (options as { all?: boolean }).all === true;
+    if (wantsAll) {
+      callback(null, [{ address: pinnedIp, family: pinnedFamily }]);
+      return;
     }
-  }
-  return Buffer.concat(chunks.map((c) => Buffer.from(c)));
+    callback(null, pinnedIp, pinnedFamily);
+  };
+
+  return new Promise<IncomingMessage>((resolve, reject) => {
+    const req = transport.request(
+      {
+        protocol: url.protocol,
+        hostname: cleanHost,
+        port,
+        path: `${url.pathname}${url.search}`,
+        method: "GET",
+        agent: false,
+        signal,
+        lookup: pinnedLookup as never,
+        headers: {
+          Host: url.host,
+          Accept: "image/png,image/jpeg,image/webp,image/gif,image/bmp;q=0.9,*/*;q=0.1",
+          "User-Agent": "UjianCerdas-MediaFetcher/1.0",
+        },
+        ...(isHttps && !net.isIP(cleanHost) ? { servername: cleanHost } : {}),
+      },
+      (res) => resolve(res),
+    );
+
+    req.once("error", (err) => {
+      reject(err instanceof Error ? err : new Error("Gagal menghubungi server gambar eksternal."));
+    });
+
+    req.end();
+  });
 }
 
 export default async function handler(req: any, res: any) {
@@ -190,32 +277,28 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ success: false, error: "Parameter URL gambar wajib diisi." });
     }
 
-    let currentUrl = await assertSafePublicUrl(rawUrl);
+    let currentTarget = await assertSafePublicUrl(rawUrl);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
       try {
-        const response = await fetch(currentUrl.toString(), {
-          method: "GET",
-          redirect: "manual",
-          signal: controller.signal,
-          headers: {
-            Accept: "image/png,image/jpeg,image/webp,image/gif,image/bmp;q=0.9,*/*;q=0.1",
-            "User-Agent": "UjianCerdas-MediaFetcher/1.0",
-          },
-        });
+        const response = await requestWithPinnedIp(currentTarget, controller.signal);
+        const status = response.statusCode ?? 0;
 
-        if (response.status >= 300 && response.status < 400) {
-          const location = response.headers.get("location");
+        if (status >= 300 && status < 400) {
+          const rawLocation = response.headers.location;
+          const location = Array.isArray(rawLocation) ? rawLocation[0] : rawLocation;
+          response.destroy();
           if (!location || hop === MAX_REDIRECTS) {
             throw new Error("Pengalihan URL gambar ditolak.");
           }
-          currentUrl = await assertSafePublicUrl(new URL(location, currentUrl).toString());
+          currentTarget = await assertSafePublicUrl(new URL(location, currentTarget.url).toString());
           continue;
         }
 
-        if (!response.ok) {
-          throw new Error(`Gagal mengunduh gambar (HTTP ${response.status}).`);
+        if (status < 200 || status >= 300) {
+          response.destroy();
+          throw new Error(`Gagal mengunduh gambar (HTTP ${status}).`);
         }
 
         const buffer = await readLimitedBuffer(response, MAX_IMAGE_BYTES);

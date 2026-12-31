@@ -2065,19 +2065,21 @@ export class ExamService {
             if (examErr || !examRow) return null;
 
             const cfg = (examRow.config || {}) as ExamConfig;
-            const isSolutionsAllowed = Boolean(
-                cfg.showCorrectAnswer || cfg.showHints || cfg.showSolutionSteps || cfg.showResultToStudent
-            );
+            const allowCorrectAnswer = Boolean(cfg.showCorrectAnswer);
+            const allowSolutionSteps = Boolean(cfg.showSolutionSteps);
+            const isSolutionsAllowed = allowCorrectAnswer || allowSolutionSteps;
 
             const trimmedProctorToken = String(proctorToken || '').trim();
+            let isEditor = false;
             let authorized = false;
             if (trimmedProctorToken && Array.isArray(cfg.collaborators)) {
-                authorized = cfg.collaborators.some(
+                isEditor = cfg.collaborators.some(
                     c =>
                         Boolean(c?.token) &&
                         String(c.token).trim() === trimmedProctorToken &&
                         c.role === 'editor'
                 );
+                authorized = isEditor;
             } else if (studentId && studentId !== 'monitor' && isSolutionsAllowed) {
                 const { data: resultRow } = await supabase
                     .from('results')
@@ -2088,7 +2090,7 @@ export class ExamService {
                     .limit(1)
                     .maybeSingle();
 
-                if (resultRow && (resultRow.status === 'completed' || resultRow.status === 'force_closed')) {
+                if (resultRow && resultRow.status === 'completed') {
                     const dbDeviceId = String(resultRow.device_id || (resultRow.answers as Record<string, unknown> | null)?._deviceId || '').trim();
                     const dbResultId = resultRow.id ? String(resultRow.id) : '';
                     const providedDeviceId = String(proof?.deviceId || '').trim();
@@ -2106,13 +2108,31 @@ export class ExamService {
 
             const solutions: Record<string, any> = {};
             (examRow.questions as Question[]).forEach(q => {
-                solutions[q.id] = {
-                    correctAnswer: q.correctAnswer,
-                    explanation: q.explanation,
-                    solutionSteps: q.solutionSteps,
-                    trueFalseRows: q.trueFalseRows?.map(r => ({ text: r.text, answer: r.answer })),
-                    matchingPairs: q.matchingPairs?.map(m => ({ left: m.left, right: m.right })),
-                };
+                if (isEditor) {
+                    solutions[q.id] = {
+                        correctAnswer: q.correctAnswer,
+                        explanation: q.explanation,
+                        solutionSteps: q.solutionSteps,
+                        trueFalseRows: q.trueFalseRows?.map(r => ({ text: r.text, answer: r.answer })),
+                        matchingPairs: q.matchingPairs?.map(m => ({ left: m.left, right: m.right })),
+                    };
+                    return;
+                }
+                const entry: Record<string, any> = {};
+                if (allowCorrectAnswer) {
+                    entry.correctAnswer = q.correctAnswer;
+                    if (q.trueFalseRows) {
+                        entry.trueFalseRows = q.trueFalseRows.map(r => ({ text: r.text, answer: r.answer }));
+                    }
+                    if (q.matchingPairs) {
+                        entry.matchingPairs = q.matchingPairs.map(m => ({ left: m.left, right: m.right }));
+                    }
+                }
+                if (allowSolutionSteps) {
+                    entry.explanation = q.explanation;
+                    entry.solutionSteps = q.solutionSteps;
+                }
+                solutions[q.id] = entry;
             });
             return solutions;
         } catch {

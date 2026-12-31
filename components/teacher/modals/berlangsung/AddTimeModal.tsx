@@ -46,12 +46,16 @@ export const AddTimeModal: React.FC<AddTimeModalProps> = ({
               <input
                 type="number"
                 min="1"
+                step="1"
                 value={addTimeValue}
-                onChange={(e) =>
-                  setAddTimeValue(
-                    e.target.value ? parseInt(e.target.value, 10) : "",
-                  )
-                }
+                onChange={(e) => {
+                  if (!e.target.value) {
+                    setAddTimeValue("");
+                    return;
+                  }
+                  const parsed = parseInt(e.target.value, 10);
+                  setAddTimeValue(Number.isNaN(parsed) ? "" : parsed);
+                }}
                 className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-purple-500/50"
                 placeholder="Contoh: 15"
               />
@@ -82,7 +86,11 @@ export const AddTimeModal: React.FC<AddTimeModalProps> = ({
           </button>
           <button
             onClick={onSubmit}
-            disabled={!addTimeValue || typeof addTimeValue !== "number"}
+            disabled={
+              typeof addTimeValue !== "number" ||
+              !Number.isFinite(addTimeValue) ||
+              Math.floor(addTimeValue) < 1
+            }
             className="px-6 py-2 bg-purple-600 hover:bg-purple-700 text-white text-sm font-bold rounded-xl transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Tambahkan

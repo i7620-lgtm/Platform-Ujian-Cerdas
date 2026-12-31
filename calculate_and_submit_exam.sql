@@ -1553,7 +1553,7 @@ BEGIN
         RAISE EXCEPTION 'UNAUTHORIZED: Anda tidak memiliki izin mengelola sesi peserta.' USING ERRCODE = '42501';
     END IF;
 
-    SELECT id, answers, activity_log
+    SELECT id, status, answers, activity_log
     INTO v_row
     FROM public.results
     WHERE exam_code = v_exam.code
@@ -1569,6 +1569,9 @@ BEGIN
     PERFORM set_config('app.trusted_rpc', '1', true);
 
     IF p_action = 'unlock' THEN
+        IF v_row.status = 'completed' THEN
+            RETURN jsonb_build_object('success', FALSE, 'error', 'ALREADY_COMPLETED');
+        END IF;
         v_log := COALESCE(v_row.activity_log, ARRAY[]::TEXT[]) ||
             ('[' || to_char(NOW() AT TIME ZONE 'Asia/Jakarta', 'HH24:MI:SS') || '] Pengawas/Guru membuka kunci');
         UPDATE public.results
@@ -1578,7 +1581,12 @@ BEGIN
             answers = COALESCE(answers, '{}'::jsonb) - '_deviceId',
             activity_log = v_log,
             updated_at = NOW()
-        WHERE id = v_row.id;
+        WHERE id = v_row.id
+          AND status <> 'completed';
+
+        IF NOT FOUND THEN
+            RETURN jsonb_build_object('success', FALSE, 'error', 'ALREADY_COMPLETED');
+        END IF;
 
         RETURN jsonb_build_object('success', TRUE, 'result_id', v_row.id, 'action', p_action);
     ELSIF p_action = 'finish' THEN

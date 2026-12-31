@@ -155,10 +155,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
   const solutionsKey = `${currentExam.code}::${currentResult.student.studentId}`;
 
   const shouldFetchSolutions = Boolean(
-    config.showCorrectAnswer ||
-      config.showHints ||
-      config.showSolutionSteps ||
-      config.showResultToStudent,
+    config.showCorrectAnswer || config.showSolutionSteps,
   );
   const proofDeviceId = currentResult.device_id || currentResult.answers?._deviceId || "";
   const proofResultId = currentResult.id ?? currentResult.student.resultId;
@@ -168,7 +165,7 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
     if (
       !shouldFetchSolutions ||
       hasQueuedPending ||
-      (currentResult.status !== "completed" && currentResult.status !== "force_closed")
+      currentResult.status !== "completed"
     ) {
       return;
     }
@@ -459,6 +456,20 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
           deviceId = `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
           safeLocalStorage.setItem("deviceId", deviceId);
         }
+        const queuedBeforeCheck = storageService.findQueuedSubmission(
+          currentExam.code,
+          currentResult.student,
+          { onlyFinal: true },
+        );
+        if (queuedBeforeCheck?.status === "force_closed") {
+          await storageService
+            .retryQueuedSubmission(
+              currentExam.code,
+              currentResult.student.studentId,
+              currentResult.student,
+            )
+            .catch(() => {});
+        }
         const { result: latest, isNetworkError } = await storageService.getStudentResultStatus(
           currentExam.code,
           currentResult.student.studentId,
@@ -470,10 +481,16 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
           }
           return;
         }
+        const queuedAfterCheck = storageService.findQueuedSubmission(
+          currentExam.code,
+          currentResult.student,
+          { onlyFinal: true },
+        );
         const check = canResumeAfterServerUnlockCheck({
           serverResult: latest,
           lockReason: "force_closed",
           currentDeviceId: deviceId || undefined,
+          queuedSubmission: queuedAfterCheck,
         });
         if (check.canResume) {
           await clearLocalStudentLockArtifacts(currentExam.code, currentResult.student, {
@@ -487,7 +504,11 @@ export const StudentResultPage: React.FC<StudentResultPageProps> = ({
           return;
         }
         if (!isSilentPoll) {
-          if (check.reason === "completed") {
+          if (check.reason === "pending_lock_sync") {
+            setUnlockError(
+              "Status kunci sedang disinkronkan ke server agar tampil di layar pengawas. Tunggu beberapa saat lalu coba lagi.",
+            );
+          } else if (check.reason === "completed") {
             setUnlockError("Ujian Anda telah diselesaikan oleh pengawas/guru.");
           } else if (check.reason === "not_found") {
             setUnlockError("Data sesi tidak ditemukan di server. Hubungi pengawas/guru.");
